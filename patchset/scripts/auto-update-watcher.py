@@ -135,6 +135,8 @@ def default_state() -> dict[str, Any]:
         "failedHotUpdates": {},
         "completedServerReloads": {},
         "failedServerReloads": {},
+        "publishedRemoteReleases": {},
+        "lastRemotePublishError": None,
         "lastSummary": None,
         "updatedAt": None,
     }
@@ -147,12 +149,86 @@ def load_state(state_path: Path) -> dict[str, Any]:
         for k in st:
             if k in raw:
                 st[k] = raw[k]
+    if not isinstance(st.get("publishedRemoteReleases"), dict):
+        st["publishedRemoteReleases"] = {}
     return st
 
 
 def save_state(state_path: Path, state: dict[str, Any]) -> None:
     state["updatedAt"] = utc_now()
     atomic_write_json(state_path, state)
+
+
+def maybe_publish_remote(
+    patches_root: Path,
+    cand: HotUpdateCandidate,
+    fp: str,
+    state: dict[str, Any],
+    state_path: Path,
+    log_path: Path,
+    verbose: bool = False,
+    timeout_sec: int = 120,
+) -> bool:
+    """Idempotently publish a locally activated hot-update to remote; never fails local update."""
+    if os.environ.get("OMB_REMOTE_PUBLISH_ENABLED", "1").strip() == "0":
+        return False
+    publish_script = patches_root / "scripts" / "publish-remote.sh"
+    if not publish_script.is_file():
+        return False
+    published = state.get("publishedRemoteReleases")
+    if not isinstance(published, dict):
+        published = {}
+        state["publishedRemoteReleases"] = published
+    if fp in published:
+        return False
+    try:
+        proc = subprocess.run(
+            ["/bin/bash", str(publish_script), "--release-id", cand.release_id],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=timeout_sec,
+        )
+    except subprocess.TimeoutExpired:
+        err = f"timeout after {timeout_sec}s"
+        state["lastRemotePublishError"] = {
+            "releaseId": cand.release_id,
+            "fingerprint": fp,
+            "failedAt": utc_now(),
+            "error": err,
+        }
+        save_state(state_path, state)
+        append_log(log_path, f"WARNING: remote publish timed out for {cand.release_id} (local hot-update unaffected).", True)
+        return False
+    except Exception as exc:
+        err = str(exc)
+        state["lastRemotePublishError"] = {
+            "releaseId": cand.release_id,
+            "fingerprint": fp,
+            "failedAt": utc_now(),
+            "error": err[:500],
+        }
+        save_state(state_path, state)
+        append_log(log_path, f"WARNING: remote publish error for {cand.release_id} (local hot-update unaffected): {err[:300]}", True)
+        return False
+
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
+        state["lastRemotePublishError"] = {
+            "releaseId": cand.release_id,
+            "fingerprint": fp,
+            "failedAt": utc_now(),
+            "error": err[:500],
+        }
+        save_state(state_path, state)
+        append_log(log_path, f"WARNING: remote publish failed for {cand.release_id} (local hot-update unaffected): {err[:300]}", True)
+        return False
+
+    published[fp] = {"releaseId": cand.release_id, "publishedAt": utc_now()}
+    state["lastRemotePublishError"] = None
+    save_state(state_path, state)
+    append_log(log_path, f"SUCCESS: published remote release {cand.release_id}.", verbose)
+    return True
 
 
 def append_log(log_path: Path, msg: str, also_stdout: bool = False) -> None:
@@ -694,6 +770,7 @@ def execute_decision(
         save_state(state_path, state)
         append_log(log_path, f"SUCCESS: UI-only hot-update {cand.release_id} staged (press Cmd+R to refresh).", True)
         send_macos_notification("OpenMausBot 自动更新", f"纯界面热更新 {cand.release_id} 已就绪，按 ⌘R 即可刷新生效。")
+        maybe_publish_remote(patches_root, cand, fp, state, state_path, log_path, verbose=verbose)
         return 0
 
     if decision.action in ("apply-hotupdate-server", "reload-server"):
@@ -755,6 +832,7 @@ def execute_decision(
             save_state(state_path, state)
             append_log(log_path, f"SUCCESS: server hot-update {cand.release_id} applied & reloaded.", True)
             send_macos_notification("OpenMausBot 自动更新", f"热更新 {cand.release_id} 已无损生效。")
+            maybe_publish_remote(patches_root, cand, fp, state, state_path, log_path, verbose=verbose)
             return 0
         else:
             append_log(log_path, f"Triggering atomic drain-reload for {cand.release_id}...", verbose)

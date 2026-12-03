@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import importlib.util
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPT_PATH = Path(__file__).resolve().parent / "auto-update-watcher.py"
 SPEC = importlib.util.spec_from_file_location("auto_update_watcher", SCRIPT_PATH)
@@ -241,6 +244,92 @@ class TestVersionGuards(unittest.TestCase):
             self.assertIsNotNone(best)
             assert best is not None
             self.assertEqual(best.release_id, "v0.1.181-patchset-001-032")
+
+
+class TestRemotePublishHook(unittest.TestCase):
+    def _setup_patches_root(self, tmp: str) -> tuple[Path, Path, Path]:
+        patches_root = Path(tmp) / "patches"
+        (patches_root / "scripts").mkdir(parents=True)
+        publish_script = patches_root / "scripts" / "publish-remote.sh"
+        publish_script.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+        state_path = Path(tmp) / "state.json"
+        log_path = Path(tmp) / "watcher.log"
+        return patches_root, state_path, log_path
+
+    def test_first_success_triggers_publish_and_records_dedup(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            patches_root, state_path, log_path = self._setup_patches_root(tmp)
+            cand = make_hot_cand(release_id="v0.1.181-hotupdate-053", ui_sha="ui_053", srv_sha="srv_053")
+            fp = MOD.hotupdate_fingerprint(cand.release_id, cand.ui_index_sha256, cand.server_entry_sha256)
+            st = MOD.default_state()
+            fake_proc = subprocess.CompletedProcess(args=[], returncode=0, stdout="ok", stderr="")
+            with mock.patch.dict(os.environ, {"OMB_REMOTE_PUBLISH_ENABLED": "1"}), mock.patch.object(
+                MOD.subprocess, "run", return_value=fake_proc
+            ) as run_mock:
+                ok = MOD.maybe_publish_remote(patches_root, cand, fp, st, state_path, log_path)
+            self.assertTrue(ok)
+            self.assertEqual(run_mock.call_count, 1)
+            self.assertIn(fp, st["publishedRemoteReleases"])
+            self.assertIsNone(st["lastRemotePublishError"])
+
+    def test_repeat_cycle_skips_idempotently(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            patches_root, state_path, log_path = self._setup_patches_root(tmp)
+            cand = make_hot_cand(release_id="v0.1.181-hotupdate-053", ui_sha="ui_053", srv_sha="srv_053")
+            fp = MOD.hotupdate_fingerprint(cand.release_id, cand.ui_index_sha256, cand.server_entry_sha256)
+            st = MOD.default_state()
+            st["publishedRemoteReleases"][fp] = {"releaseId": cand.release_id}
+            with mock.patch.dict(os.environ, {"OMB_REMOTE_PUBLISH_ENABLED": "1"}), mock.patch.object(
+                MOD.subprocess, "run"
+            ) as run_mock:
+                ok = MOD.maybe_publish_remote(patches_root, cand, fp, st, state_path, log_path)
+            self.assertFalse(ok)
+            run_mock.assert_not_called()
+
+    def test_remote_failure_and_timeout_isolated_from_local_success(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            patches_root, state_path, log_path = self._setup_patches_root(tmp)
+            cand = make_hot_cand(release_id="v0.1.181-hotupdate-053", ui_sha="ui_053", srv_sha="srv_053")
+            fp = MOD.hotupdate_fingerprint(cand.release_id, cand.ui_index_sha256, cand.server_entry_sha256)
+            st = MOD.default_state()
+            fail_proc = subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr="network unreachable")
+            with mock.patch.dict(os.environ, {"OMB_REMOTE_PUBLISH_ENABLED": "1"}), mock.patch.object(
+                MOD.subprocess, "run", return_value=fail_proc
+            ):
+                ok = MOD.maybe_publish_remote(patches_root, cand, fp, st, state_path, log_path)
+            self.assertFalse(ok)
+            self.assertNotIn(fp, st["publishedRemoteReleases"])
+            self.assertIsNotNone(st["lastRemotePublishError"])
+            self.assertIn("network unreachable", st["lastRemotePublishError"]["error"])
+
+            with mock.patch.dict(os.environ, {"OMB_REMOTE_PUBLISH_ENABLED": "1"}), mock.patch.object(
+                MOD.subprocess, "run", side_effect=subprocess.TimeoutExpired(cmd="publish-remote.sh", timeout=120)
+            ):
+                ok_timeout = MOD.maybe_publish_remote(patches_root, cand, fp, st, state_path, log_path)
+            self.assertFalse(ok_timeout)
+            self.assertNotIn(fp, st["publishedRemoteReleases"])
+            self.assertIn("timeout", st["lastRemotePublishError"]["error"])
+
+    def test_disabled_via_env_var(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            patches_root, state_path, log_path = self._setup_patches_root(tmp)
+            cand = make_hot_cand(release_id="v0.1.181-hotupdate-053", ui_sha="ui_053", srv_sha="srv_053")
+            fp = MOD.hotupdate_fingerprint(cand.release_id, cand.ui_index_sha256, cand.server_entry_sha256)
+            st = MOD.default_state()
+            with mock.patch.dict(os.environ, {"OMB_REMOTE_PUBLISH_ENABLED": "0"}), mock.patch.object(
+                MOD.subprocess, "run"
+            ) as run_mock:
+                ok = MOD.maybe_publish_remote(patches_root, cand, fp, st, state_path, log_path)
+            self.assertFalse(ok)
+            run_mock.assert_not_called()
+
+    def test_load_state_backfills_published_remote_releases(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "auto-update-state.json"
+            MOD.atomic_write_json(state_path, {"schemaVersion": 1, "paused": False})
+            st = MOD.load_state(state_path)
+            self.assertEqual(st["publishedRemoteReleases"], {})
+            self.assertIsNone(st["lastRemotePublishError"])
 
 
 if __name__ == "__main__":

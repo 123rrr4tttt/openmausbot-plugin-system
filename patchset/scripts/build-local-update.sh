@@ -5,7 +5,8 @@ set -euo pipefail
 # Does NOT copy or re-sign /Applications/OpenMausBot.app — keeps the installed app's CDHash & macOS TCC permissions intact!
 #
 # Usage:
-#   ./scripts/build-local-update.sh [release-id]
+#   ./scripts/build-local-update.sh [release-id] [--publish-remote]
+#   OMB_AUTO_PUBLISH_REMOTE=1 ./scripts/build-local-update.sh [release-id]
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PATCHES_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -18,7 +19,35 @@ SANDBOX_SRC="$BOT_ROOT/openmausbot-sandbox/sandbox-src"
 BASE_COMMIT="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).baseCommit)' "$MANIFEST")"
 BASE_VERSION="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).baseVersion)' "$MANIFEST")"
 
-RELEASE_ID="${1:-${BASE_VERSION}-hotupdate-$(date +%Y%m%d-%H%M%S)}"
+PUBLISH_REMOTE="${OMB_AUTO_PUBLISH_REMOTE:-0}"
+RELEASE_ID=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --publish-remote)
+      PUBLISH_REMOTE=1
+      shift
+      ;;
+    -h|--help)
+      sed -n '1,12p' "$0"
+      exit 0
+      ;;
+    -*)
+      echo "Error: Unknown option: $1" >&2
+      exit 2
+      ;;
+    *)
+      if [[ -z "$RELEASE_ID" ]]; then
+        RELEASE_ID="$1"
+        shift
+      else
+        echo "Error: Unexpected positional argument: $1" >&2
+        exit 2
+      fi
+      ;;
+  esac
+done
+
+RELEASE_ID="${RELEASE_ID:-${BASE_VERSION}-hotupdate-$(date +%Y%m%d-%H%M%S)}"
 UPDATE_DIR="$PATCHES_ROOT/updates/$RELEASE_ID"
 
 if [[ ! -d "$SANDBOX_SRC/.git" || ! -d "$SANDBOX_SRC/node_modules" ]]; then
@@ -276,3 +305,14 @@ EOF
 
 chmod 755 "$UPDATE_DIR/安装热更新.command" "$UPDATE_DIR/安全排空并重载热更新.command" "$UPDATE_DIR/回退上一更新.command" "$UPDATE_DIR/清除热更新回内置版.command"
 echo "==> Local hot-update ready: $UPDATE_DIR/安全排空并重载热更新.command"
+
+if [[ "$PUBLISH_REMOTE" == "1" ]]; then
+  if [[ -f "$SCRIPT_DIR/publish-remote.sh" ]]; then
+    echo "==> [publish-remote] Syncing $RELEASE_ID to remote..."
+    if ! /bin/bash "$SCRIPT_DIR/publish-remote.sh" --release-id "$RELEASE_ID"; then
+      echo "Warning: Remote publish failed for $RELEASE_ID (local hot-update bundle preserved at $UPDATE_DIR)." >&2
+    fi
+  else
+    echo "Warning: OMB_AUTO_PUBLISH_REMOTE/--publish-remote requested, but $SCRIPT_DIR/publish-remote.sh was not found." >&2
+  fi
+fi
