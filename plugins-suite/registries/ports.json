@@ -1,0 +1,17 @@
+{
+  "entries": [
+    {
+      "name": "PythonProjectInvoker"
+    },
+    {
+      "name": "F_Tool"
+    },
+    {
+      "name": "F_Context"
+    },
+    {
+      "name": "F_UI"
+    }
+  ],
+  "version": "kit-registry.ports.v1"
+}

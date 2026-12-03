@@ -1,0 +1,475 @@
+{
+  "schemaVersion": 1,
+  "product": "OpenMausBot",
+  "baseVersion": "v0.1.181",
+  "baseCommit": "4556df2",
+  "maintainedBy": "拓维 (OpenMausBot 拓展开发专员 · 后勤部门)",
+  "ledger": "../PATCHSET_LEDGER.md",
+  "intentsRegistry": "patch-intents.json",
+  "updatedAt": "2026-12-01T17:27:14.625104+00:00",
+  "desktopActiveCdhash": "fa07c35e7ff4a7b57b3df5225360e3e97508568e",
+  "releasePromotion": {
+    "sopDoc": "docs/RELEASE_PROMOTION_SOP.md",
+    "builderScript": "scripts/build-release-candidate.sh",
+    "promoterScript": "scripts/promote-desktop.py",
+    "hotUpdateBuilderScript": "scripts/build-local-update.sh",
+    "hotUpdateApplierScript": "scripts/apply-local-update.py",
+    "latestHotUpdate": {
+      "releaseId": "v0.1.181-hotupdate-053",
+      "patchLevel": 53,
+      "patches": [
+        "TOPIC-01",
+        "TOPIC-02",
+        "TOPIC-03",
+        "TOPIC-04",
+        "TOPIC-05",
+        "TOPIC-06",
+        "TOPIC-07",
+        "TOPIC-08",
+        "TOPIC-09",
+        "TOPIC-10",
+        "TOPIC-11"
+      ],
+      "uiIndexSha256": "17ccae849422791955a1e71e390cfe4751a30bf6b3085b1deb563fdd26654949",
+      "serverEntrySha256": "75c2f5dac143d207fef6d0c57e46bf99d9d2e633ad69c22a8696d6aa50c658ac",
+      "builtAt": "2026-12-01T17:26:39.087119+00:00",
+      "dir": "updates/v0.1.181-hotupdate-053",
+      "serverFileCount": 35,
+      "installCommand": "updates/v0.1.181-hotupdate-053/安装热更新.command",
+      "drainReloadCommand": "updates/v0.1.181-hotupdate-053/安全排空并重载热更新.command",
+      "rollbackCommand": "updates/v0.1.181-hotupdate-053/回退上一更新.command",
+      "clearCommand": "updates/v0.1.181-hotupdate-053/清除热更新回内置版.command",
+      "sourceCommit": "f97313fca6b776b6114d2f3b0225a1e126431bb4",
+      "sourceDir": "/Users/wangyiliang/.openmausbot/task-workspaces/536d3607-1320-48ee-8b94-92bd0b69a61b/57a86698-f430-494d-813d-a95a6675fec4/perf-051-src"
+    },
+    "latestCandidate": {
+      "releaseId": "v0.1.181-patchset-001-032",
+      "dir": "releases/v0.1.181-patchset-001-032",
+      "patchLevel": 32,
+      "patches": [
+        "PATCH-001",
+        "PATCH-002",
+        "PATCH-003",
+        "PATCH-004",
+        "PATCH-005",
+        "PATCH-006",
+        "PATCH-007",
+        "PATCH-008",
+        "PATCH-009",
+        "PATCH-010",
+        "PATCH-011",
+        "PATCH-012",
+        "PATCH-013",
+        "PATCH-014",
+        "PATCH-015",
+        "PATCH-016",
+        "PATCH-017",
+        "PATCH-018",
+        "PATCH-019",
+        "PATCH-020",
+        "PATCH-021",
+        "PATCH-022",
+        "PATCH-023",
+        "PATCH-024",
+        "PATCH-025",
+        "PATCH-026",
+        "PATCH-027",
+        "PATCH-028",
+        "PATCH-029",
+        "PATCH-030",
+        "PATCH-031",
+        "PATCH-032"
+      ],
+      "cdhash": "fa07c35e7ff4a7b57b3df5225360e3e97508568e",
+      "verifiedCandidateJson": "releases/v0.1.181-patchset-001-032/verified-candidate.json",
+      "installCommand": "releases/v0.1.181-patchset-001-032/安装本候选版.command",
+      "tier1RollbackCommand": "releases/v0.1.181-patchset-001-032/回退上一版本.command",
+      "tier2OfficialCommand": "releases/v0.1.181-patchset-001-032/恢复官方版并打开.command"
+    }
+  },
+  "sandbox": {
+    "dir": "../openmausbot-sandbox",
+    "mode": "live-hmr-no-rebuild",
+    "liveSourceDir": "/Users/wangyiliang/.openmausbot/workspaces/536d3607-1320-48ee-8b94-92bd0b69a61b/openmausbot-sandbox/sandbox-src",
+    "livePatches": [
+      "TOPIC-01",
+      "TOPIC-02",
+      "TOPIC-03",
+      "TOPIC-04",
+      "TOPIC-05",
+      "TOPIC-06",
+      "TOPIC-07",
+      "TOPIC-08",
+      "TOPIC-09",
+      "TOPIC-10",
+      "TOPIC-11"
+    ],
+    "livePorts": {
+      "uiHmr": 15199,
+      "api": 18799,
+      "webhook": 18800
+    },
+    "appPath": "/Users/wangyiliang/.openmausbot/workspaces/536d3607-1320-48ee-8b94-92bd0b69a61b/openmausbot-sandbox/OpenMausBot-Sandbox.app",
+    "patches": "PATCH-001+PATCH-002+PATCH-003+PATCH-004",
+    "cdhash": "981c1c800e702ee84254bd8fda399c1d5a020760",
+    "rebuildScript": "scripts/rebuild-sandbox.sh",
+    "seedScript": "scripts/seed-sandbox-data.mjs",
+    "launcher": "../openmausbot-sandbox/启动隔离测试版.command",
+    "stopper": "../openmausbot-sandbox/停止隔离测试版.command",
+    "seeder": "../openmausbot-sandbox/填充测试数据.command",
+    "resetter": "../openmausbot-sandbox/重置隔离测试数据.command",
+    "readme": "../openmausbot-sandbox/README.md",
+    "sandboxCommit": "c6f7ef2",
+    "patchLevel": 46
+  },
+  "desktopBackup": {
+    "officialVersion": "0.1.181",
+    "officialTeamIdentifier": "993D98NH4J",
+    "bundleId": "com.openmausbot.app",
+    "officialAppBackupPath": "/Users/wangyiliang/.openmausbot/workspaces/536d3607-1320-48ee-8b94-92bd0b69a61b/openmausbot-patches/official/OpenMausBot-0.1.181-official.app",
+    "swapScript": "scripts/swap-desktop.py",
+    "rollbackReference": "records/0001-gemini-7578/backup-and-rollback-index.md",
+    "officialCdhash": "d2021f8eb8c39b431474308477bd054a8348821e"
+  },
+  "patches": [
+    {
+      "id": "TOPIC-01",
+      "order": 1,
+      "title": "UI 主题、排版、KaTeX 公式与 Markdown/预览增强",
+      "category": "ui",
+      "status": "applied",
+      "installedOnDesktop": false,
+      "baseCommit": "4556df2",
+      "sandboxCommit": "c6f7ef2",
+      "files": [
+        "patches/0001-ui-theme-typography-and-katex.patch"
+      ],
+      "sha256": {
+        "patches/0001-ui-theme-typography-and-katex.patch": "fc4b91398e0c739c97e50cb34e1ad7e7d9e634630ac2a187bfff43da92a3dfab"
+      },
+      "fileCount": 11,
+      "bytes": 112594,
+      "coversLinearPatches": [
+        "PATCH-001",
+        "PATCH-032",
+        "PATCH-033",
+        "PATCH-034",
+        "PATCH-035"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "TOPIC-02",
+      "order": 2,
+      "title": "右侧栏工作区文件树、基础 IDE 编辑器与安全路径门禁",
+      "category": "ide",
+      "status": "applied",
+      "installedOnDesktop": false,
+      "baseCommit": "4556df2",
+      "sandboxCommit": "c6f7ef2",
+      "files": [
+        "patches/0002-workspace-explorer-and-file-panes.patch"
+      ],
+      "sha256": {
+        "patches/0002-workspace-explorer-and-file-panes.patch": "c64ac01196d77e4d69398a2b7382484710d7f41a440c079c1f9c9d34e7ff441f"
+      },
+      "fileCount": 23,
+      "bytes": 368731,
+      "coversLinearPatches": [
+        "PATCH-002",
+        "PATCH-004",
+        "PATCH-005",
+        "PATCH-006",
+        "PATCH-007",
+        "PATCH-010",
+        "PATCH-019",
+        "PATCH-023",
+        "PATCH-029",
+        "PATCH-030",
+        "PATCH-036",
+        "PATCH-044",
+        "PATCH-048",
+        "PATCH-049",
+        "PATCH-050",
+        "PATCH-051",
+        "PATCH-052"
+      ],
+      "dependsOn": [
+        "TOPIC-01"
+      ]
+    },
+    {
+      "id": "TOPIC-03",
+      "order": 3,
+      "title": "顶部标签页、分组栏、右侧分屏面板与房间解耦导航",
+      "category": "navigation",
+      "status": "applied",
+      "installedOnDesktop": false,
+      "baseCommit": "4556df2",
+      "sandboxCommit": "c6f7ef2",
+      "files": [
+        "patches/0003-split-tabs-and-navigation.patch"
+      ],
+      "sha256": {
+        "patches/0003-split-tabs-and-navigation.patch": "da0cb61096d9856f0cdd2597a2b1f8a368ae5ea5228d81b79d39b101b45292da"
+      },
+      "fileCount": 37,
+      "bytes": 287459,
+      "coversLinearPatches": [
+        "PATCH-011",
+        "PATCH-013",
+        "PATCH-014",
+        "PATCH-015",
+        "PATCH-018",
+        "PATCH-020",
+        "PATCH-027",
+        "PATCH-028",
+        "PATCH-031",
+        "PATCH-037",
+        "PATCH-048",
+        "PATCH-051",
+        "PATCH-052",
+        "PATCH-053"
+      ],
+      "dependsOn": [
+        "TOPIC-02"
+      ]
+    },
+    {
+      "id": "TOPIC-04",
+      "order": 4,
+      "title": "后端会话内核、有界商视口引擎、中英文流式零暂扣与多 Bot 气泡隔离",
+      "category": "conversation",
+      "status": "applied",
+      "installedOnDesktop": false,
+      "baseCommit": "4556df2",
+      "sandboxCommit": "c6f7ef2",
+      "files": [
+        "patches/0004-conversation-kernel-and-quotient-viewport.patch"
+      ],
+      "sha256": {
+        "patches/0004-conversation-kernel-and-quotient-viewport.patch": "8a96fbc3a7933821b2b4278d60ceb7b69d8336225b4be7b7585ee9f1065b0e46"
+      },
+      "fileCount": 65,
+      "bytes": 470633,
+      "coversLinearPatches": [
+        "PATCH-009",
+        "PATCH-012",
+        "PATCH-016",
+        "PATCH-017",
+        "PATCH-021",
+        "PATCH-022",
+        "PATCH-024",
+        "PATCH-025",
+        "PATCH-038",
+        "PATCH-039",
+        "PATCH-040",
+        "PATCH-041",
+        "PATCH-042",
+        "PATCH-051",
+        "PATCH-052",
+        "PATCH-053"
+      ],
+      "dependsOn": [
+        "TOPIC-03"
+      ]
+    },
+    {
+      "id": "TOPIC-05",
+      "order": 5,
+      "title": "跨引擎工具预算与 Schema 净化、SWR 连接器、并发车道与运行时自愈",
+      "category": "runtime",
+      "status": "applied",
+      "installedOnDesktop": false,
+      "baseCommit": "4556df2",
+      "sandboxCommit": "c6f7ef2",
+      "files": [
+        "patches/0005-agent-runtime-resilience-and-tool-budget.patch"
+      ],
+      "sha256": {
+        "patches/0005-agent-runtime-resilience-and-tool-budget.patch": "2dcae095868af3dbedebe78637347806463d46fb64f8cd51609d9826ea90bfc6"
+      },
+      "fileCount": 58,
+      "bytes": 291209,
+      "coversLinearPatches": [
+        "PATCH-001",
+        "PATCH-003",
+        "PATCH-038",
+        "PATCH-045",
+        "PATCH-046"
+      ],
+      "dependsOn": [
+        "TOPIC-04"
+      ]
+    },
+    {
+      "id": "TOPIC-06",
+      "order": 6,
+      "title": "本地零重签热更新、原子回合排空引擎、Fail-Closed 全量脚本验签与包体瘦身",
+      "category": "hotupdate",
+      "status": "applied",
+      "installedOnDesktop": false,
+      "baseCommit": "4556df2",
+      "sandboxCommit": "c6f7ef2",
+      "files": [
+        "patches/0006-local-hotupdate-drain-and-integrity.patch"
+      ],
+      "sha256": {
+        "patches/0006-local-hotupdate-drain-and-integrity.patch": "645ea41b231f8af64f7a8cd5c7279665b97ab146c6fbfeab020cdff35150a48a"
+      },
+      "fileCount": 6,
+      "bytes": 55322,
+      "coversLinearPatches": [
+        "PATCH-008",
+        "PATCH-026",
+        "PATCH-044"
+      ],
+      "dependsOn": [
+        "TOPIC-05"
+      ]
+    },
+    {
+      "id": "TOPIC-07",
+      "order": 7,
+      "title": "前缀缓存 18 锚点切分、L3 离轮清零、技能语境化与温热引擎池限流",
+      "category": "performance",
+      "status": "applied",
+      "installedOnDesktop": false,
+      "baseCommit": "4556df2",
+      "sandboxCommit": "c6f7ef2",
+      "files": [
+        "patches/0007-prompt-prefix-split-and-session-pool.patch"
+      ],
+      "sha256": {
+        "patches/0007-prompt-prefix-split-and-session-pool.patch": "c51d0a9dac70eab6e99ce0856eba8e5fd0f21220ea11792b2d244ca4c720d8ff"
+      },
+      "fileCount": 42,
+      "bytes": 419823,
+      "coversLinearPatches": [
+        "PATCH-038",
+        "PATCH-042",
+        "PATCH-044",
+        "PATCH-045",
+        "PATCH-046"
+      ],
+      "dependsOn": [
+        "TOPIC-06"
+      ],
+      "description": "；含 PATCH-047：X-OMB-Session-Handle 绑定到活体 AcpSession 生命周期（消灭 contract/reset/reestablish 重建误吊销导致 HTTP 401 与 agents 工具丢失）"
+    },
+    {
+      "id": "TOPIC-08",
+      "order": 8,
+      "title": "影子 Git 共享对象池、池级无损跨包 repack 与多仓伞根拒止",
+      "category": "checkpoints",
+      "status": "applied",
+      "installedOnDesktop": false,
+      "baseCommit": "4556df2",
+      "sandboxCommit": "c6f7ef2",
+      "files": [
+        "patches/0008-shadow-checkpoints-shared-pool.patch"
+      ],
+      "sha256": {
+        "patches/0008-shadow-checkpoints-shared-pool.patch": "ecf83bede3781f06bd73f13f1c4d90b3c64861cb66aca126c71d3c05697b718c"
+      },
+      "fileCount": 2,
+      "bytes": 40783,
+      "coversLinearPatches": [
+        "PATCH-038",
+        "PATCH-044"
+      ],
+      "dependsOn": [
+        "TOPIC-07"
+      ]
+    },
+    {
+      "id": "TOPIC-09",
+      "order": 9,
+      "title": "L0–L3 几何支撑域、伞仓隔离、双通道话题门禁与跨域坐标退化",
+      "category": "context-sheaf",
+      "status": "applied",
+      "installedOnDesktop": false,
+      "baseCommit": "4556df2",
+      "sandboxCommit": "c6f7ef2",
+      "files": [
+        "patches/0009-context-domain-sheaf-and-scoped-recall.patch"
+      ],
+      "sha256": {
+        "patches/0009-context-domain-sheaf-and-scoped-recall.patch": "c5d1168c449b907ae3864b156175ffb50f303ae08eaaf4fc820ec9f7b78ce35d"
+      },
+      "fileCount": 4,
+      "bytes": 40205,
+      "coversLinearPatches": [
+        "PATCH-042",
+        "PATCH-044"
+      ],
+      "dependsOn": [
+        "TOPIC-08"
+      ]
+    },
+    {
+      "id": "TOPIC-10",
+      "order": 10,
+      "title": "L2→L1→L0 几何记忆升格、模型语义整理、全局 L0 门禁与团队记忆跨 key 取代",
+      "category": "memory-governance",
+      "status": "applied",
+      "installedOnDesktop": false,
+      "baseCommit": "4556df2",
+      "sandboxCommit": "c6f7ef2",
+      "files": [
+        "patches/0010-memory-hierarchy-and-singleton-governance.patch"
+      ],
+      "sha256": {
+        "patches/0010-memory-hierarchy-and-singleton-governance.patch": "0db2029942b15528c8057c182ce455c8481d230bfc51b2e395becbd2d3e392ab"
+      },
+      "fileCount": 10,
+      "bytes": 108534,
+      "coversLinearPatches": [
+        "PATCH-042",
+        "PATCH-043",
+        "PATCH-044"
+      ],
+      "dependsOn": [
+        "TOPIC-09"
+      ]
+    },
+    {
+      "id": "TOPIC-11",
+      "order": 11,
+      "title": "Electron 桌面壳集成、Ad-hoc 官方自动更新守卫与服务端总接线",
+      "category": "desktop-integration",
+      "status": "applied",
+      "installedOnDesktop": false,
+      "baseCommit": "4556df2",
+      "sandboxCommit": "c6f7ef2",
+      "files": [
+        "patches/0011-desktop-packaging-and-wiring-integration.patch"
+      ],
+      "sha256": {
+        "patches/0011-desktop-packaging-and-wiring-integration.patch": "4425ace56a2e3f9ef46c873505d3783a37993b2360e72660d2f4ba2b6e25c558"
+      },
+      "fileCount": 7,
+      "bytes": 87083,
+      "coversLinearPatches": [
+        "PATCH-001",
+        "PATCH-008",
+        "PATCH-026",
+        "PATCH-038",
+        "PATCH-040",
+        "PATCH-042",
+        "PATCH-043",
+        "PATCH-044",
+        "PATCH-045",
+        "PATCH-046",
+        "PATCH-048"
+      ],
+      "dependsOn": [
+        "TOPIC-10"
+      ]
+    }
+  ],
+  "patchLevel": 53,
+  "patchsetLayout": "orthogonal-topics-v1",
+  "linearArchiveDir": "archive/linear-0001-0044",
+  "verifiedTreeSha": "582341461597e337f0e6bfa8b4ddd90935acd223"
+}

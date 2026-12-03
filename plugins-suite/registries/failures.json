@@ -1,0 +1,15 @@
+{
+  "entries": [
+    {
+      "codes": [
+        "DOMAIN_REJECTION",
+        "AUTHORITY_DECLINED",
+        "STALENESS_CONFLICT",
+        "TRANSPORT_UNAVAILABLE",
+        "PLUGIN_SPEC_INVALID"
+      ],
+      "name": "omb.plugin"
+    }
+  ],
+  "version": "kit-registry.failures.v1"
+}

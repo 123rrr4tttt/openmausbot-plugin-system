@@ -1,0 +1,18 @@
+{
+  "version": "functorial-kit-config.v1",
+  "core_paths": [
+    "omb_plugins/core/plugin_functor.py",
+    "omb_plugins/core/paths.py"
+  ],
+  "shell_paths": [
+    "catalog.py",
+    "omb_plugins/workbench_adapter.py",
+    "omb_plugins/probe/plugin.py",
+    "omb_plugins/probe/mcp_entry.py"
+  ],
+  "test_paths": [
+    "tests"
+  ],
+  "registries_dir": "registries",
+  "sketches": "sketches.json"
+}

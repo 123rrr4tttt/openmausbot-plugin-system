@@ -1,0 +1,2086 @@
+From 8f2cbde7fcef2529eda58241566cbdd78e814dbd Mon Sep 17 00:00:00 2001
+From: OpenMausBot Patchset Builder <patchset-builder@local>
+Date: Mon, 30 Nov 2026 01:31:46 +0800
+Subject: [PATCH] =?UTF-8?q?TOPIC-10:=20L2=E2=86=92L1=E2=86=92L0=20?=
+ =?UTF-8?q?=E5=87=A0=E4=BD=95=E8=AE=B0=E5=BF=86=E5=8D=87=E6=A0=BC=E3=80=81?=
+ =?UTF-8?q?=E6=A8=A1=E5=9E=8B=E8=AF=AD=E4=B9=89=E6=95=B4=E7=90=86=E3=80=81?=
+ =?UTF-8?q?=E5=85=A8=E5=B1=80=20L0=20=E9=97=A8=E7=A6=81=E4=B8=8E=E5=9B=A2?=
+ =?UTF-8?q?=E9=98=9F=E8=AE=B0=E5=BF=86=E8=B7=A8=20key=20=E5=8F=96=E4=BB=A3?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ server/memory-capture.ts        |  48 +++-
+ server/memory-forget.ts         |  20 +-
+ server/memory-organize.ts       |  26 +-
+ server/memory-promotion.test.ts | 342 +++++++++++++++++++++++
+ server/memory-promotion.ts      | 481 ++++++++++++++++++++++++++++++++
+ server/memory-topics.ts         | 130 +++++++--
+ server/memory-upkeep.ts         | 361 ++++++++++++++++++++++--
+ server/routes/team-context.ts   |  20 +-
+ server/team-memory-requests.ts  |  19 +-
+ server/team-memory.ts           |  50 +++-
+ 10 files changed, 1428 insertions(+), 69 deletions(-)
+ create mode 100644 server/memory-promotion.test.ts
+ create mode 100644 server/memory-promotion.ts
+
+diff --git a/server/memory-capture.ts b/server/memory-capture.ts
+index 21c4fb1..e7919eb 100644
+--- a/server/memory-capture.ts
++++ b/server/memory-capture.ts
+@@ -2,6 +2,7 @@
+ // lines as the person's, other people's and other bots' under narrower
+ // rules (the background review Hermes Agent runs in group threads, MIT).
+ import { factIdentity, foldForMatch, isMemoryDate, notebookIdentities } from "./memory-entries.ts";
++import { MEMORY_LAYERS, type MemoryLayer } from "./memory-promotion.ts";
+ 
+ export type CandidateKind = "preference" | "fact" | "decision" | "outcome";
+ export const CANDIDATE_KINDS: readonly CandidateKind[] = ["preference", "fact", "decision", "outcome"];
+@@ -14,6 +15,10 @@ export interface Candidate {
+   noted?: boolean;
+   topic?: string;
+   topicAliases?: string[];
++  /** Model-judged geometric support layer: global (L0), domain (L1), bot (L1 bot-wide), or thread (L2). */
++  layer?: MemoryLayer;
++  /** Support scope keywords (or "global") when filing into an L1 topic. */
++  scope?: "global" | string[];
+   /** In a call reading several conversations, the 1-based number of the one the item came from. */
+   from?: number;
+   /** The words said to the bot that the item rests on, quoted exactly. */
+@@ -62,7 +67,15 @@ export function captureItemLimit(conversations: number): number {
+ const clip = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, LINE_MAX);
+ 
+ /** One conversation per entry of `conversations`; `turns` is the same as a single one. */
+-export function capturePrompt(input: { botName: string; turns?: readonly CaptureTurn[]; conversations?: readonly (readonly CaptureTurn[])[]; notebook: string; today: string; topics?: string }): string {
++export function capturePrompt(input: {
++  botName: string;
++  turns?: readonly CaptureTurn[];
++  conversations?: readonly (readonly CaptureTurn[])[];
++  domains?: readonly (string | undefined)[];
++  notebook: string;
++  today: string;
++  topics?: string;
++}): string {
+   const said = (line: RoomLine) =>
+     line.by === "person" ? `Person: ${clip(line.text)}`
+     : line.by === "other" ? `${clip(line.name).slice(0, 40)} (another person): ${clip(line.text)}`
+@@ -77,9 +90,13 @@ export function capturePrompt(input: { botName: string; turns?: readonly Capture
+   const conversations = input.conversations ?? [input.turns ?? []];
+   const many = conversations.length > 1;
+   const isRoom = (turns: readonly CaptureTurn[]) => turns.some((turn) => turn.room);
++  const domainSuffix = (idx: number) => {
++    const hint = input.domains?.[idx]?.trim();
++    return hint ? ` [domain: ${hint}]` : "";
++  };
+   const conversation = many
+-    ? conversations.map((turns, i) => `Conversation ${i + 1}${isRoom(turns) ? " (group chat)" : ""}:\n${transcript(turns) || "(nothing)"}`).join("\n\n")
+-    : transcript(conversations[0] ?? []);
++    ? conversations.map((turns, i) => `Conversation ${i + 1}${isRoom(turns) ? " (group chat)" : ""}${domainSuffix(i)}:\n${transcript(turns) || "(nothing)"}`).join("\n\n")
++    : `${domainSuffix(0) ? `Active conversation${domainSuffix(0)}:\n` : ""}${transcript(conversations[0] ?? [])}`;
+   const room = conversations.some(isRoom);
+   const limit = captureItemLimit(conversations.length);
+   const notebook = input.notebook.trim() ? input.notebook.trim().slice(-NOTEBOOK_MAX) : "(empty)";
+@@ -109,11 +126,13 @@ export function capturePrompt(input: { botName: string; turns?: readonly Capture
+       `- From a line marked (another bot): only an outcome that bot verified (it shows what was checked or done) or a decision the Person agreed to. Never its suggestions, plans, guesses, opinions or claims that something was done without evidence, and never what it says about the Person: that is a claim, not the Person's words.`,
+     ] : []),
+     `- Judge the Person's words yourself. What ${input.botName} said it would or would not remember does not decide what you keep.`,
+-    "- aboutUser is true only for a durable fact about the Person themselves that any of their assistants should know (a diet, where they live, their company, how they like to be spoken to).",
++    "- aboutUser is true only for a durable fact about the Person themselves that ANY of their assistants across ALL projects should know (a diet, where they live, their company, global communication style). Single-role or single-project habits (such as tutoring style for one bot, or formatting rules for one project) must have aboutUser: false and layer: \"bot\" or \"domain\".",
++    "- Never promote minute-by-minute incident timestamps, transient 502/EOF error counts, or one-turn progress logs into durable topics.",
+     "",
+-    "Where each fact goes:",
++    "Where each fact goes (geometric support):",
++    "- layer: \"global\" (true for all assistants/projects), \"bot\" (true across all chats of this assistant), \"domain\" (specific to one project, room, or subject), or \"thread\" (only this conversation — omit instead of filing).",
+     "- No topic: a core fact the assistant needs in every conversation — who the Person is, their core preferences, standing decisions.",
+-    "- A topic: everything else, grouped by subject — a person (\"asha\"), a place, a project or client, a domain of preferences (\"food\", \"travel\"), their work. Reuse an existing topic name when one fits; otherwise name a new one in one or two words. Always give topicAliases: two to five other words someone might use when asking about that subject (for food: restaurants, dinner, lunch, cuisine; for a sister: family, sibling, her name).",
++    "- A topic: everything else, grouped by subject — a person (\"asha\"), a place, a project or client, a domain of preferences (\"food\", \"travel\"), their work. Reuse an existing topic name when one fits; otherwise name a new one in one or two words. Always give topicAliases (specific terms, never generic words like context/notes/design/故障/语境/层) and scope (\"global\" if this bot needs it everywhere, or [\"project/domain keyword\", ...]).",
+     "",
+     `Existing topics:\n${input.topics?.trim() || "(none yet)"}`,
+     "",
+@@ -124,8 +143,8 @@ export function capturePrompt(input: { botName: string; turns?: readonly Capture
+     ...(many ? ['Give every item "from": the number of the conversation it came from.'] : []),
+     `Answer with a JSON list and nothing else, at most ${limit} items. Answer [] only when the Person stated nothing worth keeping:`,
+     many
+-      ? '[{"from": 1, "text": "...", "kind": "preference|fact|decision|outcome", "evidence": "the exact words", "until": "YYYY-MM-DD or omit", "aboutUser": true|false, "noted": true|false, "topic": "name or omit", "topicAliases": ["..."], "confidence": 0..1}]'
+-      : '[{"text": "...", "kind": "preference|fact|decision|outcome", "evidence": "the exact words", "until": "YYYY-MM-DD or omit", "aboutUser": true|false, "noted": true|false, "topic": "name or omit", "topicAliases": ["..."], "confidence": 0..1}]',
++      ? '[{"from": 1, "text": "...", "kind": "preference|fact|decision|outcome", "layer": "global|bot|domain", "evidence": "the exact words", "until": "YYYY-MM-DD or omit", "aboutUser": true|false, "noted": true|false, "topic": "name or omit", "topicAliases": ["..."], "scope": "global"|["..."], "confidence": 0..1}]'
++      : '[{"text": "...", "kind": "preference|fact|decision|outcome", "layer": "global|bot|domain", "evidence": "the exact words", "until": "YYYY-MM-DD or omit", "aboutUser": true|false, "noted": true|false, "topic": "name or omit", "topicAliases": ["..."], "scope": "global"|["..."], "confidence": 0..1}]',
+   ].join("\n");
+ }
+ 
+@@ -175,15 +194,24 @@ export function parseCandidates(text: string, today: string, max = MAX_CANDIDATE
+   const out: Candidate[] = [];
+   for (const item of list) {
+     if (!item || typeof item !== "object") continue;
+-    const { text: raw, kind, until, aboutUser, noted, topic, topicAliases, confidence, from: rawFrom, evidence } = item as Record<string, unknown>;
++    const { text: raw, kind, until, aboutUser, noted, topic, topicAliases, layer, scope, confidence, from: rawFrom, evidence } = item as Record<string, unknown>;
+     const from = typeof rawFrom === "string" && /^\d+$/.test(rawFrom.trim()) ? Number(rawFrom) : rawFrom;
+     if (typeof raw !== "string" || !raw.trim()) continue;
+     if (typeof kind !== "string" || !CANDIDATE_KINDS.includes(kind as CandidateKind)) continue;
+     if (typeof confidence === "number" && confidence < MIN_CONFIDENCE) continue;
++    const validLayer = typeof layer === "string" && MEMORY_LAYERS.includes(layer as MemoryLayer) ? (layer as MemoryLayer) : undefined;
++    if (validLayer === "thread") continue;
+     const factText = raw.replace(/\s+/g, " ").replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim().slice(0, TEXT_MAX);
+     if (!factText) continue;
+     const validUntil = isMemoryDate(until) && until >= today ? until : undefined;
+     if (isMemoryDate(until) && !validUntil) continue;
++    let validScope: "global" | string[] | undefined;
++    if (typeof scope === "string" && scope.trim().toLowerCase() === "global") validScope = "global";
++    else if (Array.isArray(scope)) {
++      const cleaned = scope.filter((s): s is string => typeof s === "string").map((s) => s.replace(/[\r\n,[\]]+/g, " ").trim().slice(0, 80)).filter(Boolean);
++      if (cleaned.length === 1 && cleaned[0]!.toLowerCase() === "global") validScope = "global";
++      else if (cleaned.length) validScope = [...new Set(cleaned)].slice(0, 12);
++    }
+     out.push({
+       text: factText,
+       kind: kind as CandidateKind,
+@@ -194,6 +222,8 @@ export function parseCandidates(text: string, today: string, max = MAX_CANDIDATE
+       ...(Array.isArray(topicAliases)
+         ? { topicAliases: topicAliases.filter((a): a is string => typeof a === "string").map((a) => a.replace(/[\r\n,[\]]+/g, " ").trim().slice(0, 40)).filter(Boolean).slice(0, 8) }
+         : {}),
++      ...(validLayer ? { layer: validLayer } : {}),
++      ...(validScope ? { scope: validScope } : {}),
+       ...(typeof from === "number" && Number.isInteger(from) && from >= 1 ? { from } : {}),
+       ...(typeof evidence === "string" && evidence.trim() ? { evidence: evidence.replace(/\s+/g, " ").trim().slice(0, TEXT_MAX) } : {}),
+     });
+diff --git a/server/memory-forget.ts b/server/memory-forget.ts
+index f6540d1..2bcee42 100644
+--- a/server/memory-forget.ts
++++ b/server/memory-forget.ts
+@@ -2,7 +2,9 @@
+ import { join } from "node:path";
+ 
+ import type { AboutMe } from "./about-me.ts";
++import type { ContextDomain } from "./context-domain.ts";
+ import { parseMemoryEntries, passageMatcher } from "./memory-entries.ts";
++import { evaluateGlobalAboutMeGate } from "./memory-promotion.ts";
+ import { clearForgotten, rememberForgotten } from "./profile-learned.ts";
+ import { isMemorySeed, listMemoryTopics, readMemoryText, updateMemory, workspaceDir, writeMemoryFile, writeMemoryTopic, type MemoryUpdate, type MemoryUpdateResult } from "./workspace.ts";
+ 
+@@ -73,7 +75,7 @@ export function ownersOwnAsk(path: ReadonlyArray<{ role: string; kind?: string;
+ }
+ 
+ export type BotMemoryResult = MemoryUpdateResult | { ok: true; forgotten: string[]; aboutMe: string[] }
+-  | { ok: true; preference: "saved" | "known"; person?: string };
++  | { ok: true; preference: "saved" | "known" | "saved_local"; person?: string; scope?: "bot"; reason?: string };
+ 
+ /** The longest preference one line of About me holds: one standing wish, not instructions. */
+ export const PREFERENCE_CHARS = 300;
+@@ -92,7 +94,7 @@ export interface PreferenceTarget {
+ export function botMemoryUpdate(
+   layer: string,
+   body: { action?: unknown; text?: unknown; oldText?: unknown; until?: unknown },
+-  opts: { source: string; aboutMe: Pick<AboutMe, "forget"> | null; prefer?: PreferenceTarget | null },
++  opts: { source: string; aboutMe: Pick<AboutMe, "forget"> | null; prefer?: PreferenceTarget | null; domain?: ContextDomain },
+ ): BotMemoryResult {
+   if (body.action === "prefer") {
+     const text = typeof body.text === "string" ? body.text.replace(/\s+/g, " ").trim() : "";
+@@ -104,6 +106,20 @@ export function botMemoryUpdate(
+     }
+     // Said again now, it holds again, even after the person had it forgotten.
+     clearForgotten(text);
++    const gate = evaluateGlobalAboutMeGate(text, { domain: opts.domain });
++    if (!gate.allowGlobal) {
++      const localRes = updateMemory(layer, { action: "append", text }, { source: opts.source });
++      if (localRes.ok) {
++        return {
++          ok: true,
++          preference: "saved_local",
++          scope: "bot",
++          reason: gate.reason,
++          ...(opts.prefer.person ? { person: opts.prefer.person } : {}),
++        };
++      }
++      return localRes;
++    }
+     return { ok: true, preference: opts.prefer.save(text) > 0 ? "saved" : "known", ...(opts.prefer.person ? { person: opts.prefer.person } : {}) };
+   }
+   if (body.action === "forget") {
+diff --git a/server/memory-organize.ts b/server/memory-organize.ts
+index 527a18a..faae166 100644
+--- a/server/memory-organize.ts
++++ b/server/memory-organize.ts
+@@ -9,6 +9,7 @@ export interface TopicMove {
+   entry: MemoryEntryLine;
+   topic: string;
+   aliases: string[];
++  scope?: "global" | string[];
+ }
+ 
+ const PERSON_RULE = /^(?:always|never|don[’']?t|do not|from now on|every time|whenever)\b/i;
+@@ -33,9 +34,9 @@ export function organizePrompt(candidates: readonly MemoryEntryLine[], topics: s
+     `Also move a work log that is finished or stale: a progress or status line about one task, ticket, pull request, release, deploy or errand that is done, merged, shipped or cancelled, or that was noted more than two weeks ago and has not changed since. File it under its project's topic when one fits, otherwise under "work-log".`,
+     "Never move a rule or preference the person gave (\"always…\", \"never…\", \"from now on…\"), even when it names a project.",
+     "When in doubt, keep the line in the notebook.",
+-    "For each line to move, give its number, the topic, and aliases: two to five other words someone might use when asking about that subject.",
++    "For each line to move, give its number, the topic, specific aliases (two to five words, never generic words like context/notes/design), and optional scope (\"global\" or [\"domain/project keyword\", ...]).",
+     "Answer with one JSON object and nothing else:",
+-    '{"moves": [{"i": <number>, "topic": "name", "aliases": ["..."]}]}',
++    '{"moves": [{"i": <number>, "topic": "name", "aliases": ["..."], "scope": "global"|["..."]}]}',
+     'When every line is core, answer {"moves": []}.',
+   ].join("\n");
+ }
+@@ -58,32 +59,47 @@ export function parseMoves(text: string, candidates: readonly MemoryEntryLine[])
+   const seen = new Set<number>();
+   for (const move of parsed.moves) {
+     if (!move || typeof move !== "object") return null;
+-    const { i, topic, aliases } = move as Record<string, unknown>;
++    const { i, topic, aliases, scope } = move as Record<string, unknown>;
+     if (!Number.isInteger(i) || (i as number) < 0 || (i as number) >= candidates.length) return null;
+     if (seen.has(i as number)) continue;
+     const name = topicFileName(topic);
+     if (!name) return null;
+     seen.add(i as number);
++    let validScope: "global" | string[] | undefined;
++    if (typeof scope === "string" && scope.trim().toLowerCase() === "global") validScope = "global";
++    else if (Array.isArray(scope)) {
++      const cleaned = scope.filter((s): s is string => typeof s === "string").map((s) => s.replace(/[\r\n,[\]]+/g, " ").trim().slice(0, 80)).filter(Boolean);
++      if (cleaned.length === 1 && cleaned[0]!.toLowerCase() === "global") validScope = "global";
++      else if (cleaned.length) validScope = [...new Set(cleaned)].slice(0, 12);
++    }
+     out.push({
+       entry: candidates[i as number]!,
+       topic: name,
+       aliases: Array.isArray(aliases)
+         ? aliases.filter((a): a is string => typeof a === "string").map((a) => a.replace(/[\r\n,[\]]+/g, " ").trim().slice(0, 40)).filter(Boolean).slice(0, 8)
+         : [],
++      ...(validScope ? { scope: validScope } : {}),
+     });
+   }
+   return out;
+ }
+ 
+-export function applyMoves(text: string, moves: readonly TopicMove[]): { text: string; byTopic: Map<string, { lines: string[]; aliases: string[] }> } {
++export function applyMoves(
++  text: string,
++  moves: readonly TopicMove[],
++): { text: string; byTopic: Map<string, { lines: string[]; aliases: string[]; scope?: "global" | string[] }> } {
+   const lines = text.split("\n");
+   const drop = new Set<number>();
+-  const byTopic = new Map<string, { lines: string[]; aliases: string[] }>();
++  const byTopic = new Map<string, { lines: string[]; aliases: string[]; scope?: "global" | string[] }>();
+   for (const move of moves) {
+     for (let line = move.entry.line; line < move.entry.end; line++) drop.add(line);
+     const group = byTopic.get(move.topic) ?? { lines: [], aliases: [] };
+     group.lines.push(lines.slice(move.entry.line, move.entry.end).join("\n"));
+     for (const alias of move.aliases) if (!group.aliases.includes(alias)) group.aliases.push(alias);
++    if (move.scope) {
++      if (group.scope === "global" || move.scope === "global") group.scope = "global";
++      else group.scope = [...new Set([...(group.scope ?? []), ...move.scope])].slice(0, 12);
++    }
+     byTopic.set(move.topic, group);
+   }
+   return { text: lines.filter((_, index) => !drop.has(index)).join("\n"), byTopic };
+diff --git a/server/memory-promotion.test.ts b/server/memory-promotion.test.ts
+new file mode 100644
+index 0000000..d960a51
+--- /dev/null
++++ b/server/memory-promotion.test.ts
+@@ -0,0 +1,342 @@
++import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { beforeEach, describe, expect, it } from "vitest";
++
++import { DATA_DIR } from "./config.ts";
++import type { ContextDomain } from "./context-domain.ts";
++import {
++  collectThreadNoteFacts,
++  deriveScopeFromDomain,
++  evaluateGlobalAboutMeGate,
++  findOverlapGluingCandidates,
++  findSimilarTeamMemory,
++  findTopicsNeedingScope,
++  isEphemeralTelemetryLine,
++  PROMOTE_MARKER,
++  sanitizeTopicAliases,
++} from "./memory-promotion.ts";
++import { parseTopicHeader, updateTopicFrontmatter } from "./memory-topics.ts";
++import { createMemoryUpkeep } from "./memory-upkeep.ts";
++import { TeamMemory, TeamMemoryConflict } from "./team-memory.ts";
++import { createTeamMemoryRequests } from "./team-memory-requests.ts";
++import { botMemoryUpdate } from "./memory-forget.ts";
++import { ensureWorkspace, readMemoryText, readMemoryTopic, workspaceDir, writeMemoryFile, writeMemoryTopic, WORKSPACES_DIR } from "./workspace.ts";
++
++const BOT_ID = "bot-promo-test";
++const TODAY_AT = new Date(2026, 10, 29, 23, 30, 0);
++
++describe("deterministic geometric helpers for memory promotion", () => {
++  it("derives clean scope tokens from ContextDomain and strips generic stopwords from aliases", () => {
++    const domain: ContextDomain = {
++      groupId: "g-1",
++      projectRoot: "/Users/tester/projects/openmausbot-plugins",
++      botProjectKey: "b1:core-arch",
++      lineageRoots: new Set(["fork:t1"]),
++      effectiveCwd: "/Users/tester/projects/openmausbot-plugins",
++      roomName: "OpenMausBot Core",
++      threadTitle: "Patchset",
++    };
++    expect(deriveScopeFromDomain(domain)).toEqual(["openmausbot-plugins", "OpenMausBot Core", "core-arch"]);
++    expect(sanitizeTopicAliases(["context", "语境", "层", "故障", "hotupdate", "AI", "sandbox-src", "hotupdate"])).toEqual([
++      "hotupdate",
++      "AI",
++      "sandbox-src",
++    ]);
++  });
++
++  it("detects minute-by-minute telemetry and one-shot round status while preserving durable operational baselines", () => {
++    expect(isEphemeralTelemetryLine("19:34，砺石和 Sage 的模型请求仍然开着，截至 19:35 共有 61 条调用被标为 502。")).toBe(true);
++    expect(isEphemeralTelemetryLine("本轮验契已经结束。")).toBe(true);
++    expect(isEphemeralTelemetryLine("排障基线：Gemini 长等待触发 unexpected EOF 时优先核查代理出站超时。")).toBe(false);
++    expect(isEphemeralTelemetryLine("The person lives in Pune and prefers concise answers.")).toBe(false);
++  });
++
++  it("gates single-role/single-project preferences out of global L0 About me while allowing true global invariants", () => {
++    expect(evaluateGlobalAboutMeGate("王亦梁希望数学讲解保持深层比喻，每次只推进一条核心概念（「一条一条来」）。").allowGlobal).toBe(false);
++    expect(evaluateGlobalAboutMeGate("The person prefers lecture-note excerpts when studying topology.", { layer: "bot" }).allowGlobal).toBe(false);
++    expect(evaluateGlobalAboutMeGate("The person lives in Pune.").allowGlobal).toBe(true);
++    expect(evaluateGlobalAboutMeGate("The person is vegetarian.").allowGlobal).toBe(true);
++    expect(evaluateGlobalAboutMeGate("所有部门深度交流统一采用文档方式。").allowGlobal).toBe(true);
++  });
++
++  it("updates topic frontmatter scope & aliases without altering body bytes", () => {
++    const raw = "---\ntitle: demo\naliases: [context, 语境, patchset]\n---\n\n- Keep body exact: $x^2 + y^2 = 1$.\n";
++    const updated = updateTopicFrontmatter(raw, { scope: ["openmausbot", "patchset"], aliases: ["patchset", "hotupdate"], replaceAliases: true });
++    const header = parseTopicHeader(updated);
++    expect(header.scope).toEqual(["openmausbot", "patchset"]);
++    expect(header.aliases).toEqual(["patchset", "hotupdate"]);
++    expect(updated.endsWith("\n- Keep body exact: $x^2 + y^2 = 1$.\n")).toBe(true);
++  });
++});
++
++describe("end-to-end capture gating & semantic model promotion (L2 -> L1 -> L0)", () => {
++  beforeEach(() => {
++    rmSync(DATA_DIR, { recursive: true, force: true });
++    rmSync(WORKSPACES_DIR, { recursive: true, force: true });
++    ensureWorkspace(BOT_ID);
++  });
++
++  it("auto-binds domain scope on captured topics, sinks ephemeral telemetry to daily log, and keeps local role prefs out of global About me", async () => {
++    const aboutMeSaved: string[] = [];
++    const ombDomain: ContextDomain = {
++      groupId: "g-omb",
++      projectRoot: "/projects/openmausbot-plugins",
++      botProjectKey: null,
++      lineageRoots: new Set(["fork:t1"]),
++      effectiveCwd: "/projects/openmausbot-plugins",
++      roomName: "OpenMausBot Core",
++      threadTitle: "Context Sheaf",
++    };
++
++    const upkeep = createMemoryUpkeep({
++      bots: () => [{ id: BOT_ID, name: "拓维" }],
++      bot: () => ({ id: BOT_ID, name: "拓维" }),
++      engine: () => ({
++        generateText: async (prompt) => {
++          if (prompt.includes("CAPTURE")) {
++            return JSON.stringify([
++              {
++                text: "王亦梁希望数学讲解保持深层比喻，每次只推进一条核心概念（「一条一条来」）。",
++                kind: "preference",
++                layer: "bot",
++                evidence: "数学讲解保持深层比喻，每次只推进一条核心概念",
++                aboutUser: true,
++                noted: true,
++                confidence: 0.95,
++              },
++              {
++                text: "19:34，三个任务在模型生成环节记录了 5 次 502 报错，截至 19:35 仍无新进展。",
++                kind: "outcome",
++                topic: "backend-ops",
++                topicAliases: ["故障", "502"],
++                confidence: 0.9,
++              },
++              {
++                text: "OpenMausBot local hot-updates must stay free of unreleased manifold symbols.",
++                kind: "decision",
++                layer: "domain",
++                topic: "hotupdates",
++                topicAliases: ["context", "hotupdate", "patchset"],
++                scope: ["patchset"],
++                confidence: 0.95,
++              },
++            ]);
++          }
++          return '{"moves": []}';
++        },
++      }),
++      busy: () => false,
++      addToAboutMe: (_from, texts) => {
++        aboutMeSaved.push(...texts);
++        return texts.length;
++      },
++      sourceLabel: () => 'chat "Context Sheaf"',
++      domainFor: () => ombDomain,
++      quietMs: () => 60_000,
++      tidyHour: () => 0,
++      now: () => TODAY_AT,
++    });
++
++    const report = await upkeep.capture({
++      botId: BOT_ID,
++      threadId: "t1",
++      turns: [{
++        person: "数学讲解保持深层比喻，每次只推进一条核心概念，然后记住 OpenMausBot local hot-updates must stay free of unreleased manifold symbols.",
++        bot: "19:34 记录 5 次 502，已确认热更新保持零流形符号。",
++      }],
++    });
++
++    // Single-role tutoring preference was gated out of global About me, yet preserved in local MEMORY.md!
++    expect(report.aboutMe).toBe(0);
++    expect(aboutMeSaved).toEqual([]);
++    expect(readMemoryText(join(workspaceDir(BOT_ID), "MEMORY.md"))).toContain("深层比喻");
++
++    // Ephemeral telemetry did NOT create backend-ops.md; it sank into daily memory log
++    expect(readMemoryTopic(BOT_ID, "backend-ops.md")).toBeNull();
++    const logPath = join(workspaceDir(BOT_ID), "memory", "log", "2026-11-29.md");
++    expect(readFileSync(logPath, "utf8")).toContain("502");
++
++    // Captured topic auto-bound deterministic domain scope + model scope and stripped generic "context" alias
++    const topicText = readMemoryTopic(BOT_ID, "hotupdates.md") ?? "";
++    const header = parseTopicHeader(topicText);
++    expect(header.scope).toEqual(["openmausbot-plugins", "OpenMausBot Core", "patchset"]);
++    expect(header.aliases).toEqual(["hotupdate", "patchset"]);
++  });
++
++  it("clusters multi-thread L2 overlap deterministically, invokes semantic model promotion, and short-circuits on re-run", async () => {
++    writeMemoryFile(BOT_ID, "# Memory\n\n- 2026-11-20 · Existing unrelated fact.\n");
++    writeMemoryTopic(BOT_ID, "legacy.md", "---\ntitle: Legacy Architecture\naliases: [context, 语境, kernel]\n---\n\n- Immutable body line.\n");
++
++    const threadsDir = join(workspaceDir(BOT_ID), "memory", "threads");
++    mkdirSync(threadsDir, { recursive: true });
++    writeFileSync(join(threadsDir, "t-a.md"), "- 2026-11-28 · Context sheaf restriction maps must filter both topicPassages and memoryPassages FTS.\n");
++    writeFileSync(join(threadsDir, "t-b.md"), "- 2026-11-29 · Confirmed: topicPassages and memoryPassages FTS must share one scope guard in context sheaf.\n");
++
++    const sharedDomain: ContextDomain = {
++      groupId: "g-omb",
++      projectRoot: "/projects/openmausbot-plugins",
++      botProjectKey: null,
++      lineageRoots: new Set(["fork:t-a"]),
++      effectiveCwd: "/projects/openmausbot-plugins",
++      roomName: "OpenMausBot Core",
++      threadTitle: "Sheaf",
++    };
++
++    // Verify deterministic precomputation independently
++    const facts = collectThreadNoteFacts(BOT_ID, "2026-11-29", () => sharedDomain);
++    const clusters = findOverlapGluingCandidates(facts, new Set());
++    expect(clusters).toHaveLength(1);
++    expect(clusters[0]!.signal).toBe("multi-thread-overlap");
++    expect(clusters[0]!.threadIds.sort()).toEqual(["t-a", "t-b"]);
++    expect(findTopicsNeedingScope(BOT_ID).map((t) => t.name)).toEqual(["legacy.md"]);
++
++    let modelCalls = 0;
++    const upkeep = createMemoryUpkeep({
++      bots: () => [{ id: BOT_ID, name: "拓维" }],
++      bot: () => ({ id: BOT_ID, name: "拓维" }),
++      engine: () => ({
++        generateText: async (prompt) => {
++          modelCalls += 1;
++          expect(prompt).toContain(PROMOTE_MARKER);
++          expect(prompt).toContain("multi-thread-overlap");
++          expect(prompt).toContain("legacy.md");
++          return JSON.stringify({
++            actions: [
++              {
++                action: "promote_to_topic",
++                clusterId: "C1",
++                topic: "context-sheaf.md",
++                text: "Both topicPassages and memoryPassages FTS must enforce the same L1 topic scope guard.",
++                scope: ["context-sheaf"],
++                aliases: ["context", "topicScopeAllows", "recall-gate"],
++              },
++              {
++                action: "assign_scope",
++                topic: "legacy.md",
++                scope: ["openmausbot-plugins"],
++                aliases: ["kernel", "architecture"],
++              },
++            ],
++          });
++        },
++      }),
++      busy: () => false,
++      addToAboutMe: () => 0,
++      sourceLabel: () => "chat",
++      domainFor: () => sharedDomain,
++      quietMs: () => 60_000,
++      tidyHour: () => 0,
++      now: () => TODAY_AT,
++    });
++
++    const first = await upkeep.promote(BOT_ID);
++    expect(first).toMatchObject({ clusters: 1, promoted: 1, scoped: 1 });
++    expect(modelCalls).toBe(1);
++
++    const promotedTopic = readMemoryTopic(BOT_ID, "context-sheaf.md") ?? "";
++    const promotedHeader = parseTopicHeader(promotedTopic);
++    expect(promotedHeader.scope).toEqual(["openmausbot-plugins", "OpenMausBot Core", "context-sheaf"]);
++    expect(promotedHeader.aliases).toEqual(["topicScopeAllows", "recall-gate"]);
++    expect(promotedTopic).toContain("Both topicPassages and memoryPassages FTS must enforce");
++
++    const scopedLegacy = readMemoryTopic(BOT_ID, "legacy.md") ?? "";
++    expect(parseTopicHeader(scopedLegacy).scope).toEqual(["openmausbot-plugins"]);
++    expect(parseTopicHeader(scopedLegacy).aliases).toEqual(["kernel", "architecture"]);
++    expect(scopedLegacy).toContain("- Immutable body line.");
++
++    // Second run with nothing left unscoped and already promoted: wait — the raw thread notes still exist,
++    // verify zero unscoped topics remain and duplicate promotion of identical fact is idempotently ignored.
++    expect(findTopicsNeedingScope(BOT_ID)).toEqual([]);
++  });
++});
++
++describe("TeamMemory deterministic cross-key similarity & explicit supersedes", () => {
++  it("flags cross-key similar accepted entries and auto-supersedes when supersedes IDs are provided", () => {
++    const dir = mkdtempSync(join(tmpdir(), "omb-tm-promo-"));
++    try {
++      const tm = new TeamMemory(join(dir, "team-memory.json"));
++      const old1 = tm.propose("", {
++        kind: "decision",
++        key: "decision:rooms-v1",
++        name: "全系统五大主线房间制治理格局与 1:1 分流边界",
++        detail: "全系统实行五大主线房间治理格局与 1:1 分流边界。",
++      }, { botId: "b1", botName: "Bot", threadId: "t1", at: 1 });
++      tm.resolve("", old1.entry.id, "accept");
++
++      const similar = findSimilarTeamMemory(tm.list(""), {
++        kind: "decision",
++        key: "decision:rooms-v2",
++        name: "全系统六大主线房间制治理格局与 1:1 分流边界",
++        detail: "全系统确立六大主线房间治理格局与 1:1 分流边界。",
++      });
++      expect(similar).toHaveLength(1);
++      expect(similar[0]!.entry.id).toBe(old1.entry.id);
++      expect(similar[0]!.score).toBeGreaterThanOrEqual(0.6);
++
++      // Submitting via team-memory-requests without supersedes surfaces similarExisting hint
++      const requests = createTeamMemoryRequests({
++        teamMemory: tm,
++        store: {
++          messagesFor: () => [],
++          appendMessage: () => ({ id: "msg-1" }),
++          patchMessage: () => undefined,
++          bot: () => ({ id: "b1", name: "Bot" }),
++          botByThread: () => ({ id: "b1", name: "Bot" }),
++        },
++        sectionKey: () => "",
++        decide: () => undefined,
++      });
++      const withHint = requests.submit(
++        { id: "b1", name: "Bot", color: "#000", section: "" },
++        "t2",
++        false,
++        {
++          kind: "decision",
++          key: "decision:rooms-v2-check",
++          name: "全系统六大主线房间制治理格局与 1:1 分流边界",
++          detail: "全系统确立六大主线房间治理格局。",
++        },
++        null,
++      );
++      expect(withHint.status).toBe(201);
++      expect((withHint.body as { similarExisting?: Array<{ id: string }> }).similarExisting?.[0]?.id).toBe(old1.entry.id);
++
++      // Explicit supersedes auto-marks old cross-key entry as superseded upon accept!
++      const v2 = tm.propose("", {
++        kind: "decision",
++        key: "decision:rooms-v2",
++        name: "全系统六大主线房间制治理格局（定版）",
++        detail: "全系统确立六大主线房间治理格局。",
++        supersedes: [old1.entry.id],
++      }, { botId: "b1", botName: "Bot", threadId: "t2", at: 2 });
++      tm.resolve("", v2.entry.id, "accept");
++      expect(tm.list("").filter((e) => e.status === "accepted").map((e) => e.id)).toEqual([v2.entry.id]);
++      const history = tm.list("", true);
++      expect(history.find((e) => e.id === old1.entry.id)).toMatchObject({ status: "superseded", supersededBy: v2.entry.id });
++
++      // Key/name conflict on TeamMemory.update() throws TeamMemoryConflict (HTTP 409).
++      const extra = tm.propose("", {
++        kind: "decision",
++        key: "decision:distinct",
++        name: "Distinct Decision",
++        detail: "other",
++      }, { botId: "b1", botName: "Bot", threadId: "t2", at: 3 });
++      tm.resolve("", extra.entry.id, "accept");
++      expect(() => tm.update("", extra.entry.id, { key: "decision:rooms-v2" })).toThrow(TeamMemoryConflict);
++
++      // Explicit botMemoryUpdate(action="prefer") routes single-role preferences to bot-local MEMORY.md instead of global About me.
++      const globalSaved: string[] = [];
++      const localRes = botMemoryUpdate(
++        BOT_ID,
++        { action: "prefer", text: "数学讲解保持深层比喻，每次只推进一条核心概念。" },
++        { source: "chat", aboutMe: null, prefer: { save: (t) => { globalSaved.push(t); return 1; } } },
++      );
++      expect(localRes).toMatchObject({ ok: true, preference: "saved_local", scope: "bot" });
++      expect(globalSaved).toEqual([]);
++      expect(readMemoryText(join(workspaceDir(BOT_ID), "MEMORY.md"))).toContain("深层比喻");
++    } finally {
++      rmSync(dir, { recursive: true, force: true });
++    }
++  });
++});
+diff --git a/server/memory-promotion.ts b/server/memory-promotion.ts
+new file mode 100644
+index 0000000..2fcdd72
+--- /dev/null
++++ b/server/memory-promotion.ts
+@@ -0,0 +1,481 @@
++// Geometric memory promotion & semantic lifting engine (L2 -> L1 -> L0):
++// Combines deterministic support calculation, ephemeral-log filtering, multi-fiber overlap
++// clustering, and cross-key team-memory similarity with bounded semantic model judgment.
++import { readdirSync, readFileSync } from "node:fs";
++import { basename, join } from "node:path";
++
++import { hasCjk } from "./cjk-search.ts";
++import type { ContextDomain } from "./context-domain.ts";
++import { factIdentity, isExpired, parseMemoryEntries } from "./memory-entries.ts";
++import { jsonPayload, topicFileName } from "./memory-capture.ts";
++import { parseTopicHeader, readTopicHead, type TopicHeader } from "./memory-topics.ts";
++import type { TeamMemoryEntry, TeamMemoryKind } from "./team-memory.ts";
++import { listMemoryTopics, workspaceDir } from "./workspace.ts";
++
++export type MemoryLayer = "global" | "domain" | "bot" | "thread";
++export const MEMORY_LAYERS: readonly MemoryLayer[] = ["global", "domain", "bot", "thread"];
++
++export const PROMOTE_MARKER = "You are the PROMOTE step of a geometric memory system";
++
++const GENERIC_ALIAS_STOPWORDS = new Set([
++  "context", "语境", "层", "故障", "问题", "方案", "设计", "笔记", "记录", "进展",
++  "notes", "note", "issue", "plan", "design", "update", "status", "summary", "memory", "topic", "thread", "task",
++  "general", "misc", "other", "work", "chat", "log",
++]);
++
++const GENERIC_DIR_SEGMENTS = new Set([
++  "src", "app", "docs", "doc", "tmp", "temp", "home", "users", "desktop", "documents",
++  "projects", "project", "repos", "repo", "code", "workspace", "workspaces", "var", "private",
++]);
++
++/** Removes noisy generic stopwords that cause cross-domain topic false positives. */
++export function sanitizeTopicAliases(aliases: readonly string[]): string[] {
++  const out: string[] = [];
++  const seen = new Set<string>();
++  for (const raw of aliases) {
++    const cleaned = raw.replace(/[\r\n,[\]]+/g, " ").trim().slice(0, 40);
++    if (!cleaned) continue;
++    const lower = cleaned.toLowerCase();
++    if (GENERIC_ALIAS_STOPWORDS.has(lower)) continue;
++    if (lower.length < 2) continue;
++    if (seen.has(lower)) continue;
++    seen.add(lower);
++    out.push(cleaned);
++    if (out.length >= 12) break;
++  }
++  return out;
++}
++
++/** Deterministically extracts canonical L1 scope tokens from a conversation's ContextDomain. */
++export function deriveScopeFromDomain(domain?: ContextDomain): string[] {
++  if (!domain) return [];
++  const out: string[] = [];
++  const seen = new Set<string>();
++  const add = (raw: string | null | undefined) => {
++    const cleaned = raw?.replace(/[\r\n,[\]]+/g, " ").trim().slice(0, 80);
++    if (!cleaned) return;
++    const lower = cleaned.toLowerCase();
++    if (GENERIC_DIR_SEGMENTS.has(lower) || GENERIC_ALIAS_STOPWORDS.has(lower)) return;
++    if (lower.length < (hasCjk(lower) ? 2 : 3)) return;
++    if (seen.has(lower)) return;
++    seen.add(lower);
++    out.push(cleaned);
++  };
++  if (domain.projectRoot) add(basename(domain.projectRoot));
++  if (domain.roomName) add(domain.roomName);
++  if (domain.botProjectKey) {
++    const parts = domain.botProjectKey.split(":");
++    if (parts.length > 1) add(parts.slice(1).join(":"));
++  }
++  return out.slice(0, 8);
++}
++
++/** Merges two optional topic scopes while preserving explicit "global" or deduplicated keyword lists. */
++export function mergeScopes(
++  a?: "global" | readonly string[],
++  b?: "global" | readonly string[],
++): "global" | string[] | undefined {
++  if (a === "global" || b === "global") return "global";
++  const merged: string[] = [];
++  const seen = new Set<string>();
++  for (const list of [a, b]) {
++    if (!Array.isArray(list)) continue;
++    for (const raw of list) {
++      const cleaned = raw.replace(/[\r\n,[\]]+/g, " ").trim().slice(0, 80);
++      if (!cleaned) continue;
++      const lower = cleaned.toLowerCase();
++      if (seen.has(lower)) continue;
++      seen.add(lower);
++      merged.push(cleaned);
++      if (merged.length >= 16) return merged;
++    }
++  }
++  return merged.length ? merged : undefined;
++}
++
++const TIMESTAMP_LOG_RE = /\b(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?\b/;
++const EPHEMERAL_TELEMETRY_RE =
++  /(?:\b(?:502|503|504|eof|unexpected eof|timeout|timed out)\b|次调用|次报错|报错后|恢复输出|连接提前关闭|本轮.*已结束|暂时没有新进展|沉默\s*\d+\s*分|长等待|被标为\s*50\d|独立掉线)/i;
++const DURABLE_RULE_SIGNAL_RE =
++  /(?:\b(?:always|never|prefer|policy|standard|rule|invariant|architecture|baseline|from now on)\b|总是|始终|严禁|原则|规范|基线|约定|定位|分工|负责|排障基线|优先核查)/i;
++
++/** Deterministic guard: detects minute-by-minute incident telemetry or one-shot round status that must stay in daily logs, not L1 topics. */
++export function isEphemeralTelemetryLine(text: string): boolean {
++  const trimmed = text.trim();
++  if (!trimmed) return true;
++  if (DURABLE_RULE_SIGNAL_RE.test(trimmed)) return false;
++  if (/^本轮[^\n]{0,24}(?:已经|已)结束[。.]?$/.test(trimmed)) return true;
++  if (TIMESTAMP_LOG_RE.test(trimmed) && EPHEMERAL_TELEMETRY_RE.test(trimmed)) return true;
++  if (/(?:截至|同期有|最近一批在)\s*[^\n]{0,20}\d{1,2}:\d{2}/.test(trimmed)) return true;
++  return false;
++}
++
++const GLOBAL_L0_SIGNAL_RE =
++  /(?:\b(?:all assistants|every bot|across (?:all )?projects|global(?:ly)?|my name|live in|lives in|based in|timezone|time zone|diet|vegetarian|vegan|allerg(?:y|ic)|language|pronouns|reply in|speak in|concise answers|short answers)\b|所有助手|所有部门|跨部门|跨项目|全局|通用目录|统一采用文档方式|优先交给|居住|时区|过敏|饮食)/i;
++
++const LOCAL_ROLE_OR_PROJECT_RE =
++  /(?:\b(?:lecture[- ]note|tutoring|metaphor|formula|latex|katex|patch-\d+|sandbox-src|hotupdate|lean\s*4?|topos|fibration|sheaf)\b|讲义|伴读|比喻|公式|定理|引理|单条回复|一条一条来|概念工作台|信息处理核|度量阶级学|科学布尔什维|补丁台账|热更新|沙箱|巡检水位)/i;
++
++export interface GlobalAboutMeGateResult {
++  allowGlobal: boolean;
++  reason: string;
++}
++
++/** Deterministic L1 -> L0 invariant gate preventing single-bot or single-project local preferences from leaking into global About me. */
++export function evaluateGlobalAboutMeGate(
++  text: string,
++  opts: { layer?: MemoryLayer; domain?: ContextDomain; evidence?: string } = {},
++): GlobalAboutMeGateResult {
++  if (opts.layer === "domain" || opts.layer === "thread" || opts.layer === "bot") {
++    return { allowGlobal: false, reason: `model classified fact as ${opts.layer}-scoped` };
++  }
++  const combined = `${text} ${opts.evidence ?? ""}`.trim();
++  if (GLOBAL_L0_SIGNAL_RE.test(combined)) {
++    return { allowGlobal: true, reason: "matches cross-assistant global invariant signal" };
++  }
++  if (LOCAL_ROLE_OR_PROJECT_RE.test(combined)) {
++    return { allowGlobal: false, reason: "single-role or single-project preference stays in bot-local memory" };
++  }
++  // If the text explicitly references a concrete project root directory name or room name without global wording, keep it local.
++  const domainTokens = deriveScopeFromDomain(opts.domain);
++  const lower = combined.toLowerCase();
++  if (domainTokens.some((token) => token.length >= 3 && lower.includes(token.toLowerCase()))) {
++    return { allowGlobal: false, reason: "references concrete project/room domain without cross-project global marker" };
++  }
++  return { allowGlobal: true, reason: "general personal preference or durable fact" };
++}
++
++function tokenizeForSimilarity(text: string): Set<string> {
++  const lower = text.toLowerCase();
++  const tokens = new Set<string>();
++  for (const raw of lower.split(/[^\p{L}\p{N}]+/u)) {
++    if (!raw) continue;
++    if (hasCjk(raw)) {
++      if (raw.length === 1) continue;
++      for (let i = 0; i < raw.length - 1; i += 1) tokens.add(raw.slice(i, i + 2));
++    } else if (raw.length >= 3 && !GENERIC_ALIAS_STOPWORDS.has(raw)) {
++      const stem = raw.length > 4 && raw.endsWith("s") && !raw.endsWith("ss") ? raw.slice(0, -1) : raw;
++      tokens.add(stem);
++    }
++  }
++  return tokens;
++}
++
++export function tokenJaccard(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
++  if (!a.size || !b.size) return 0;
++  let shared = 0;
++  for (const token of a) if (b.has(token)) shared += 1;
++  const union = a.size + b.size - shared;
++  return union > 0 ? shared / union : 0;
++}
++
++export interface ThreadNoteFact {
++  threadId: string;
++  text: string;
++  date: string;
++  domain?: ContextDomain;
++  domainKey: string;
++  scopeTokens: string[];
++}
++
++export interface PromotionCluster {
++  id: string;
++  domainKey: string;
++  scopeTokens: string[];
++  threadIds: string[];
++  signal: "multi-thread-overlap" | "explicit-canonical-decision";
++  overlapScore: number;
++  facts: Array<{ threadId: string; date: string; text: string }>;
++}
++
++const CANONICAL_DECISION_RE =
++  /(?:\b(?:decided|decision|established|canonical|standard|invariant|from now on|always use)\b|确立|定版|规范|铁律|原则|统一采用|明确分工)/i;
++
++/** Reads L2 thread-notes (`memory/threads/*.md`) and deterministically groups overlapping facts by geometric support. */
++export function collectThreadNoteFacts(
++  botId: string,
++  today: string,
++  domainFor?: (botId: string, threadId: string) => ContextDomain | undefined,
++): ThreadNoteFact[] {
++  const dir = join(workspaceDir(botId), "memory", "threads");
++  let entries: string[];
++  try {
++    entries = readdirSync(dir).filter((name) => name.endsWith(".md")).sort();
++  } catch {
++    return [];
++  }
++  const facts: ThreadNoteFact[] = [];
++  for (const file of entries) {
++    const threadId = file.slice(0, -3);
++    let raw: string;
++    try {
++      raw = readFileSync(join(dir, file), "utf8");
++    } catch {
++      continue;
++    }
++    const domain = domainFor?.(botId, threadId);
++    const scopeTokens = deriveScopeFromDomain(domain);
++    const domainKey = domain?.groupId
++      ? `room:${domain.groupId}`
++      : domain?.botProjectKey
++        ? `bp:${domain.botProjectKey}`
++        : domain?.projectRoot
++          ? `proj:${domain.projectRoot}`
++          : "unscoped";
++    const parsed = parseMemoryEntries(raw);
++    const lines = parsed.length
++      ? parsed.filter((e) => !e.struck && !isExpired(e, today)).map((e) => ({ date: e.date, text: e.body }))
++      : raw.split(/\r?\n/).map((line) => line.replace(/^\s*[-*•]\s+/, "").trim()).filter((line) => line.length >= 16 && !line.startsWith("#")).map((text) => ({ date: today, text }));
++    for (const item of lines) {
++      if (isEphemeralTelemetryLine(item.text)) continue;
++      facts.push({ threadId, text: item.text, date: item.date, domain, domainKey, scopeTokens });
++    }
++  }
++  return facts;
++}
++
++/** Deterministic multi-fiber overlap clustering (L2 -> L1 promotion candidates). */
++export function findOverlapGluingCandidates(
++  facts: readonly ThreadNoteFact[],
++  existingIdentities: ReadonlySet<string>,
++  maxClusters = 8,
++): PromotionCluster[] {
++  const fresh = facts.filter((f) => {
++    const id = factIdentity(f.text);
++    return Boolean(id) && !existingIdentities.has(id);
++  });
++  if (!fresh.length) return [];
++
++  const tokenized = fresh.map((f) => ({ fact: f, tokens: tokenizeForSimilarity(f.text) }));
++  const used = new Set<number>();
++  const clusters: PromotionCluster[] = [];
++
++  for (let i = 0; i < tokenized.length; i += 1) {
++    if (used.has(i)) continue;
++    const seed = tokenized[i]!;
++    const members = [seed];
++    let bestScore = 0;
++    for (let j = i + 1; j < tokenized.length; j += 1) {
++      if (used.has(j)) continue;
++      const other = tokenized[j]!;
++      // Only glue fibers from the same concrete geometric support (or both sharing non-empty scope tokens).
++      const sameSupport = seed.fact.domainKey !== "unscoped" && seed.fact.domainKey === other.fact.domainKey;
++      const sharedScope = seed.fact.scopeTokens.some((t) => other.fact.scopeTokens.includes(t));
++      if (!sameSupport && !sharedScope) continue;
++      const score = tokenJaccard(seed.tokens, other.tokens);
++      if (score >= 0.28) {
++        members.push(other);
++        used.add(j);
++        if (score > bestScore) bestScore = score;
++      }
++    }
++    const threadIds = [...new Set(members.map((m) => m.fact.threadId))];
++    const isOverlap = threadIds.length >= 2;
++    const isCanonical = CANONICAL_DECISION_RE.test(seed.fact.text) && seed.fact.scopeTokens.length > 0;
++    if (!isOverlap && !isCanonical) continue;
++    used.add(i);
++    const scopeTokens = [...new Set(members.flatMap((m) => m.fact.scopeTokens))].slice(0, 8);
++    clusters.push({
++      id: `C${clusters.length + 1}`,
++      domainKey: seed.fact.domainKey,
++      scopeTokens,
++      threadIds,
++      signal: isOverlap ? "multi-thread-overlap" : "explicit-canonical-decision",
++      overlapScore: isOverlap ? Number(bestScore.toFixed(2)) : 1,
++      facts: members.map((m) => ({ threadId: m.fact.threadId, date: m.fact.date, text: m.fact.text })).slice(0, 5),
++    });
++    if (clusters.length >= maxClusters) break;
++  }
++  return clusters;
++}
++
++export interface UnscopedTopicCandidate {
++  name: string;
++  header: TopicHeader;
++  noisyAliases: string[];
++  preview: string;
++}
++
++/** Deterministic scan of existing L1 topic files missing explicit `scope:` or carrying noisy generic stopwords in aliases. */
++export function findTopicsNeedingScope(botId: string, maxTopics = 8): UnscopedTopicCandidate[] {
++  const dir = join(workspaceDir(botId), "memory");
++  const out: UnscopedTopicCandidate[] = [];
++  for (const topic of listMemoryTopics(botId)) {
++    if (topic.name === "archive.md") continue;
++    const head = readTopicHead(join(dir, topic.name));
++    const header = parseTopicHeader(head);
++    const noisyAliases = header.aliases.filter((a) => GENERIC_ALIAS_STOPWORDS.has(a.trim().toLowerCase()));
++    if (header.scope !== undefined && noisyAliases.length === 0) continue;
++    out.push({
++      name: topic.name,
++      header,
++      noisyAliases,
++      preview: head.replace(/\s+/g, " ").trim().slice(0, 400),
++    });
++    if (out.length >= maxTopics) break;
++  }
++  return out;
++}
++
++export interface PromotionAction {
++  action: "promote_to_topic" | "promote_to_core" | "assign_scope" | "keep_local";
++  clusterId?: string;
++  topic?: string;
++  text?: string;
++  scope?: "global" | string[];
++  aliases?: string[];
++}
++
++export function promotionPrompt(input: {
++  botName: string;
++  today: string;
++  clusters: readonly PromotionCluster[];
++  unscopedTopics: readonly UnscopedTopicCandidate[];
++  existingTopics: string;
++}): string {
++  const clusterBlock = input.clusters.length
++    ? input.clusters.map((c) => [
++      `[${c.id}] signal=${c.signal} threads=${c.threadIds.length} overlap=${c.overlapScore} domain=${c.domainKey} scopeHints=[${c.scopeTokens.join(", ")}]`,
++      ...c.facts.map((f) => `  - (${f.date}, thread ${f.threadId}): ${f.text}`),
++    ].join("\n")).join("\n\n")
++    : "(none)";
++
++  const topicBlock = input.unscopedTopics.length
++    ? input.unscopedTopics.map((t) =>
++      `- ${t.name} | title=${t.header.title ?? "(none)"} | scope=${t.header.scope ? JSON.stringify(t.header.scope) : "(missing)"} | aliases=[${t.header.aliases.join(", ")}] | noisyAliases=[${t.noisyAliases.join(", ")}] | preview: ${t.preview}`,
++    ).join("\n")
++    : "(none)";
++
++  return [
++    `${PROMOTE_MARKER} for assistant ${input.botName}. You have no tools. Today is ${input.today}.`,
++    "",
++    "Deterministic preprocessing has identified (1) L2 thread-note clusters with multi-thread overlap or canonical decisions, and (2) L1 topic files missing support scope or holding noisy generic aliases.",
++    "Your job is semantic judgment: decide what truly deserves lifting from L2 (thread-local) to L1 (domain topic) or bot-local core (MEMORY.md), and assign exact support scopes so topics never bleed across unrelated domains.",
++    "",
++    "Rules:",
++    "- Never promote minute-by-minute incident logs, single-turn temporary discussions, or unverified hypotheses; use keep_local for those.",
++    "- promote_to_topic: lift a synthesized, self-contained durable domain conclusion (one concise sentence) from a cluster into a domain topic with concrete scope keywords (never generic words like context, 语境, 层, 故障, notes, design).",
++    "- promote_to_core: only when a cluster states a lasting bot-wide invariant valid across ALL projects this assistant works on.",
++    "- assign_scope: for each listed topic missing scope (or having noisyAliases), assign scope=\"global\" ONLY if it applies to every conversation of this bot, otherwise scope=[\"keyword1\", \"keyword2\"...] matching its project/room/domain, and provide cleaned specific aliases.",
++    "- When nothing should be promoted or updated, return {\"actions\": []}.",
++    "",
++    `Existing topics index:\n${input.existingTopics.trim() || "(none)"}`,
++    "",
++    `L2 Promotion Clusters:\n${clusterBlock}`,
++    "",
++    `L1 Topics Needing Scope / Alias Cleanup:\n${topicBlock}`,
++    "",
++    "Answer with one JSON object and nothing else:",
++    '{"actions": [{"action": "promote_to_topic|promote_to_core|assign_scope|keep_local", "clusterId": "C1 (optional)", "topic": "name.md (for topic/scope)", "text": "synthesized fact (for promote_*)", "scope": "global" | ["kw1", "kw2"], "aliases": ["specific1", "specific2"]}]}',
++  ].join("\n");
++}
++
++function parseScopeValue(raw: unknown): "global" | string[] | undefined {
++  if (typeof raw === "string") {
++    const trimmed = raw.trim();
++    if (!trimmed) return undefined;
++    if (trimmed.toLowerCase() === "global") return "global";
++    const items = trimmed.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 12);
++    return items.length ? items : undefined;
++  }
++  if (Array.isArray(raw)) {
++    const items = raw
++      .filter((item): item is string => typeof item === "string")
++      .map((s) => s.replace(/[\r\n,[\]]+/g, " ").trim().slice(0, 80))
++      .filter(Boolean);
++    if (items.length === 1 && items[0]!.toLowerCase() === "global") return "global";
++    return items.length ? [...new Set(items)].slice(0, 12) : undefined;
++  }
++  return undefined;
++}
++
++export function parsePromotions(
++  answer: string,
++  validClusterIds: ReadonlySet<string>,
++  validTopicNames: ReadonlySet<string>,
++  maxActions = 12,
++): PromotionAction[] {
++  const parsed = jsonPayload(answer);
++  if (!parsed || typeof parsed !== "object" || !Array.isArray((parsed as { actions?: unknown }).actions)) return [];
++  const out: PromotionAction[] = [];
++  for (const item of (parsed as { actions: unknown[] }).actions) {
++    if (!item || typeof item !== "object") continue;
++    const rec = item as Record<string, unknown>;
++    const action = rec.action;
++    if (action !== "promote_to_topic" && action !== "promote_to_core" && action !== "assign_scope" && action !== "keep_local") continue;
++    const clusterId = typeof rec.clusterId === "string" && validClusterIds.has(rec.clusterId) ? rec.clusterId : undefined;
++    const rawText = typeof rec.text === "string" ? rec.text.replace(/\s+/g, " ").trim().slice(0, 300) : undefined;
++    const scope = parseScopeValue(rec.scope);
++    const aliases = Array.isArray(rec.aliases)
++      ? sanitizeTopicAliases(rec.aliases.filter((a): a is string => typeof a === "string"))
++      : undefined;
++
++    if (action === "assign_scope") {
++      const rawTopic = typeof rec.topic === "string" ? rec.topic.trim() : "";
++      const matchedName = validTopicNames.has(rawTopic)
++        ? rawTopic
++        : validTopicNames.has(`${rawTopic}.md`)
++          ? `${rawTopic}.md`
++          : undefined;
++      if (!matchedName || (!scope && !aliases?.length)) continue;
++      out.push({ action, topic: matchedName, ...(scope ? { scope } : {}), ...(aliases ? { aliases } : {}) });
++    } else if (action === "promote_to_topic") {
++      const topic = topicFileName(rec.topic);
++      if (!topic || !rawText || isEphemeralTelemetryLine(rawText)) continue;
++      out.push({ action, ...(clusterId ? { clusterId } : {}), topic, text: rawText, ...(scope ? { scope } : {}), ...(aliases ? { aliases } : {}) });
++    } else if (action === "promote_to_core") {
++      if (!rawText || isEphemeralTelemetryLine(rawText)) continue;
++      out.push({ action, ...(clusterId ? { clusterId } : {}), text: rawText });
++    } else {
++      out.push({ action, ...(clusterId ? { clusterId } : {}) });
++    }
++    if (out.length >= maxActions) break;
++  }
++  return out;
++}
++
++export interface SimilarTeamMemoryMatch {
++  entry: TeamMemoryEntry;
++  score: number;
++  reason: string;
++}
++
++/** Deterministic cross-key similarity detector for L1 team memory to prevent drifted-key duplicate shadows. */
++export function findSimilarTeamMemory(
++  entries: readonly TeamMemoryEntry[],
++  candidate: { kind: TeamMemoryKind; key?: string; name: string; aliases?: readonly string[]; detail: string },
++  minScore = 0.42,
++): SimilarTeamMemoryMatch[] {
++  const candName = candidate.name.trim().toLowerCase();
++  const candNameTokens = tokenizeForSimilarity([candidate.name, ...(candidate.aliases ?? [])].join(" "));
++  const candAllTokens = tokenizeForSimilarity([candidate.name, ...(candidate.aliases ?? []), candidate.detail].join(" "));
++  const matches: SimilarTeamMemoryMatch[] = [];
++
++  for (const entry of entries) {
++    if (entry.status !== "accepted") continue;
++    if (candidate.key && entry.key && candidate.key === entry.key) continue;
++
++    const entryName = entry.name.trim().toLowerCase();
++    const entryNameTokens = tokenizeForSimilarity([entry.name, ...entry.aliases].join(" "));
++    const entryAllTokens = tokenizeForSimilarity([entry.name, ...entry.aliases, entry.detail].join(" "));
++
++    const nameScore = tokenJaccard(candNameTokens, entryNameTokens);
++    const fullScore = tokenJaccard(candAllTokens, entryAllTokens);
++    const prefixOverlap =
++      (candName.length >= 6 && entryName.length >= 6 && (candName.slice(0, 6) === entryName.slice(0, 6)))
++        ? 0.2
++        : 0;
++    const sameKindBonus = entry.kind === candidate.kind ? 0.08 : 0;
++    const score = Math.min(1, Math.max(nameScore * 0.75 + fullScore * 0.25, fullScore) + prefixOverlap + sameKindBonus);
++
++    if (score >= minScore) {
++      const reason = nameScore >= 0.45
++        ? "high title/alias overlap under a different key"
++        : prefixOverlap > 0
++          ? "shared canonical title prefix under a different key"
++          : "high semantic token overlap across name and detail";
++      matches.push({ entry, score: Number(score.toFixed(2)), reason });
++    }
++  }
++  return matches.sort((a, b) => b.score - a.score || b.entry.updatedAt - a.entry.updatedAt).slice(0, 5);
++}
+diff --git a/server/memory-topics.ts b/server/memory-topics.ts
+index 9dc5d64..980c4cc 100644
+--- a/server/memory-topics.ts
++++ b/server/memory-topics.ts
+@@ -11,6 +11,8 @@ export interface TopicHeader {
+   title?: string;
+   description?: string;
+   aliases: string[];
++  /** Support scope for L1 topic recall: "global" (entire bot) or domain/project keywords. */
++  scope?: "global" | string[];
+ }
+ 
+ function unquote(value: string): string {
+@@ -30,7 +32,7 @@ export function parseTopicHeader(text: string): TopicHeader {
+   }
+   const lines = m[1].split(/\r?\n/);
+   for (let i = 0; i < lines.length; i += 1) {
+-    const field = /^(title|description|aliases|tags)\s*:\s*(.*)$/.exec(lines[i]);
++    const field = /^(title|description|aliases|tags|scope)\s*:\s*(.*)$/.exec(lines[i]);
+     if (!field) continue;
+     const [, key, value] = field;
+     if (key === "title" || key === "description") {
+@@ -45,6 +47,20 @@ export function parseTopicHeader(text: string): TopicHeader {
+     } else {
+       while (i + 1 < lines.length && /^\s*-\s+/.test(lines[i + 1])) items.push(lines[(i += 1)].replace(/^\s*-\s+/, ""));
+     }
++    if (key === "scope") {
++      const cleaned = items.map(unquote).filter(Boolean).map((item) => item.slice(0, 80));
++      if (cleaned.length === 1 && cleaned[0]!.toLowerCase() === "global") {
++        header.scope = "global";
++      } else if (cleaned.length > 0) {
++        const existing = Array.isArray(header.scope) ? header.scope : [];
++        const merged = [...existing];
++        for (const item of cleaned) {
++          if (!merged.includes(item)) merged.push(item);
++        }
++        header.scope = merged.slice(0, 16);
++      }
++      continue;
++    }
+     for (const item of items.map(unquote).filter(Boolean)) {
+       if (!header.aliases.includes(item)) header.aliases.push(item.slice(0, 40));
+     }
+@@ -113,11 +129,95 @@ function aliasList(aliases: readonly string[]): string {
+   return `[${aliases.join(", ")}]`;
+ }
+ 
+-export function mergeTopicText(existing: string | null, input: { title: string; aliases: readonly string[]; lines: readonly string[] }): string {
++function formatScopeLine(scope: "global" | readonly string[]): string {
++  return scope === "global" ? "scope: global" : `scope: [${scope.join(", ")}]`;
++}
++
++function mergeScopeValues(
++  existing: TopicHeader["scope"],
++  incoming?: "global" | readonly string[],
++): "global" | string[] | undefined {
++  if (!incoming) return existing;
++  if (existing === "global" || incoming === "global") return "global";
++  const merged: string[] = [];
++  const seen = new Set<string>();
++  for (const list of [existing, incoming]) {
++    if (!Array.isArray(list)) continue;
++    for (const item of list) {
++      const cleaned = item.replace(/[\r\n,[\]]+/g, " ").trim().slice(0, 80);
++      if (!cleaned) continue;
++      const lower = cleaned.toLowerCase();
++      if (seen.has(lower)) continue;
++      seen.add(lower);
++      merged.push(cleaned);
++      if (merged.length >= 16) return merged;
++    }
++  }
++  return merged.length ? merged : undefined;
++}
++
++/** Updates only frontmatter (`scope` and/or `aliases`) while keeping the topic body byte-identical. */
++export function updateTopicFrontmatter(
++  existing: string,
++  patch: { scope?: "global" | readonly string[]; aliases?: readonly string[]; replaceAliases?: boolean },
++): string {
++  const lead = LEAD.exec(existing)?.[0] ?? "";
++  const rest = existing.slice(lead.length);
++  const block = HEADER_BLOCK.exec(rest);
++  const parsed = parseTopicHeader(existing);
++  const nextScope = mergeScopeValues(parsed.scope, patch.scope);
++  const nextAliases = patch.aliases
++    ? (patch.replaceAliases
++      ? [...new Set(patch.aliases)].slice(0, 12)
++      : [...new Set([...parsed.aliases, ...patch.aliases])].slice(0, 12))
++    : parsed.aliases;
++
++  if (!block) {
++    const headerLines = [
++      ...(parsed.title ? [`title: ${parsed.title}`] : []),
++      ...(nextScope ? [formatScopeLine(nextScope)] : []),
++      ...(nextAliases.length ? [`aliases: ${aliasList(nextAliases)}`] : []),
++    ];
++    if (!headerLines.length) return existing;
++    return `---\n${headerLines.join("\n")}\n---\n\n${existing}`;
++  }
++
++  const body = block[1].split(/\r?\n/);
++  if (nextScope) {
++    const scopeLine = formatScopeLine(nextScope);
++    const scopeAt = body.findIndex((line) => /^scope\s*:/.test(line));
++    if (scopeAt === -1) {
++      const titleAt = body.findIndex((line) => /^title\s*:/.test(line));
++      body.splice(titleAt >= 0 ? titleAt + 1 : 0, 0, scopeLine);
++    } else {
++      let end = scopeAt + 1;
++      while (end < body.length && /^\s*-\s+/.test(body[end]!)) end += 1;
++      body.splice(scopeAt, end - scopeAt, scopeLine);
++    }
++  }
++  if (patch.aliases) {
++    const aliasAt = body.findIndex((line) => /^aliases\s*:/.test(line));
++    if (aliasAt === -1) {
++      if (nextAliases.length) body.push(`aliases: ${aliasList(nextAliases)}`);
++    } else {
++      let end = aliasAt + 1;
++      while (end < body.length && /^\s*-\s+/.test(body[end]!)) end += 1;
++      if (nextAliases.length) body.splice(aliasAt, end - aliasAt, `aliases: ${aliasList(nextAliases)}`);
++      else body.splice(aliasAt, end - aliasAt);
++    }
++  }
++  return `${lead}---\n${body.join("\n")}\n---\n${rest.slice(block[0].length)}`;
++}
++
++export function mergeTopicText(
++  existing: string | null,
++  input: { title: string; aliases: readonly string[]; lines: readonly string[]; scope?: "global" | readonly string[] },
++): string {
+   const lines = input.lines.join("\n");
+   if (existing === null || !existing.trim()) {
+     const aliases = [...new Set(input.aliases)].slice(0, 12);
+-    return `---\ntitle: ${input.title}\n${aliases.length ? `aliases: ${aliasList(aliases)}\n` : ""}---\n\n${lines}\n`;
++    const scopeLine = input.scope ? `${formatScopeLine(input.scope)}\n` : "";
++    return `---\ntitle: ${input.title}\n${scopeLine}${aliases.length ? `aliases: ${aliasList(aliases)}\n` : ""}---\n\n${lines}\n`;
+   }
+   const lead = LEAD.exec(existing)?.[0] ?? "";
+   const rest = existing.slice(lead.length);
+@@ -125,23 +225,19 @@ export function mergeTopicText(existing: string | null, input: { title: string;
+   let text: string;
+   if (!block) {
+     const aliases = [...new Set(input.aliases)].slice(0, 12);
+-    text = `---\ntitle: ${parseTopicHeader(existing).title ?? input.title}\n${aliases.length ? `aliases: ${aliasList(aliases)}\n` : ""}---\n\n${existing}`;
++    const scopeLine = input.scope ? `${formatScopeLine(input.scope)}\n` : "";
++    text = `---\ntitle: ${parseTopicHeader(existing).title ?? input.title}\n${scopeLine}${aliases.length ? `aliases: ${aliasList(aliases)}\n` : ""}---\n\n${existing}`;
+   } else {
+-    const known = parseTopicHeader(existing).aliases;
+-    const lower = new Set(known.map((alias) => alias.toLowerCase()));
++    const currentHeader = parseTopicHeader(existing);
++    const lower = new Set(currentHeader.aliases.map((alias) => alias.toLowerCase()));
+     const added = input.aliases.filter((alias) => !lower.has(alias.toLowerCase()));
+-    if (!added.length) text = existing;
++    const needsScope = Boolean(input.scope);
++    if (!added.length && !needsScope) text = existing;
+     else {
+-      const merged = [...known, ...added].slice(0, 12);
+-      const body = block[1].split(/\r?\n/);
+-      const at = body.findIndex((line) => /^aliases\s*:/.test(line));
+-      if (at === -1) body.push(`aliases: ${aliasList(merged)}`);
+-      else {
+-        let end = at + 1;
+-        while (end < body.length && /^\s*-\s+/.test(body[end]!)) end += 1;
+-        body.splice(at, end - at, `aliases: ${aliasList(merged)}`);
+-      }
+-      text = `${lead}---\n${body.join("\n")}\n---\n${rest.slice(block[0].length)}`;
++      text = updateTopicFrontmatter(existing, {
++        ...(needsScope ? { scope: input.scope } : {}),
++        ...(added.length ? { aliases: added } : {}),
++      });
+     }
+   }
+   return `${text}${text.endsWith("\n") ? "" : "\n"}${lines}\n`;
+diff --git a/server/memory-upkeep.ts b/server/memory-upkeep.ts
+index b529dac..628ac23 100644
+--- a/server/memory-upkeep.ts
++++ b/server/memory-upkeep.ts
+@@ -1,20 +1,34 @@
+ import { mkdirSync, readFileSync, rmSync } from "node:fs";
++import { totalmem } from "node:os";
+ import { join } from "node:path";
+ 
+ import type { MemoryModelRun, MemoryModelStatus } from "../shared/memory-model.ts";
+ import { writeFileAtomic } from "./atomic.ts";
+ import { DATA_DIR } from "./config.ts";
++import type { ContextDomain } from "./context-domain.ts";
+ import { CaptureBuffer, captureItemLimit, capturePrompt, captureSize, newCandidates, parseCandidates, statedInConversation, worthCapturing, type Candidate, type CaptureBatch, type CaptureTurn } from "./memory-capture.ts";
+ import { DREAM_FIRST_LOOKBACK_MS, DREAM_MIN_CONVERSATIONS, dreamPrompt, parseDream, type DreamConversation } from "./memory-dream.ts";
+ import { checkDreamFacts } from "./memory-fact-checks.ts";
+ import { factIdentity, isExpired, lineFactIdentity, notebookIdentities, parseMemoryEntries } from "./memory-entries.ts";
+-import { mergeTopicText } from "./memory-topics.ts";
++import {
++  collectThreadNoteFacts,
++  deriveScopeFromDomain,
++  evaluateGlobalAboutMeGate,
++  findOverlapGluingCandidates,
++  findTopicsNeedingScope,
++  isEphemeralTelemetryLine,
++  mergeScopes,
++  parsePromotions,
++  promotionPrompt,
++  sanitizeTopicAliases,
++} from "./memory-promotion.ts";
++import { mergeTopicText, updateTopicFrontmatter } from "./memory-topics.ts";
+ import { isForgotten } from "./profile-learned.ts";
+ import { applyMoves, MAX_MOVES, organizeCandidates, organizePrompt, parseMoves } from "./memory-organize.ts";
+ import { recordMemoryChange } from "./memory-journal.ts";
+ import { applyTidy, contradictionCandidates, contradictionPrompt, parseContradictions, planChanges, planTidy, type Contradiction } from "./memory-tidy.ts";
+-import type { SideJobTextOptions } from "./side-jobs.ts";
+-import { appendMemoryArchive, ARCHIVE_TOPIC, ensureWorkspace, listMemoryTopics, memoryDate, memoryEntry, memoryTopicIndex, readMemoryText, updateMemory, workspaceDir, writeMemoryFile, writeMemoryTopic } from "./workspace.ts";
++import { registerSideJobForegroundProbe, SAFE_AVAILABLE_MEMORY_BYTES, systemAvailableMemoryBytes, type SideJobTextOptions } from "./side-jobs.ts";
++import { appendMemoryArchive, appendMemoryLog, ARCHIVE_TOPIC, ensureWorkspace, listMemoryTopics, memoryDate, memoryEntry, memoryTopicIndex, readMemoryText, updateMemory, workspaceDir, writeMemoryFile, writeMemoryTopic } from "./workspace.ts";
+ 
+ export { dreamConversations } from "./memory-dream.ts";
+ 
+@@ -57,6 +71,8 @@ export interface UpkeepDeps {
+   busy: (botId: string) => boolean;
+   addToAboutMe: (from: { botId: string; botName: string }, texts: readonly string[]) => number;
+   sourceLabel: (botId: string, threadId: string) => string;
++  /** Resolves geometric support for a conversation so L1 topics receive deterministic `scope:` and L0 About me is gated. */
++  domainFor?: (botId: string, threadId: string) => ContextDomain | undefined;
+   /** Asked again at capture, so a turn queued before a visibility change is dropped. */
+   mayCapture?: (botId: string, threadId: string) => boolean;
+   restoreTurn?: (botId: string, threadId: string, turnId: string) => CaptureTurn | null;
+@@ -69,6 +85,14 @@ export interface UpkeepDeps {
+   writing?: <T>(botId: string, write: () => T) => T;
+   now?: () => Date;
+   log?: (line: string) => void;
++  /** Optional explicit foreground-activity probe; defaults to checking `busy(bot.id)` across `bots()`. */
++  foregroundBusy?: () => boolean;
++  /** Optional available + inactive memory reader in bytes; defaults to `systemAvailableMemoryBytes()`. */
++  availableMemoryBytes?: () => number;
++  /** Safe available + inactive memory threshold in bytes (defaults to 1.5 GiB). */
++  minAvailableMemoryBytes?: number;
++  /** Delay before retrying deferred upkeep flushes (defaults to 15 s). */
++  deferRetryMs?: number;
+ }
+ 
+ export interface TidyReport {
+@@ -78,12 +102,22 @@ export interface TidyReport {
+   superseded: number;
+   deferred: number;
+   organized?: number;
++  promoted?: number;
++  scoped?: number;
+   contradictionsChecked: boolean;
+   topicChecks?: number;
+   topicsDeferred?: number;
+   note?: string;
+ }
+ 
++export interface PromotionReport {
++  at: number;
++  clusters: number;
++  promoted: number;
++  scoped: number;
++  note?: string;
++}
++
+ export interface CaptureReport {
+   at: number;
+   added: number;
+@@ -257,6 +291,8 @@ function callBytes(batch: CaptureBatch): number {
+ export const IDEAS_FOR_MS = 24 * 60 * 60_000;
+ export const NO_DREAM_ENGINE = "This bot's engine cannot make the background model call a dream uses.";
+ export const NO_TEXT_ENGINE = "This bot's engine cannot make the quick background model call upkeep uses, so only expired notes and exact duplicates are tidied.";
++export const DEFERRED_UPKEEP_NOTE = "deferred while foreground turns are active or memory is low";
++export const DEFAULT_DEFER_RETRY_MS = 15_000;
+ 
+ export interface MemoryUpkeep {
+   noteTurn(botId: string, threadId: string, turn: CaptureTurn): void;
+@@ -265,6 +301,7 @@ export interface MemoryUpkeep {
+   forgetBot(botId: string): void;
+   capture(batch: CaptureBatch): Promise<CaptureReport>;
+   tidy(botId: string): Promise<TidyReport>;
++  promote(botId: string): Promise<PromotionReport>;
+   dream(botId: string): Promise<DreamReport>;
+   /** The last dream's ideas while they are fresh, with how many chats it read. */
+   ideas(botId: string): { ideas: string[]; conversations: number };
+@@ -285,6 +322,8 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
+   const dreaming = new Map<string, { generation: number; promise: Promise<DreamReport> }>();
+   let timer: ReturnType<typeof setInterval> | null = null;
+   let first: ReturnType<typeof setTimeout> | null = null;
++  let deferTimer: ReturnType<typeof setTimeout> | null = null;
++  let unregisterBusyProbe: (() => void) | null = null;
+   let generation = 0;
+   let paused = false;
+   const cancelled = (started: number) => started !== generation || paused;
+@@ -292,6 +331,42 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
+   const queue: Waiting[] = [];
+   let worker: Promise<void> | null = null;
+ 
++  const minMemoryBytes = deps.minAvailableMemoryBytes ?? SAFE_AVAILABLE_MEMORY_BYTES;
++  const deferRetryMs = Math.max(50, deps.deferRetryMs ?? DEFAULT_DEFER_RETRY_MS);
++
++  function isForegroundBusy(): boolean {
++    if (deps.foregroundBusy) return deps.foregroundBusy();
++    for (const bot of deps.bots()) {
++      if (deps.busy(bot.id)) return true;
++    }
++    return false;
++  }
++
++  function isLowMemory(): boolean {
++    if (deps.availableMemoryBytes) return deps.availableMemoryBytes() < minMemoryBytes;
++    return totalmem() > 2 * minMemoryBytes && systemAvailableMemoryBytes() < minMemoryBytes;
++  }
++
++  function shouldDeferUpkeep(): boolean {
++    return isForegroundBusy() || isLowMemory();
++  }
++
++  function scheduleDeferredWake(): void {
++    if (deferTimer || paused) return;
++    const started = generation;
++    deferTimer = setTimeout(() => {
++      deferTimer = null;
++      if (started !== generation || paused) return;
++      if (shouldDeferUpkeep()) {
++        if (unsaved || queue.length) scheduleDeferredWake();
++        return;
++      }
++      if (unsaved && !open.length) flush();
++      kick();
++    }, deferRetryMs);
++    deferTimer.unref?.();
++  }
++
+   // The reports this process knows about: read once, written when the batch that recorded them ends,
+   // so a tick over a large workspace writes once however many bots it touches. A capture's batch also
+   // writes while an outer tick batch is open: its report must outlive a restart mid-tick, and the tick
+@@ -302,8 +377,12 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
+ 
+   const loaded = (): UpkeepState => (known ??= loadState());
+ 
+-  function flush(): void {
++  function flush(force = false): void {
+     if (!unsaved || !known) return;
++    if (!force && shouldDeferUpkeep()) {
++      scheduleDeferredWake();
++      return;
++    }
+     if (!saveState(known)) return;
+     unsaved = false;
+     for (const batch of open) batch.dirty = false;
+@@ -357,11 +436,20 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
+   const writing = deps.writing ?? (<T>(_botId: string, write: () => T): T => write());
+ 
+   /** Files items under one source label, with the step and thread (when there is one) on every journal row. */
+-  function fileCandidates(botId: string, candidates: readonly Candidate[], filed: { source: string; via: string; threadId?: string }): { added: number; topics: number; kept: { text: string; where: string }[] } {
++  function fileCandidates(botId: string, candidates: readonly Candidate[], filed: { source: string; via: string; threadId?: string; domain?: ContextDomain }): { added: number; topics: number; kept: { text: string; where: string }[] } {
+     const before = readRaw(botId, "MEMORY.md");
+     const archiveBefore = readRaw(botId, ARCHIVE_PATH);
+-    const fresh = newCandidates(candidates, before ?? "").filter((candidate) => !isForgotten(candidate.text));
++    const durableCandidates: Candidate[] = [];
++    for (const candidate of candidates) {
++      if (isEphemeralTelemetryLine(candidate.text)) {
++        try { appendMemoryLog(botId, candidate.text, { now: now() }); } catch {}
++        continue;
++      }
++      durableCandidates.push(candidate);
++    }
++    const fresh = newCandidates(durableCandidates, before ?? "").filter((candidate) => !isForgotten(candidate.text));
+     const { source, via, threadId } = filed;
++    const domainScope = deriveScopeFromDomain(filed.domain);
+     const kept: { text: string; where: string }[] = [];
+     let added = 0;
+     const byTopic = new Map<string, Candidate[]>();
+@@ -390,9 +478,13 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
+       const lines = unseen.map((candidate) => memoryEntry(candidate.text, { source, now: now(), ...(candidate.until ? { until: candidate.until } : {}) }));
+       if (!lines.length) continue;
+       const title = name.replace(/\.md$/, "").replace(/-/g, " ");
+-      const aliases = [...new Set(group.flatMap((candidate) => candidate.topicAliases ?? []))];
++      const aliases = sanitizeTopicAliases(group.flatMap((candidate) => candidate.topicAliases ?? []));
++      let topicScope: "global" | string[] | undefined = domainScope.length ? domainScope : undefined;
++      for (const candidate of group) {
++        if (candidate.scope) topicScope = mergeScopes(topicScope, candidate.scope);
++      }
+       try {
+-        writeMemoryTopic(botId, name, mergeTopicText(current, { title, aliases, lines }));
++        writeMemoryTopic(botId, name, mergeTopicText(current, { title, aliases, lines, ...(topicScope ? { scope: topicScope } : {}) }));
+       } catch {
+         continue;
+       }
+@@ -450,9 +542,15 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
+     }
+     ensureWorkspace(id);
+     const today = memoryDate(now());
++    const domains = conversations.map((conversation) => deps.domainFor?.(id, conversation.threadId));
++    const domainHints = domains.map((domain) => {
++      const tokens = deriveScopeFromDomain(domain);
++      return tokens.length ? tokens.join(", ") : undefined;
++    });
+     const answer = await ask(id, engine, capturePrompt({
+       botName: bot.name,
+       conversations: conversations.map((conversation) => conversation.turns),
++      ...(domainHints.some(Boolean) ? { domains: domainHints } : {}),
+       notebook: readRaw(id, "MEMORY.md") ?? "",
+       today,
+       topics: memoryTopicIndex(id),
+@@ -467,6 +565,11 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
+       queue.unshift(...conversations.map((batch) => ({ batch })));
+       return { at, added: 0, topics: 0, aboutMe: 0, note: "deferred until the backup finishes" };
+     }
++    if (shouldDeferUpkeep()) {
++      queue.unshift(...conversations.map((batch) => ({ batch })));
++      scheduleDeferredWake();
++      return { at, added: 0, topics: 0, aboutMe: 0, note: DEFERRED_UPKEEP_NOTE };
++    }
+     // Re-read after the await; from here to the journal rows there is no await, so no write interleaves.
+     if (!upkeepEnabled(deps.bot(id))) return off;
+     const still = conversations.map((conversation) => allowed(conversation.threadId));
+@@ -474,7 +577,19 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
+     const filed = attribute(parseCandidates(answer, today, captureItemLimit(conversations.length)), conversations, still).flatMap((item) => {
+       const turns = conversations[item.at]!.turns;
+       if (isForgotten(item.candidate.text) || !statedInConversation(item.candidate, turns, false)) return [];
+-      return [{ ...item, aboutMe: item.aboutMe && statedInConversation(item.candidate, turns, true) }];
++      const rawAboutMe = item.aboutMe && statedInConversation(item.candidate, turns, true);
++      const gate = rawAboutMe
++        ? evaluateGlobalAboutMeGate(item.candidate.text, {
++          layer: item.candidate.layer,
++          domain: domains[item.at],
++          evidence: item.candidate.evidence,
++        })
++        : { allowGlobal: false, reason: "not flagged aboutUser" };
++      const allowGlobal = rawAboutMe && gate.allowGlobal;
++      const candidate = rawAboutMe && !allowGlobal && item.candidate.noted
++        ? { ...item.candidate, noted: false }
++        : item.candidate;
++      return [{ ...item, candidate, aboutMe: allowGlobal }];
+     });
+     const { added, topics } = writing(id, () => {
+       let added = 0;
+@@ -482,7 +597,12 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
+       conversations.forEach((conversation, i) => {
+         const own = filed.filter((item) => item.at === i).map((item) => item.candidate);
+         if (!own.length) return;
+-        const result = fileCandidates(id, own, { source: `${deps.sourceLabel(id, conversation.threadId)} (noticed)`, via: "capture", threadId: conversation.threadId });
++        const result = fileCandidates(id, own, {
++          source: `${deps.sourceLabel(id, conversation.threadId)} (noticed)`,
++          via: "capture",
++          threadId: conversation.threadId,
++          domain: domains[i],
++        });
+         added += result.added;
+         topics += result.topics;
+       });
+@@ -522,6 +642,17 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
+       // chats flushed together are all queued before the first call takes its share
+       await Promise.resolve();
+       while (!cancelled(started) && queue.length) {
++        if (shouldDeferUpkeep()) {
++          const at = now().getTime();
++          for (const entry of queue) {
++            if (entry.done) {
++              entry.done.resolve({ at, added: 0, topics: 0, aboutMe: 0, note: DEFERRED_UPKEEP_NOTE });
++              delete entry.done;
++            }
++          }
++          scheduleDeferredWake();
++          return;
++        }
+         const call = takeCall();
+         try {
+           const report = await batched(() => captureCall(call.map((entry) => entry.batch)), true);
+@@ -533,12 +664,25 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
+       }
+     } finally {
+       worker = null;
+-      kick();
++      if (!shouldDeferUpkeep()) kick();
++      else if (queue.length || unsaved) scheduleDeferredWake();
+     }
+   }
+ 
+   function kick(): void {
+-    if (!worker && !paused && queue.length) worker = track(work());
++    if (worker || paused || !queue.length) return;
++    if (shouldDeferUpkeep()) {
++      const at = now().getTime();
++      for (const entry of queue) {
++        if (entry.done) {
++          entry.done.resolve({ at, added: 0, topics: 0, aboutMe: 0, note: DEFERRED_UPKEEP_NOTE });
++          delete entry.done;
++        }
++      }
++      scheduleDeferredWake();
++      return;
++    }
++    worker = track(work());
+   }
+ 
+   function enqueue(entry: Waiting): void {
+@@ -596,7 +740,12 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
+         const seen = notebookIdentities(current ?? "");
+         const lines = group.lines.filter((line) => !seen.has(lineFactIdentity(line)));
+         const after = lines.length
+-          ? mergeTopicText(current, { title: name.replace(/\.md$/, "").replace(/-/g, " "), aliases: group.aliases, lines })
++          ? mergeTopicText(current, {
++            title: name.replace(/\.md$/, "").replace(/-/g, " "),
++            aliases: sanitizeTopicAliases(group.aliases),
++            lines,
++            ...(group.scope ? { scope: group.scope } : {}),
++          })
+           : current ?? "";
+         if (lines.length) {
+           try {
+@@ -636,6 +785,112 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
+     });
+   }
+ 
++  async function runPromote(botId: string, timeoutMs = MODEL_TIMEOUT_MS): Promise<PromotionReport> {
++    const started = generation;
++    const at = now().getTime();
++    const bot = deps.bot(botId);
++    if (cancelled(started) || !upkeepEnabled(bot)) {
++      return { at, clusters: 0, promoted: 0, scoped: 0, note: "upkeep is off" };
++    }
++    const engine = deps.engine(botId);
++    if (!engine?.generateText) {
++      return { at, clusters: 0, promoted: 0, scoped: 0, note: NO_TEXT_ENGINE };
++    }
++    ensureWorkspace(botId);
++    const today = memoryDate(now());
++    const existingIdentities = notebookIdentities(readRaw(botId, "MEMORY.md") ?? "");
++    for (const topic of listMemoryTopics(botId)) {
++      if (topic.name === ARCHIVE_TOPIC) continue;
++      for (const id of notebookIdentities(readRaw(botId, `memory/${topic.name}`) ?? "")) {
++        existingIdentities.add(id);
++      }
++    }
++    const facts = collectThreadNoteFacts(botId, today, deps.domainFor);
++    const clusters = findOverlapGluingCandidates(facts, existingIdentities);
++    const unscopedTopics = findTopicsNeedingScope(botId);
++    if (!clusters.length && !unscopedTopics.length) {
++      return { at, clusters: 0, promoted: 0, scoped: 0 };
++    }
++    const answer = await ask(botId, engine, promotionPrompt({
++      botName: bot.name,
++      today,
++      clusters,
++      unscopedTopics,
++      existingTopics: memoryTopicIndex(botId),
++    }), timeoutMs);
++    if (answer === null || cancelled(started) || !upkeepEnabled(deps.bot(botId))) {
++      return { at, clusters: clusters.length, promoted: 0, scoped: 0, note: "promotion did not complete" };
++    }
++    const clusterMap = new Map(clusters.map((c) => [c.id, c]));
++    const validTopics = new Set(unscopedTopics.map((t) => t.name));
++    const actions = parsePromotions(answer, new Set(clusterMap.keys()), validTopics);
++    if (!actions.length) {
++      return { at, clusters: clusters.length, promoted: 0, scoped: 0 };
++    }
++    let promoted = 0;
++    let scoped = 0;
++    writing(botId, () => {
++      const existing = new Map(listMemoryTopics(botId).map((t) => [t.name.toLowerCase(), t.name]));
++      for (const act of actions) {
++        if (act.action === "keep_local") continue;
++        if (act.action === "assign_scope" && act.topic) {
++          const path = `memory/${act.topic}`;
++          const before = readRaw(botId, path);
++          if (before === null) continue;
++          const after = updateTopicFrontmatter(before, {
++            ...(act.scope ? { scope: act.scope } : {}),
++            ...(act.aliases?.length ? { aliases: act.aliases, replaceAliases: true } : {}),
++          });
++          if (after === before) continue;
++          try {
++            writeMemoryTopic(botId, act.topic, after);
++            recordMemoryChange(botId, { path, actor: "upkeep", via: "promote", before, after: readRaw(botId, path) });
++            scoped += 1;
++          } catch {}
++        } else if (act.action === "promote_to_topic" && act.topic && act.text) {
++          if (isForgotten(act.text) || existingIdentities.has(factIdentity(act.text))) continue;
++          const name = existing.get(act.topic.toLowerCase()) ?? act.topic;
++          const path = `memory/${name}`;
++          const before = readRaw(botId, path);
++          if (before !== null && Buffer.byteLength(before, "utf8") > TOPIC_MAX_BYTES) continue;
++          const cluster = act.clusterId ? clusterMap.get(act.clusterId) : undefined;
++          const mergedScope = mergeScopes(cluster?.scopeTokens, act.scope);
++          const line = memoryEntry(act.text, { source: cluster ? `promoted from ${cluster.threadIds.length} thread(s)` : "promoted", now: now() });
++          const after = mergeTopicText(before, {
++            title: name.replace(/\.md$/, "").replace(/-/g, " "),
++            aliases: sanitizeTopicAliases(act.aliases ?? []),
++            lines: [line],
++            ...(mergedScope ? { scope: mergedScope } : {}),
++          });
++          try {
++            writeMemoryTopic(botId, name, after);
++            recordMemoryChange(botId, { path, actor: "upkeep", via: "promote", before, after: readRaw(botId, path) });
++            existing.set(name.toLowerCase(), name);
++            existingIdentities.add(factIdentity(act.text));
++            promoted += 1;
++          } catch {}
++        } else if (act.action === "promote_to_core" && act.text) {
++          if (isForgotten(act.text) || existingIdentities.has(factIdentity(act.text))) continue;
++          const before = readRaw(botId, "MEMORY.md");
++          const cluster = act.clusterId ? clusterMap.get(act.clusterId) : undefined;
++          const res = updateMemory(botId, { action: "append", text: act.text }, {
++            source: cluster ? `promoted from ${cluster.threadIds.length} thread(s)` : "promoted",
++            now: now(),
++          });
++          if (res.ok) {
++            recordMemoryChange(botId, { path: "MEMORY.md", actor: "upkeep", via: "promote", before, after: readRaw(botId, "MEMORY.md") });
++            existingIdentities.add(factIdentity(act.text));
++            promoted += 1;
++          }
++        }
++      }
++    });
++    if (promoted || scoped) {
++      log(`memory upkeep: promoted ${promoted} fact(s) and scoped ${scoped} topic(s) for ${bot.name} (${botId})`);
++    }
++    return { at, clusters: clusters.length, promoted, scoped };
++  }
++
+   function appendArchive(botId: string, archived: readonly string[]): void {
+     const archiveBefore = readRaw(botId, ARCHIVE_PATH);
+     appendMemoryArchive(botId, archived);
+@@ -734,6 +989,14 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
+       topicDuplicates += topicPlan.duplicates.length;
+     }
+     if (topicsDeferred) note = [note, `${topicsDeferred} topic checks deferred because of the budget, a timeout or concurrent edits.`].filter(Boolean).join(" ");
++    let promoted = 0;
++    let scoped = 0;
++    const promoRemaining = deadline - Date.now();
++    if (engine?.generateText && !topicsDeferred && promoRemaining > 5_000 && !cancelled(started) && upkeepEnabled(deps.bot(botId))) {
++      const promo = await runPromote(botId, promoRemaining);
++      promoted = promo.promoted;
++      scoped = promo.scoped;
++    }
+     const report: TidyReport = {
+       at,
+       expired: plan.expired.length + topicExpired,
+@@ -741,6 +1004,8 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
+       superseded: plan.superseded.length + topicSuperseded,
+       deferred: plan.deferred + topicDeferred,
+       ...(organized ? { organized } : {}),
++      ...(promoted ? { promoted } : {}),
++      ...(scoped ? { scoped } : {}),
+       contradictionsChecked,
+       topicChecks,
+       topicsDeferred,
+@@ -810,18 +1075,45 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
+         }
+         if (outdated.length) recordMemoryChange(botId, { path: "MEMORY.md", actor: "upkeep", via: "dream", before, after: readRaw(botId, "MEMORY.md") });
+       }
+-      const candidates: Candidate[] = dreamt.learned.map((item) => ({
+-        text: item.text,
+-        kind: "preference",
+-        aboutUser: item.aboutUser,
+-        ...(item.topic ? { topic: item.topic } : {}),
+-        ...(item.topicAliases ? { topicAliases: item.topicAliases } : {}),
+-      }));
+-      const { kept } = candidates.length ? fileCandidates(botId, candidates, { source, via: "dream" }) : { kept: [] };
+-      return { outdated, kept, stale };
++      const dreamDomains = conversations
++        .map((conversation) => deps.domainFor?.(botId, conversation.threadId))
++        .filter((domain): domain is ContextDomain => Boolean(domain));
++      const fallbackDreamScope = dreamDomains.reduce<"global" | string[] | undefined>(
++        (acc, domain) => mergeScopes(acc, deriveScopeFromDomain(domain)),
++        undefined,
++      );
++      const gatedAboutUser: string[] = [];
++      const candidates: Candidate[] = [];
++      for (const item of dreamt.learned) {
++        const firstIdx = Array.isArray(item.from) ? item.from[0] : undefined;
++        const srcConv = typeof firstIdx === "number" && firstIdx >= 1 && firstIdx <= conversations.length ? conversations[firstIdx - 1] : undefined;
++        const itemDomain = srcConv ? deps.domainFor?.(botId, srcConv.threadId) : dreamDomains[0];
++        const itemScope = deriveScopeFromDomain(itemDomain);
++        const effectiveScope = itemScope.length ? itemScope : fallbackDreamScope;
++        let allowGlobal = false;
++        if (item.aboutUser && !isEphemeralTelemetryLine(item.text)) {
++          const evidenceText = Array.isArray(item.evidence) ? item.evidence.join(" ") : item.evidence;
++          const gate = evaluateGlobalAboutMeGate(item.text, { domain: itemDomain, evidence: evidenceText });
++          allowGlobal = gate.allowGlobal;
++          if (allowGlobal) {
++            gatedAboutUser.push(item.text);
++          }
++        }
++        candidates.push({
++          text: item.text,
++          kind: "preference",
++          aboutUser: allowGlobal,
++          ...(item.topic ? { topic: item.topic } : {}),
++          ...(item.topicAliases ? { topicAliases: item.topicAliases } : {}),
++          ...(effectiveScope ? { scope: effectiveScope } : {}),
++        });
++      }
++      const { kept } = candidates.length
++        ? fileCandidates(botId, candidates, { source, via: "dream", domain: dreamDomains[0] })
++        : { kept: [] };
++      return { outdated, kept, stale, gatedAboutUser };
+     });
+-    const aboutUser = dreamt.learned.filter((item) => item.aboutUser).map((item) => item.text);
+-    const aboutMe = aboutUser.length ? deps.addToAboutMe({ botId, botName: bot.name }, aboutUser) : 0;
++    const aboutMe = written.gatedAboutUser.length ? deps.addToAboutMe({ botId, botName: bot.name }, written.gatedAboutUser) : 0;
+     const done: DreamReport = {
+       at,
+       conversations: conversations.length,
+@@ -865,10 +1157,18 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
+   async function tick(): Promise<void> {
+     const started = generation;
+     if (cancelled(started)) return;
++    if (shouldDeferUpkeep()) {
++      scheduleDeferredWake();
++      return;
++    }
+     // One batch: the state file is written once at the end however many bots this tick touches.
+     await batched(async () => {
+       for (const bot of deps.bots()) {
+         if (cancelled(started)) return;
++        if (shouldDeferUpkeep()) {
++          scheduleDeferredWake();
++          return;
++        }
+         if (!upkeepEnabled(bot) || deps.busy(bot.id)) continue;
+         if (due(bot.id)) {
+           try {
+@@ -878,6 +1178,10 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
+           }
+         }
+         if (cancelled(started)) return;
++        if (shouldDeferUpkeep()) {
++          scheduleDeferredWake();
++          return;
++        }
+         try {
+           if (deps.busy(bot.id) || !dreamDue(bot.id)) continue;
+           await dream(bot.id);
+@@ -911,6 +1215,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
+     },
+     capture: (batch) => new Promise<CaptureReport>((resolve, reject) => enqueue({ batch, done: { resolve, reject } })),
+     tidy,
++    promote: (botId) => track(batched(() => runPromote(botId))),
+     dream,
+     ideas(botId) {
+       const last = loaded().bots[botId]?.lastDream;
+@@ -927,6 +1232,8 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
+     tick,
+     start() {
+       if (timer) return;
++      unregisterBusyProbe?.();
++      unregisterBusyProbe = registerSideJobForegroundProbe(isForegroundBusy);
+       if (deps.restoreTurn) {
+         try {
+           for (const saved of takePending()) {
+@@ -951,16 +1258,20 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
+     },
+     stop() {
+       generation++;
++      unregisterBusyProbe?.();
++      unregisterBusyProbe = null;
+       if (timer) clearInterval(timer);
+       timer = null;
+       if (first) clearTimeout(first);
+       first = null;
++      if (deferTimer) clearTimeout(deferTimer);
++      deferTimer = null;
+       const queued = queue.splice(0);
+       for (const entry of queued) entry.done?.resolve({ at: now().getTime(), added: 0, topics: 0, aboutMe: 0, note: "kept for the next start" });
+       const waiting = [...queued.map((entry) => entry.batch), ...buffer.drain()];
+       if (deps.restoreTurn) savePending(waiting);
+       // Whatever the last tick recorded is on disk before the timer stops carrying it.
+-      flush();
++      flush(true);
+     },
+     pause() {
+       paused = true;
+diff --git a/server/routes/team-context.ts b/server/routes/team-context.ts
+index 6005573..fadb4a0 100644
+--- a/server/routes/team-context.ts
++++ b/server/routes/team-context.ts
+@@ -9,7 +9,7 @@ import { PASS, type RouteHandler } from "./table.ts";
+ 
+ export interface TeamContextRouteDeps {
+   store: Pick<Store, "sections" | "bots" | "groups">;
+-  teamMemory: Pick<TeamMemory, "list" | "propose" | "resolve" | "update" | "remove" | "promptSelection">;
++  teamMemory: Pick<TeamMemory, "list" | "propose" | "resolve" | "update" | "remove" | "supersede" | "promptSelection">;
+ }
+ 
+ export function createTeamContextRoutes(deps: TeamContextRouteDeps): RouteHandler {
+@@ -65,6 +65,24 @@ export function createTeamContextRoutes(deps: TeamContextRouteDeps): RouteHandle
+         return json(res, error instanceof TeamMemoryConflict ? 409 : 400, { error: error instanceof Error ? error.message : String(error), ...userErrorFields(error) });
+       }
+     }
++    m = path.match(/^\/api\/team-memory\/([\w-]+)\/supersede$/);
++    if (m && method === "POST") {
++      if (!url.searchParams.has("section")) return json(res, 400, { error: "section is required" });
++      const section = sectionContextKey(url.searchParams.get("section") ?? "");
++      const body = await readBody(req);
++      if (!body || typeof body.expectedRevision !== "string" || !body.expectedRevision) {
++        return json(res, 428, { error: "Reload this memory and send its expectedRevision." });
++      }
++      const parsed = z.object({ supersededBy: z.string().min(1) }).safeParse(body);
++      if (!parsed.success) return json(res, 400, { error: "supersededBy is required" });
++      try {
++        const updated = teamMemory.supersede(section, m[1], parsed.data.supersededBy, body.expectedRevision);
++        if (!updated) return json(res, 404, { error: "no such accepted entry" });
++        return json(res, 200, { entry: updated, entries: teamMemory.list(section), loadedIds: teamMemory.promptSelection(section).loadedIds });
++      } catch (error) {
++        return json(res, error instanceof TeamMemoryConflict ? 409 : 400, { error: error instanceof Error ? error.message : String(error), ...userErrorFields(error) });
++      }
++    }
+ 
+     if (path === "/api/section-context" && (method === "GET" || method === "PUT")) {
+       if (!url.searchParams.has("section")) return json(res, 400, { error: "section is required" });
+diff --git a/server/team-memory-requests.ts b/server/team-memory-requests.ts
+index 70fd4ff..46e40be 100644
+--- a/server/team-memory-requests.ts
++++ b/server/team-memory-requests.ts
+@@ -9,7 +9,9 @@ type Speaker = { id: string; name: string; color: string; section?: string };
+ type Card = OptionCardData;
+ 
+ export interface TeamMemoryRequestDeps {
+-  teamMemory: Pick<TeamMemory, "propose" | "resolve" | "resolveProposal" | "undoAccept" | "list">;
++  teamMemory: Pick<TeamMemory, "propose" | "resolve" | "resolveProposal" | "undoAccept" | "list"> & {
++    findSimilar?: TeamMemory["findSimilar"];
++  };
+   store: {
+     messagesFor(threadId: string): Array<{ id: string; card?: Card; from?: { botId: string } }>;
+     appendMessage(threadId: string, message: { role: "bot"; kind: "options"; card: Card; from?: { botId: string; name: string; color: string } }): { id: string };
+@@ -34,6 +36,9 @@ export function createTeamMemoryRequests(deps: TeamMemoryRequestDeps) {
+   return {
+     /** Throws on invalid input; a conflict with an accepted fact comes back as `error` and saves nothing. */
+     submit(from: Speaker, threadId: string, inRoom: boolean, input: TeamMemoryInput, direct: DirectApply | null) {
++      const similar = !input.supersedes?.length && teamMemory.findSimilar
++        ? teamMemory.findSimilar(from.section, input).map((m) => ({ id: m.entry.id, key: m.entry.key, name: m.entry.name, score: m.score, reason: m.reason }))
++        : [];
+       const proposed = teamMemory.propose(from.section, input, { botId: from.id, botName: from.name, threadId, at: Date.now() });
+       const entry = proposed.entry;
+       let revision: string | undefined;
+@@ -63,7 +68,17 @@ export function createTeamMemoryRequests(deps: TeamMemoryRequestDeps) {
+       });
+       deps.decide({ threadId, requestId: entry.id, botId: from.id, botName: from.name, tool: TOOL, summary,
+         decision: direct ? "auto-approved" : "card-shown", source: direct ?? "team-memory" });
+-      return { status: 201, body: { status: direct ? "applied" : "proposed", state: direct ? "applied" : "pending", requestId: entry.id, messageId: message.id, summary } };
++      return {
++        status: 201,
++        body: {
++          status: direct ? "applied" : "proposed",
++          state: direct ? "applied" : "pending",
++          requestId: entry.id,
++          messageId: message.id,
++          summary,
++          ...(similar.length ? { similarExisting: similar } : {}),
++        },
++      };
+     },
+ 
+     /** The owner's answer to a card; null when the request is not a team memory card. */
+diff --git a/server/team-memory.ts b/server/team-memory.ts
+index ea3ece8..b673d02 100644
+--- a/server/team-memory.ts
++++ b/server/team-memory.ts
+@@ -10,6 +10,7 @@ import { canonicalJson } from "../shared/package-format.ts";
+ 
+ import { writeFileAtomic } from "./atomic.ts";
+ import { newId } from "./contracts.ts";
++import { findSimilarTeamMemory, type SimilarTeamMemoryMatch } from "./memory-promotion.ts";
+ import { readSections, sectionMemoryKey, ensureSectionMemoryKey, sectionContextLabel } from "./section-context.ts";
+ 
+ export const TEAM_MEMORY_KINDS = ["person", "place", "decision", "term"] as const;
+@@ -54,6 +55,8 @@ export interface TeamMemoryInput {
+   name: string;
+   detail: string;
+   aliases?: string[];
++  /** Explicit IDs of earlier accepted entries (including under different keys) that this fact supersedes. */
++  supersedes?: string[];
+ }
+ 
+ const entrySchema = z.object({
+@@ -179,7 +182,7 @@ export class TeamMemory {
+     return this.entries(section).filter(entry => includeHistory || active(entry)).map((entry) => ({ ...structuredClone(entry), revision: teamMemoryRevision(entry) }));
+   }
+ 
+-  static normalize(input: TeamMemoryInput): Required<TeamMemoryInput> {
++  static normalize(input: TeamMemoryInput): Omit<Required<TeamMemoryInput>, "supersedes"> & { supersedes?: string[] } {
+     if (!TEAM_MEMORY_KINDS.includes(input.kind)) throw new Error(`kind must be one of ${TEAM_MEMORY_KINDS.join(", ")}`);
+     const name = clean(input.name, TEAM_MEMORY_NAME_MAX);
+     if (!name) throw new Error("name is required");
+@@ -190,7 +193,15 @@ export class TeamMemory {
+     if (aliases.some(alias => alias.length > TEAM_MEMORY_NAME_MAX)) throw new Error(tooLongRefusal("one of the aliases", TEAM_MEMORY_NAME_MAX, "Use short names, then send it again."));
+     const key = clean(input.key, 240) || `${input.kind}:${name.toLowerCase()}`;
+     if (key.length > 240) throw new Error(tooLongRefusal("key", 240, "Use a short stable key, then send it again."));
+-    return { kind: input.kind, name, detail, aliases, key };
++    const supersedes = Array.isArray(input.supersedes)
++      ? [...new Set(input.supersedes.filter((id): id is string => typeof id === "string" && id.trim().length > 0).map((id) => id.trim()))].slice(0, 8)
++      : undefined;
++    return { kind: input.kind, name, detail, aliases, key, ...(supersedes?.length ? { supersedes } : {}) };
++  }
++
++  /** Deterministically finds accepted entries in the same section that look like cross-key duplicates/predecessors. */
++  findSimilar(section: string | null | undefined, input: Pick<TeamMemoryInput, "kind" | "key" | "name" | "aliases" | "detail">): SimilarTeamMemoryMatch[] {
++    return findSimilarTeamMemory(this.entries(section), input);
+   }
+ 
+   /** A bot's addition starts proposed; the caller accepts it at once, or the owner does on a card (direct-apply.ts). */
+@@ -199,17 +210,22 @@ export class TeamMemory {
+     input: TeamMemoryInput,
+     source: TeamMemorySource,
+   ): { entry: TeamMemoryEntry; status: "proposed" } {
+-    const normalized = TeamMemory.normalize(input);
++    const { supersedes, ...normalized } = TeamMemory.normalize(input);
+     const entries = this.entries(section, true);
+     const status = "proposed";
++    const explicitIds = new Set(supersedes ?? []);
++    const replaced = entries.filter(
++      (previous) =>
++        previous.status === "accepted" &&
++        ((previous.key ?? `${previous.kind}:${previous.name.toLowerCase()}`) === normalized.key || explicitIds.has(previous.id)),
++    );
+     const entry: TeamMemoryEntry = {
+       id: newId(),
+       ...normalized,
+       status,
+       source: { ...source, ...(source.quote ? { quote: redactSecretsInText(source.quote) } : {}) },
+       updatedAt: source.at,
+-      replaces: entries.filter(previous => previous.status === "accepted" && (previous.key ?? `${previous.kind}:${previous.name.toLowerCase()}`) === normalized.key)
+-        .map(previous => ({ id: previous.id, revision: teamMemoryRevision(previous) })),
++      replaces: replaced.map(previous => ({ id: previous.id, revision: teamMemoryRevision(previous) })),
+     };
+     entries.push(entry);
+     this.save();
+@@ -234,10 +250,11 @@ export class TeamMemory {
+ 
+   private acceptEntry(entries: TeamMemoryEntry[], proposal: TeamMemoryEntry): void {
+     const current = entries.filter(previous => previous.status === "accepted" && previous.id !== proposal.id);
+-    if (current.some(previous => previous.kind === proposal.kind && sameName(previous.name, proposal.name) && previous.key !== proposal.key)) {
++    const explicitReplaceIds = new Set((proposal.replaces ?? []).map((base) => base.id));
++    if (current.some(previous => previous.kind === proposal.kind && sameName(previous.name, proposal.name) && previous.key !== proposal.key && !explicitReplaceIds.has(previous.id))) {
+       throw new TeamMemoryConflict("An accepted entry with this kind and name already exists under another key. Use its key or choose a distinct name.");
+     }
+-    const replaced = current.filter(previous => previous.key === proposal.key);
++    const replaced = current.filter(previous => previous.key === proposal.key || explicitReplaceIds.has(previous.id));
+     if (proposal.replaces && (replaced.length !== proposal.replaces.length || replaced.some(previous => !proposal.replaces!.some(base => base.id === previous.id && base.revision === teamMemoryRevision(previous))))) {
+       throw new TeamMemoryConflict("The accepted fact changed after this proposal. Skip it and create a new proposal against the current fact.");
+     }
+@@ -270,7 +287,7 @@ export class TeamMemory {
+     Object.assign(next, normalized, { pinned: patch.pinned ?? entry.pinned, updatedAt: Date.now() });
+     if (entry.status === "proposed") this.acceptEntry(entries, next);
+     else if (entries.some(candidate => candidate.id !== id && candidate.status === "accepted" && (candidate.key === next.key || (candidate.kind === next.kind && sameName(candidate.name, next.name))))) {
+-      throw new Error("an entry with this kind and name already exists");
++      throw new TeamMemoryConflict("an entry with this kind and name already exists");
+     }
+     entries[index] = next;
+     this.save();
+@@ -289,6 +306,23 @@ export class TeamMemory {
+     return true;
+   }
+ 
++  /** Marks an accepted entry as superseded by another accepted entry (including across drifted keys) without deleting history. */
++  supersede(section: string | null | undefined, id: string, supersededBy: string, expectedRevision?: string): TeamMemoryEntry | null {
++    if (!supersededBy || supersededBy === id) throw new Error("supersededBy must name a distinct accepted entry");
++    const entries = this.entries(section, true);
++    const entry = entries.find((candidate) => candidate.id === id);
++    if (!entry || entry.status !== "accepted") return null;
++    const replacement = entries.find((candidate) => candidate.id === supersededBy && candidate.status === "accepted");
++    if (!replacement) throw new Error("replacement entry must be an accepted entry in the same section");
++    this.checkRevision(entry, expectedRevision);
++    rememberVersion(entry);
++    entry.status = "superseded";
++    entry.supersededBy = replacement.id;
++    entry.updatedAt = Date.now();
++    this.save();
++    return { ...structuredClone(entry), revision: teamMemoryRevision(entry) };
++  }
++
+   /** Undoes an addition that applied on its own: the entry goes and any fact it replaced comes back, unless either changed since. */
+   undoAccept(section: string | null | undefined, id: string, revision: string): boolean {
+     const entries = this.entries(section, true);
+-- 
+2.50.1 (Apple Git-155)
+

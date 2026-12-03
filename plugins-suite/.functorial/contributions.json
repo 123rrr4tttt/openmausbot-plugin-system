@@ -1,0 +1,44 @@
+{
+  "registries": {
+    "codecs": {},
+    "failures": {
+      "omb.plugin": {
+        "content": {
+          "codes": [
+            "DOMAIN_REJECTION",
+            "AUTHORITY_DECLINED",
+            "STALENESS_CONFLICT",
+            "TRANSPORT_UNAVAILABLE",
+            "PLUGIN_SPEC_INVALID"
+          ],
+          "name": "omb.plugin"
+        }
+      }
+    },
+    "ports": {
+      "F_Context": {
+        "content": {
+          "name": "F_Context"
+        }
+      },
+      "F_Tool": {
+        "content": {
+          "name": "F_Tool"
+        }
+      },
+      "F_UI": {
+        "content": {
+          "name": "F_UI"
+        }
+      },
+      "PythonProjectInvoker": {
+        "content": {
+          "name": "PythonProjectInvoker"
+        }
+      }
+    },
+    "vocabularies": {}
+  },
+  "sketches": {},
+  "version": "kit.contributions.sync.v1"
+}

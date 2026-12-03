@@ -1,0 +1,2 @@
+d389a30106b108d1a746b1a9fa1b2011d56f3f0069b7292dd6707902633ed55a  01-openmausbot-tracked-wave21-isolated.patch
+a7fb26cfa65abf6c6be24790eb6e0f74166d2e428b21d75492862130d6a894b4  02-openmausbot-untracked-wave21-isolated.tar.gz

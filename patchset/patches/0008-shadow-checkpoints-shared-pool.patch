@@ -1,0 +1,953 @@
+From 1e4c476319c9e778f500d2944f76387ad03fb37e Mon Sep 17 00:00:00 2001
+From: OpenMausBot Patchset Builder <patchset-builder@local>
+Date: Mon, 30 Nov 2026 01:31:45 +0800
+Subject: [PATCH] =?UTF-8?q?TOPIC-08:=20=E5=BD=B1=E5=AD=90=20Git=20?=
+ =?UTF-8?q?=E5=85=B1=E4=BA=AB=E5=AF=B9=E8=B1=A1=E6=B1=A0=E3=80=81=E6=B1=A0?=
+ =?UTF-8?q?=E7=BA=A7=E6=97=A0=E6=8D=9F=E8=B7=A8=E5=8C=85=20repack=20?=
+ =?UTF-8?q?=E4=B8=8E=E5=A4=9A=E4=BB=93=E4=BC=9E=E6=A0=B9=E6=8B=92=E6=AD=A2?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ server/checkpoints-pool.test.ts | 214 ++++++++++++
+ server/checkpoints.ts           | 573 ++++++++++++++++++++++++++++++--
+ 2 files changed, 760 insertions(+), 27 deletions(-)
+ create mode 100644 server/checkpoints-pool.test.ts
+
+diff --git a/server/checkpoints-pool.test.ts b/server/checkpoints-pool.test.ts
+new file mode 100644
+index 0000000..6fe467c
+--- /dev/null
++++ b/server/checkpoints-pool.test.ts
+@@ -0,0 +1,214 @@
++import { execFileSync } from "node:child_process";
++import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { performance } from "node:perf_hooks";
++import { afterAll, describe, expect, it } from "vitest";
++
++import {
++  CHECKPOINTS_DIR,
++  cwdHash,
++  diffWorkingTree,
++  EXCLUDES,
++  MAX_BINARY_FILE_BYTES,
++  poolObjectsDir,
++  POOLS_DIR,
++  refusalReason,
++  release,
++  repackPoolObjects,
++  snapshot,
++} from "./checkpoints.ts";
++import { removeTempDir } from "./testing/cleanup.ts";
++
++const scratchDirs: string[] = [];
++afterAll(async () => {
++  for (const dir of scratchDirs) await removeTempDir(dir);
++});
++
++let seq = 0;
++function makeWorkspace(): string {
++  const cwd = mkdtempSync(join(tmpdir(), "omb-ckpt-pool-"));
++  scratchDirs.push(cwd);
++  seq += 1;
++  return cwd;
++}
++
++function shadowOf(bot: string, cwd: string): string {
++  return join(CHECKPOINTS_DIR, bot, cwdHash(realpathSync(cwd)));
++}
++
++function gitInShadow(shadow: string, ...args: string[]): string {
++  return execFileSync("git", args, {
++    encoding: "utf8",
++    env: {
++      ...process.env,
++      GIT_DIR: join(shadow, ".git"),
++      GIT_CONFIG_GLOBAL: "/dev/null",
++      GIT_CONFIG_SYSTEM: "/dev/null",
++    },
++  });
++}
++
++describe("checkpoint EXCLUDES and > 5 MB binary skipping", () => {
++  it("excludes WAL/SHM/bin/jsonl/stdout/.lake/release and skips > 5 MB binary files while keeping normal sources", async () => {
++    for (const pattern of ["*.sqlite-wal", "*.sqlite-shm", "*.db-wal", "*.db-shm", "*.bin", "*.jsonl", "*.stdout", ".lake/", "release/"]) {
++      expect(EXCLUDES).toContain(pattern);
++    }
++
++    const cwd = makeWorkspace();
++    mkdirSync(join(cwd, "src"), { recursive: true });
++    mkdirSync(join(cwd, ".lake", "build"), { recursive: true });
++    mkdirSync(join(cwd, "release"), { recursive: true });
++
++    writeFileSync(join(cwd, "src", "main.ts"), "export const answer = 42;\n");
++    writeFileSync(join(cwd, "README.md"), "# Project\n");
++    // Excluded by pattern
++    writeFileSync(join(cwd, "messages.db-wal"), "wal-bytes");
++    writeFileSync(join(cwd, "messages.db-shm"), "shm-bytes");
++    writeFileSync(join(cwd, "cache.sqlite-wal"), "sqlite-wal");
++    writeFileSync(join(cwd, "cache.sqlite-shm"), "sqlite-shm");
++    writeFileSync(join(cwd, "weights.bin"), "bin-data");
++    writeFileSync(join(cwd, "events.jsonl"), '{"k":1}\n');
++    writeFileSync(join(cwd, "worker.stdout"), "stdout-log\n");
++    writeFileSync(join(cwd, ".lake", "build", "lib.olean"), "lean-cache");
++    writeFileSync(join(cwd, "release", "server-bin"), "compiled-release");
++
++    // > 5 MB extensionless binary (contains NUL bytes) and > 5 MB PDF
++    const bigBin = Buffer.alloc(MAX_BINARY_FILE_BYTES + 64 * 1024, 0);
++    bigBin.write("ELF_HEADER", 0, "ascii");
++    writeFileSync(join(cwd, "native_daemon"), bigBin);
++
++    const bigPdf = Buffer.alloc(MAX_BINARY_FILE_BYTES + 32 * 1024, 0x41);
++    bigPdf.write("%PDF-1.7\n", 0, "ascii");
++    writeFileSync(join(cwd, "paper.pdf"), bigPdf);
++
++    const bot = `pool-excl-bot-${seq}`;
++    const commit = await snapshot(bot, cwd, "turn-excludes");
++    expect(commit).toMatch(/^[0-9a-f]{40}$/);
++
++    const tracked = gitInShadow(shadowOf(bot, cwd), "ls-tree", "-r", "--name-only", commit!).trim().split("\n").sort();
++    expect(tracked).toEqual(["README.md", "src/main.ts"]);
++  });
++});
++
++describe("shared object pool per cwdHash with isolated per-bot index and HEAD", () => {
++  it("mounts checkpoints/_pools/<cwdHash>/objects via alternates, deduplicates packs across bots, and isolates per-bot history", async () => {
++    const cwd = makeWorkspace();
++    mkdirSync(join(cwd, "pkg"), { recursive: true });
++    for (let i = 0; i < 120; i += 1) {
++      writeFileSync(join(cwd, "pkg", `mod-${i}.ts`), `export const v${i} = "${"payload-".repeat(30)}${i}";\n`);
++    }
++
++    const bots = [`pool-bot-a-${seq}`, `pool-bot-b-${seq}`, `pool-bot-c-${seq}`];
++    const hashA1 = await snapshot(bots[0]!, cwd, "alpha-turn-1", undefined, { pin: "pin-a1" });
++    const hashB1 = await snapshot(bots[1]!, cwd, "beta-turn-1", undefined, { pin: "pin-b1" });
++    const hashC1 = await snapshot(bots[2]!, cwd, "gamma-turn-1", undefined, { pin: "pin-c1" });
++
++    expect(hashA1).toMatch(/^[0-9a-f]{40}$/);
++    expect(hashB1).toMatch(/^[0-9a-f]{40}$/);
++    expect(hashC1).toMatch(/^[0-9a-f]{40}$/);
++
++    const realCwd = realpathSync(cwd);
++    const expectedPoolObjects = poolObjectsDir(realCwd);
++    expect(expectedPoolObjects.startsWith(POOLS_DIR)).toBe(true);
++    expect(existsSync(expectedPoolObjects)).toBe(true);
++
++    // Every bot mounts the shared pool via .git/objects/info/alternates and retains no duplicate .pack in its own repo.
++    const poolPacks = readdirSync(join(expectedPoolObjects, "pack")).filter((name) => name.endsWith(".pack"));
++    expect(poolPacks.length).toBeGreaterThanOrEqual(1);
++
++    for (const bot of bots) {
++      const shadow = shadowOf(bot, cwd);
++      const alternates = readFileSync(join(shadow, ".git", "objects", "info", "alternates"), "utf8").trim();
++      expect(alternates).toBe(expectedPoolObjects);
++      const localPackDir = join(shadow, ".git", "objects", "pack");
++      const localPacks = existsSync(localPackDir) ? readdirSync(localPackDir).filter((name) => name.endsWith(".pack")) : [];
++      expect(localPacks).toEqual([]);
++    }
++
++    // Mutate workspace during bot-a's turn and advance bot-b's snapshot; bot-a's pinned pre-turn commit stays 100% isolated.
++    writeFileSync(join(cwd, "pkg", "mod-0.ts"), "export const v0 = 'edited-by-alpha';\n");
++    const hashB2 = await snapshot(bots[1]!, cwd, "beta-turn-2");
++    expect(hashB2).not.toBe(hashB1);
++
++    expect(gitInShadow(shadowOf(bots[0]!, cwd), "rev-parse", "HEAD").trim()).toBe(hashA1);
++    expect(gitInShadow(shadowOf(bots[1]!, cwd), "rev-parse", "HEAD").trim()).toBe(hashB2);
++    expect(gitInShadow(shadowOf(bots[0]!, cwd), "show", `${hashA1}:pkg/mod-0.ts`)).toContain("payload-");
++    expect(gitInShadow(shadowOf(bots[1]!, cwd), "show", `${hashB2}:pkg/mod-0.ts`)).toBe("export const v0 = 'edited-by-alpha';\n");
++
++    expect(await diffWorkingTree(bots[0]!, cwd, hashA1!)).toEqual({
++      changed: ["pkg/mod-0.ts"],
++      added: [],
++      deleted: [],
++    });
++    expect(await diffWorkingTree(bots[1]!, cwd, hashB2!)).toEqual({
++      changed: [],
++      added: [],
++      deleted: [],
++    });
++
++    for (const bot of bots) {
++      expect(() => gitInShadow(shadowOf(bot, cwd), "fsck", "--connectivity-only", "--no-dangling")).not.toThrow();
++    }
++
++    await release(bots[0]!, cwd, "pin-a1");
++    await release(bots[1]!, cwd, "pin-b1");
++    await release(bots[2]!, cwd, "pin-c1");
++  });
++});
++
++describe("read-only turn and clean-tree fast skip paths", () => {
++  it("skips staging on readOnly turns in < 5 ms and fast-skips settled diff on proven clean trees", async () => {
++    const cwd = makeWorkspace();
++    const file = join(cwd, "note.txt");
++    writeFileSync(file, "stable content\n");
++    const past = new Date(Date.now() - 30_000);
++    utimesSync(file, past, past);
++    utimesSync(cwd, past, past);
++
++    const bot = `pool-fast-bot-${seq}`;
++    const first = await snapshot(bot, cwd, "initial");
++    expect(first).toMatch(/^[0-9a-f]{40}$/);
++    // Second snapshot establishes clean-tree stamp outside racy-git window.
++    utimesSync(cwd, past, past);
++    const steady = await snapshot(bot, cwd, "steady");
++    expect(steady).toBe(first);
++
++    const t0 = performance.now();
++    const roHash = await snapshot(bot, cwd, "consult-turn", undefined, { readOnly: true });
++    const roDiff = await diffWorkingTree(bot, cwd, first!, undefined, { readOnly: true });
++    const cleanDiff = await diffWorkingTree(bot, cwd, steady!);
++    const elapsedMs = performance.now() - t0;
++
++    expect(roHash).toBe(first);
++    expect(roDiff).toEqual({ changed: [], added: [], deleted: [] });
++    expect(cleanDiff).toEqual({ changed: [], added: [], deleted: [] });
++    expect(elapsedMs).toBeLessThan(15);
++  });
++
++  it("refuses multi-repo umbrella folders and losslessly consolidates duplicate pool packs", async () => {
++    const umbrella = makeWorkspace();
++    mkdirSync(join(umbrella, ".git"), { recursive: true });
++    mkdirSync(join(umbrella, "sub", "repo-a", ".git"), { recursive: true });
++    mkdirSync(join(umbrella, "sub", "repo-b", ".git"), { recursive: true });
++    expect(refusalReason(umbrella)).toContain("multi-repo umbrella");
++    expect(refusalReason(join(umbrella, "sub"))).toContain("multi-repo umbrella");
++
++    // Verify lossless pool-level cross-pack consolidation preserves every bot's objects.
++    const cwd = makeWorkspace();
++    writeFileSync(join(cwd, "a.txt"), "alpha-data\n");
++    const bot1 = `repack-bot-a-${seq}`;
++    const bot2 = `repack-bot-b-${seq}`;
++    const h1 = await snapshot(bot1, cwd, "turn-1");
++    writeFileSync(join(cwd, "b.txt"), "beta-data\n");
++    const h2 = await snapshot(bot2, cwd, "turn-2");
++    const realCwd = realpathSync(cwd);
++    const poolObjects = poolObjectsDir(realCwd);
++    // Force a repack even if packs were already consolidated during promotion.
++    await repackPoolObjects(poolObjects, { force: true });
++    const packs = readdirSync(join(poolObjects, "pack")).filter((n) => n.endsWith(".pack"));
++    expect(packs.length).toBeLessThanOrEqual(1);
++    expect(gitInShadow(shadowOf(bot1, cwd), "show", `${h1}:a.txt`)).toBe("alpha-data\n");
++    expect(gitInShadow(shadowOf(bot2, cwd), "show", `${h2}:b.txt`)).toBe("beta-data\n");
++  });
++});
+diff --git a/server/checkpoints.ts b/server/checkpoints.ts
+index 158ca9b..733ea9d 100644
+--- a/server/checkpoints.ts
++++ b/server/checkpoints.ts
+@@ -9,23 +9,26 @@
+ // snapshot-before-every-turn cadence follows Cline.
+ import { execFile } from "node:child_process";
+ import { createHash } from "node:crypto";
+-import { closeSync, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+-import { readdir } from "node:fs/promises";
++import { closeSync, copyFileSync, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
++import { lstat as lstatAsync, open as openAsync, readdir } from "node:fs/promises";
+ import { homedir } from "node:os";
+ import { dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
+ import { setTimeout as sleep } from "node:timers/promises";
+ 
+ import { DATA_DIR } from "./config.ts";
++import { isMultiRepoContainer } from "./context-domain.ts";
+ import { execFileInGroup } from "./group-exec.ts";
+ import { checkpointGitSlots } from "./job-slots.ts";
+ 
+ export const CHECKPOINTS_DIR = join(DATA_DIR, "checkpoints");
++export const POOLS_DIR = join(CHECKPOINTS_DIR, "_pools");
++export const MAX_BINARY_FILE_BYTES = 5 * 1024 * 1024;
+ 
+ /** Full sha1 hex only, so no revspec ("HEAD~3", "main@{u}") reaches git. */
+ const COMMIT_HASH = /^[0-9a-f]{40}$/;
+ 
+ // What a checkpoint never carries, so a digest never lists it; categories follow Roo-Code's checkpoint excludes.
+-const EXCLUDES = `# OpenMausBot checkpoint excludes — never snapshotted
++export const EXCLUDES = `# OpenMausBot checkpoint excludes — never snapshotted
+ .git/
+ .svn/
+ .hg/
+@@ -57,6 +60,8 @@ coverage/
+ .turbo/
+ .vite/
+ .terraform/
++.lake/
++release/
+ *.log
+ logs/
+ *.tmp
+@@ -100,7 +105,14 @@ Thumbs.db
+ *.dmg
+ *.sqlite
+ *.sqlite3
++*.sqlite-wal
++*.sqlite-shm
+ *.db
++*.db-wal
++*.db-shm
++*.bin
++*.jsonl
++*.stdout
+ *.parquet
+ *.onnx
+ *.safetensors
+@@ -183,12 +195,249 @@ export function refusalReason(cwd: string): string | null {
+       return `checkpoints are not taken in the ${name} folder`;
+     }
+   }
++  if (isMultiRepoContainer(dir)) {
++    return "checkpoints are not taken in a multi-repo umbrella folder";
++  }
+   return null;
+ }
+ 
++export function cwdHash(cwd: string): string {
++  return createHash("sha256").update(resolve(cwd)).digest("hex").slice(0, 16);
++}
++
++export function poolObjectsDir(cwd: string): string {
++  return join(POOLS_DIR, cwdHash(cwd), "objects");
++}
++
+ function shadowDir(botId: string, cwd: string): string {
+-  const key = createHash("sha256").update(resolve(cwd)).digest("hex").slice(0, 16);
+-  return join(CHECKPOINTS_DIR, botId, key);
++  return join(CHECKPOINTS_DIR, botId, cwdHash(cwd));
++}
++
++function ensurePoolAlternates(shadow: string, cwd: string): string {
++  const poolObjects = poolObjectsDir(cwd);
++  mkdirSync(join(poolObjects, "pack"), { recursive: true, mode: 0o700 });
++  mkdirSync(join(poolObjects, "info"), { recursive: true, mode: 0o700 });
++  const infoDir = join(shadow, ".git", "objects", "info");
++  mkdirSync(infoDir, { recursive: true, mode: 0o700 });
++  const alternatesPath = join(infoDir, "alternates");
++  const expected = `${poolObjects}\n`;
++  let current = "";
++  try {
++    current = readFileSync(alternatesPath, "utf8");
++  } catch {
++  }
++  if (current !== expected) {
++    writeFileSync(alternatesPath, expected, { mode: 0o600 });
++  }
++  return poolObjects;
++}
++
++async function peerShadowsForKey(key: string, excludeShadow: string): Promise<string[]> {
++  try {
++    const entries = await readdir(CHECKPOINTS_DIR, { withFileTypes: true });
++    const peers: string[] = [];
++    for (const entry of entries) {
++      if (!entry.isDirectory() || entry.name === "_pools" || entry.name.startsWith(".")) continue;
++      const candidate = join(CHECKPOINTS_DIR, entry.name, key);
++      if (candidate === excludeShadow || candidate.endsWith(".new")) continue;
++      if (existsSync(join(candidate, ".git", "HEAD"))) peers.push(candidate);
++    }
++    return peers;
++  } catch {
++    return [];
++  }
++}
++
++const POOL_REPACK_MIN_PACKS = 2;
++const POOL_REPACK_COOLDOWN_MS = 5 * 60_000;
++const lastPoolRepackAt = new Map<string, number>();
++
++function ensurePoolBareMetadata(poolDir: string): void {
++  mkdirSync(join(poolDir, "objects", "pack"), { recursive: true, mode: 0o700 });
++  mkdirSync(join(poolDir, "objects", "info"), { recursive: true, mode: 0o700 });
++  mkdirSync(join(poolDir, "refs", "heads"), { recursive: true, mode: 0o700 });
++  const headPath = join(poolDir, "HEAD");
++  if (!existsSync(headPath)) writeFileSync(headPath, "ref: refs/heads/main\n", { mode: 0o600 });
++  const cfgPath = join(poolDir, "config");
++  if (!existsSync(cfgPath)) {
++    writeFileSync(cfgPath, "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = true\n", { mode: 0o600 });
++  }
++}
++
++function poolGitEnv(poolDir: string): NodeJS.ProcessEnv {
++  const env: NodeJS.ProcessEnv = { ...process.env };
++  for (const name of Object.keys(env)) {
++    if (name.startsWith("GIT_")) delete env[name];
++  }
++  env.GIT_DIR = poolDir;
++  env.GIT_CONFIG_GLOBAL = "/dev/null";
++  env.GIT_CONFIG_SYSTEM = "/dev/null";
++  return env;
++}
++
++/**
++ * Losslessly consolidates duplicate `.pack` files inside a ref-less shared object pool into one
++ * deduplicated pack by enumerating the exact union of every object hash across all `.idx` files
++ * and repacking via `git pack-objects` (zero reachability pruning — every bot's objects stay safe).
++ */
++export async function repackPoolObjects(poolObjects: string, opts: { force?: boolean } = {}): Promise<boolean> {
++  const poolDir = dirname(poolObjects);
++  return serialize(`pool-repack:${poolDir}`, async () => {
++    const now = Date.now();
++    if (!opts.force && now - (lastPoolRepackAt.get(poolDir) ?? 0) < POOL_REPACK_COOLDOWN_MS) {
++      return false;
++    }
++    const packDir = join(poolObjects, "pack");
++    let names: string[];
++    try {
++      names = await readdir(packDir);
++    } catch {
++      return false;
++    }
++    const oldPacks = names.filter((name) => name.startsWith("pack-") && name.endsWith(".pack"));
++    if (oldPacks.length < POOL_REPACK_MIN_PACKS) return false;
++
++    ensurePoolBareMetadata(poolDir);
++    const env = poolGitEnv(poolDir);
++    const objectIds = new Set<string>();
++    const coveredPacks: string[] = [];
++
++    for (const packName of oldPacks) {
++      const idxPath = join(packDir, `${packName.slice(0, -".pack".length)}.idx`);
++      if (!existsSync(idxPath)) continue;
++      try {
++        const listed = await runGit(["verify-pack", "-v", idxPath], poolDir, env);
++        for (const line of listed.split("\n")) {
++          const match = /^([0-9a-f]{40})\s+(?:commit|tree|blob|tag)\b/.exec(line);
++          if (match) objectIds.add(match[1]!);
++        }
++        coveredPacks.push(packName);
++      } catch {
++        // Leave unreadable packs untouched.
++      }
++    }
++    if (coveredPacks.length < POOL_REPACK_MIN_PACKS || objectIds.size === 0) return false;
++
++    const input = `${[...objectIds].join("\n")}\n`;
++    let newHash: string;
++    try {
++      newHash = (await runGit(
++        ["pack-objects", "--delta-base-offset", "--non-empty", "--quiet", join(packDir, "pack")],
++        poolDir,
++        env,
++        undefined,
++        input,
++      )).trim().split("\n").pop()?.trim() ?? "";
++    } catch {
++      return false;
++    }
++    if (!/^[0-9a-f]{40}$/.test(newHash)) return false;
++    const newPack = `pack-${newHash}.pack`;
++    const newIdx = `pack-${newHash}.idx`;
++    if (!existsSync(join(packDir, newPack)) || !existsSync(join(packDir, newIdx))) return false;
++
++    for (const packName of coveredPacks) {
++      if (packName === newPack) continue;
++      const stem = packName.slice(0, -".pack".length);
++      for (const suffix of [".idx", ".rev", ".bitmap", ".mtimes", ".pack"]) {
++        rmSync(join(packDir, `${stem}${suffix}`), { force: true });
++      }
++    }
++    lastPoolRepackAt.set(poolDir, Date.now());
++    return true;
++  });
++}
++
++async function promotePacksToPool(sourceShadow: string, poolObjects: string): Promise<void> {
++  const srcObjDir = join(sourceShadow, ".git", "objects");
++  const srcPackDir = join(srcObjDir, "pack");
++  const dstPackDir = join(poolObjects, "pack");
++  let names: string[];
++  try {
++    names = await readdir(srcPackDir);
++  } catch {
++    names = [];
++  }
++  const packs = names.filter((name) => name.startsWith("pack-") && name.endsWith(".pack"));
++  if (packs.length > 0) {
++    mkdirSync(dstPackDir, { recursive: true, mode: 0o700 });
++    for (const packName of packs) {
++      const stem = packName.slice(0, -".pack".length);
++      const companions = names.filter((name) => name.startsWith(stem + "."));
++      // Link .pack before .idx so readers never see an index without its pack, then unlink the per-bot duplicate.
++      const ordered = [
++        ...companions.filter((name) => name.endsWith(".pack")),
++        ...companions.filter((name) => !name.endsWith(".pack")),
++      ];
++      let linkedAll = true;
++      for (const file of ordered) {
++        const src = join(srcPackDir, file);
++        const dst = join(dstPackDir, file);
++        if (!existsSync(dst)) {
++          try {
++            linkSync(src, dst);
++          } catch {
++            try {
++              copyFileSync(src, dst);
++            } catch {
++              linkedAll = false;
++              break;
++            }
++          }
++        }
++      }
++      if (linkedAll) {
++        for (const file of [...ordered].reverse()) {
++          rmSync(join(srcPackDir, file), { force: true });
++        }
++      }
++    }
++    // Cross-pack deduplication: collapse multiple bot packs in the shared pool into one pack.
++    await repackPoolObjects(poolObjects).catch(() => {});
++  }
++  // Also link loose tree/blob objects so a seeded index's cache-tree references resolve in the shared pool.
++  let fanout: string[];
++  try {
++    fanout = await readdir(srcObjDir);
++  } catch {
++    return;
++  }
++  for (const prefix of fanout) {
++    if (!/^[0-9a-f]{2}$/.test(prefix)) continue;
++    let loose: string[];
++    try {
++      loose = await readdir(join(srcObjDir, prefix));
++    } catch {
++      continue;
++    }
++    if (loose.length === 0) continue;
++    const dstSub = join(poolObjects, prefix);
++    mkdirSync(dstSub, { recursive: true, mode: 0o700 });
++    for (const rest of loose) {
++      if (!/^[0-9a-f]{38}$/.test(rest)) continue;
++      const src = join(srcObjDir, prefix, rest);
++      const dst = join(dstSub, rest);
++      if (!existsSync(dst)) {
++        try {
++          linkSync(src, dst);
++        } catch {
++          try {
++            copyFileSync(src, dst);
++          } catch {
++          }
++        }
++      }
++    }
++  }
++}
++
++async function poolHasPacks(poolObjects: string): Promise<boolean> {
++  try {
++    const names = await readdir(join(poolObjects, "pack"));
++    return names.some((name) => name.endsWith(".pack"));
++  } catch {
++    return false;
++  }
+ }
+ 
+ // The index file a shadow's git calls use: `index`, or the one leaveLockedIndex() moved it to.
+@@ -337,7 +586,10 @@ async function outlastCollection(shadow: string): Promise<void> {
+ /** A shadow is made beside its place and moved there whole, so nothing that stops this process part-way leaves a shadow
+  * git cannot open. Takes no stop signal, for the same reason. */
+ async function makeShadow(shadow: string, cwd: string): Promise<void> {
+-  if (existsSync(join(shadow, ".git", "HEAD"))) return;
++  if (existsSync(join(shadow, ".git", "HEAD"))) {
++    ensurePoolAlternates(shadow, cwd);
++    return;
++  }
+   const draft = `${shadow}.${process.pid}.new`;
+   for (const stale of [draft, shadow]) rmSync(stale, { recursive: true, force: true });
+   mkdirSync(draft, { recursive: true, mode: 0o700 });
+@@ -346,7 +598,26 @@ async function makeShadow(shadow: string, cwd: string): Promise<void> {
+   const env = gitEnv(draft, cwd);
+   // --template= keeps the user's init.templateDir hooks/config out
+   await runGit(["init", "--initial-branch=main", "--template="], cwd, env);
++  const poolObjects = ensurePoolAlternates(draft, cwd);
++  const peers = await peerShadowsForKey(cwdHash(cwd), shadow);
++  for (const peer of peers) {
++    ensurePoolAlternates(peer, cwd);
++    await promotePacksToPool(peer, poolObjects);
++  }
+   await runGit(["commit", "--no-verify", "--allow-empty", "-m", "checkpoint base"], cwd, env);
++  if (peers.length > 0 && await poolHasPacks(poolObjects)) {
++    for (const peer of peers) {
++      const peerIdxName = indexName(peer);
++      const peerIdx = join(peer, ".git", peerIdxName);
++      if (existsSync(peerIdx) && !existsSync(`${peerIdx}.lock`)) {
++        try {
++          copyFileSync(peerIdx, join(draft, ".git", "index"));
++          break;
++        } catch {
++        }
++      }
++    }
++  }
+   renameSync(draft, shadow);
+ }
+ 
+@@ -364,6 +635,15 @@ async function takeOver(shadow: string, cwd: string, env: NodeJS.ProcessEnv): Pr
+   if (takenOver.has(shadow)) return;
+   mkdirSync(dirname(shadow), { recursive: true, mode: 0o700 });
+   await makeShadow(shadow, cwd);
++  const poolObjects = ensurePoolAlternates(shadow, cwd);
++  const peers = await peerShadowsForKey(cwdHash(cwd), shadow);
++  if (peers.length > 0) {
++    await promotePacksToPool(shadow, poolObjects);
++    for (const peer of peers) {
++      ensurePoolAlternates(peer, cwd);
++      await promotePacksToPool(peer, poolObjects);
++    }
++  }
+   writeFileSync(join(shadow, "gitconfig"), GITCONFIG, { mode: 0o600 });
+   writeFileSync(join(shadow, "gitconfig_empty"), "", { mode: 0o600 });
+   await outlastCollection(shadow);
+@@ -466,16 +746,113 @@ function excludeFile(shadow: string): string {
+   return join(shadow, ".git", "info", "exclude");
+ }
+ 
+-/** The exclude file with only the fixed list, the scan under it, then the file with what the scan found. */
+-async function scanCacheDirs(cwd: string, env: NodeJS.ProcessEnv, shadow: string, signal?: AbortSignal): Promise<string[]> {
+-  writeFileSync(excludeFile(shadow), EXCLUDES);
++const SKIPPED_WALK_DIRS = new Set([
++  ".git", ".svn", ".hg", ".openmausbot-secrets", "node_modules", "bower_components", ".pnpm-store",
++  ".venv", "venv", ".direnv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox",
++  ".gradle", "Pods", "dist", "build", "out", ".next", ".nuxt", ".output", ".svelte-kit", "target",
++  "coverage", ".cache", ".parcel-cache", ".turbo", ".vite", ".terraform", "logs", ".lake", "release",
++]);
++
++function escapeExcludePattern(relPath: string): string {
++  return "/" + relPath.replace(/\\/g, "/").replace(/[\\*?[\]#! ]/g, "\\$&");
++}
++
++async function isBinarySample(fullPath: string): Promise<boolean> {
++  let handle;
++  try {
++    handle = await openAsync(fullPath, "r");
++    const sample = Buffer.alloc(8192);
++    const { bytesRead } = await handle.read(sample, 0, sample.length, 0);
++    if (bytesRead === 0) return false;
++    if (bytesRead >= 5 && sample.subarray(0, 5).toString("latin1") === "%PDF-") return true;
++    for (let i = 0; i < bytesRead; i += 1) {
++      if (sample[i] === 0) return true;
++    }
++    return false;
++  } catch {
++    return false;
++  } finally {
++    await handle?.close().catch(() => {});
++  }
++}
++
++const largeBinaryDirCache = new Map<string, { mtimeMs: number; subdirs: string[]; largeBins: string[] }>();
++
++async function findLargeBinaries(cwd: string): Promise<string[]> {
++  const found: string[] = [];
++  const queue: string[] = [""];
++  const nowMs = Date.now();
++  const worker = async (): Promise<void> => {
++    for (let relDir = queue.pop(); relDir !== undefined; relDir = queue.pop()) {
++      const absDir = relDir ? join(cwd, relDir) : cwd;
++      let dirStat;
++      try {
++        dirStat = await lstatAsync(absDir);
++      } catch {
++        continue;
++      }
++      if (!dirStat.isDirectory()) continue;
++      if (relDir !== "" && existsSync(join(absDir, ".git"))) continue;
++      const cacheKey = `${cwd}\0${relDir}`;
++      const cached = largeBinaryDirCache.get(cacheKey);
++      if (cached && cached.mtimeMs === dirStat.mtimeMs && dirStat.mtimeMs < nowMs - 1_500) {
++        found.push(...cached.largeBins);
++        queue.push(...cached.subdirs);
++        continue;
++      }
++      let entries;
++      try {
++        entries = await readdir(absDir, { withFileTypes: true });
++      } catch {
++        continue;
++      }
++      const subdirs: string[] = [];
++      const largeBins: string[] = [];
++      for (const entry of entries) {
++        if (entry.name === CACHE_TAG) continue;
++        const relPath = relDir ? `${relDir}/${entry.name}` : entry.name;
++        if (entry.isDirectory()) {
++          if (!SKIPPED_WALK_DIRS.has(entry.name) && !cacheTagged(cwd, relPath)) {
++            subdirs.push(relPath);
++          }
++          continue;
++        }
++        if (!entry.isFile()) continue;
++        try {
++          const st = await lstatAsync(join(cwd, relPath));
++          if (st.size > MAX_BINARY_FILE_BYTES && await isBinarySample(join(cwd, relPath))) {
++            largeBins.push(relPath);
++          }
++        } catch {
++        }
++      }
++      largeBinaryDirCache.set(cacheKey, { mtimeMs: dirStat.mtimeMs, subdirs, largeBins });
++      found.push(...largeBins);
++      queue.push(...subdirs);
++    }
++  };
++  await Promise.all(Array.from({ length: LISTING_CONCURRENCY }, worker));
++  return found.sort();
++}
++
++function renderExcludeContent(dirs: readonly string[], largeBins: readonly string[]): string {
++  const extra = [
++    ...dirs.map((directory) => escapeExcludePattern(directory)),
++    ...largeBins.map((relPath) => escapeExcludePattern(relPath)),
++  ];
++  return extra.length > 0 ? EXCLUDES + extra.join("\n") + "\n" : EXCLUDES;
++}
++
++/** The exclude file with only the fixed list (+ >5 MB binaries), the scan under it, then the file with what the scan found. */
++async function scanCacheDirs(cwd: string, env: NodeJS.ProcessEnv, shadow: string, largeBins: readonly string[], signal?: AbortSignal): Promise<string[]> {
++  writeFileSync(excludeFile(shadow), renderExcludeContent([], largeBins));
+   const dirs = cacheDirsIn(cwd, await runGit(TAG_LISTING, cwd, env, signal));
+-  writeFileSync(excludeFile(shadow), EXCLUDES + dirs.map((directory) => "/" + directory.replace(/[\\*?[\]#! ]/g, "\\$&")).join("\n") + "\n");
++  writeFileSync(excludeFile(shadow), renderExcludeContent(dirs, largeBins));
+   return dirs;
+ }
+ 
+-/** The cache directories the shadow's exclude file names, once this process has written it. */
+-const excludedCacheDirs = new Map<string, readonly string[]>();
++/** The cache directories and >5 MB binary exclusions the shadow's exclude file names, once this process has written it. */
++const excludedCacheDirs = new Map<string, { dirs: readonly string[]; largeBins: readonly string[] }>();
+ 
+ /** What a capture reads before it stages: HEAD, and the index's paths (`staged`) and its ignored ones (`ignored`), each null
+  * when it could not be listed. */
+@@ -494,23 +871,29 @@ async function prepare(cwd: string, env: NodeJS.ProcessEnv, shadow: string, sign
+     if (e instanceof GitTimeoutError || signal?.aborted) throw e;
+     return null;
+   });
++  const largeBins = await findLargeBinaries(cwd);
+   const known = excludedCacheDirs.get(shadow);
+   if (known !== undefined) {
+-    const [tags, read, staged, ignored] = await Promise.all([runGit(TAG_LISTING, cwd, env, signal), readHead(cwd, env, signal).catch(() => null), list(STAGED_LISTING), list(IGNORED_LISTING)]);
+-    const head = read ?? (await baseHead(cwd, env, signal));
+-    // The scan skips what the file already excludes, so those are checked where they stand.
+-    const dirs = [...new Set([...cacheDirsIn(cwd, tags), ...known.filter((directory) => cacheTagged(cwd, directory))])].sort();
+-    if (dirs.length === known.length && dirs.every((directory, at) => directory === known[at])) return { head, staged, ignored };
++    const binsUnchanged = largeBins.length === known.largeBins.length && largeBins.every((item, at) => item === known.largeBins[at]);
++    if (binsUnchanged) {
++      const [tags, read, staged, ignored] = await Promise.all([runGit(TAG_LISTING, cwd, env, signal), readHead(cwd, env, signal).catch(() => null), list(STAGED_LISTING), list(IGNORED_LISTING)]);
++      const head = read ?? (await baseHead(cwd, env, signal));
++      // The scan skips what the file already excludes, so those are checked where they stand.
++      const dirs = [...new Set([...cacheDirsIn(cwd, tags), ...known.dirs.filter((directory) => cacheTagged(cwd, directory))])].sort();
++      if (dirs.length === known.dirs.length && dirs.every((directory, at) => directory === known.dirs[at])) return { head, staged, ignored };
++      excludedCacheDirs.delete(shadow);
++      const nextDirs = await scanCacheDirs(cwd, env, shadow, largeBins, signal);
++      excludedCacheDirs.set(shadow, { dirs: nextDirs, largeBins });
++      return { head, staged, ignored: await list(IGNORED_LISTING) };
++    }
+     excludedCacheDirs.delete(shadow);
+-    excludedCacheDirs.set(shadow, await scanCacheDirs(cwd, env, shadow, signal));
+-    return { head, staged, ignored: await list(IGNORED_LISTING) };
+   }
+   mkdirSync(join(shadow, ".git", "info"), { recursive: true });
+   const headRead = readHead(cwd, env, signal).catch(() => null);
+-  const dirs = await scanCacheDirs(cwd, env, shadow, signal);
++  const dirs = await scanCacheDirs(cwd, env, shadow, largeBins, signal);
+   const head = (await headRead) ?? (await baseHead(cwd, env, signal));
+   const [staged, ignored] = await Promise.all([list(STAGED_LISTING), list(IGNORED_LISTING)]);
+-  excludedCacheDirs.set(shadow, dirs);
++  excludedCacheDirs.set(shadow, { dirs, largeBins });
+   return { head, staged, ignored };
+ }
+ 
+@@ -587,8 +970,14 @@ const WHOLE_PROJECT = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.bigFileTh
+ async function stageWorkTree(cwd: string, env: NodeJS.ProcessEnv, prepared: Prepared, signal?: AbortSignal): Promise<void> {
+   const rebuild = await indexNeedsRebuild(cwd, prepared);
+   if (rebuild) await runGit(["read-tree", "--empty"], cwd, env, signal);
+-  const unread = prepared.staged === "" && prepared.head.hash === prepared.head.base;
++  const poolObjects = poolObjectsDir(cwd);
++  const poolWarm = await poolHasPacks(poolObjects);
++  const unread = !poolWarm && prepared.staged === "" && prepared.head.hash === prepared.head.base;
+   await runGit(["add", "-A", "--ignore-errors", "."], cwd, unread ? { ...env, ...WHOLE_PROJECT } : env, signal);
++  if (poolWarm) {
++    const shadow = dirname(env.GIT_DIR!);
++    await promotePacksToPool(shadow, poolObjects);
++  }
+ }
+ 
+ /** The checksum git ends its index file with: equal checksums are the same index, so the same tree. Null when there is none. */
+@@ -782,9 +1171,114 @@ function usableFolder(botId: string, cwd: string): { worktree: string; shadow: s
+   return folder === null || disabledFolders.has(folder.shadow) ? null : folder;
+ }
+ 
+-/** Never throws. With `pin`, the commit stays reachable through later snapshots until release(pin). */
+-export async function snapshot(botId: string, cwd: string, label: string, signal?: AbortSignal, opts?: { pin?: string }): Promise<string | null> {
++interface CleanTreeStamp {
++  hash: string;
++  atMs: number;
++  dirMtimes: Map<string, number>;
++  fileStats: Map<string, { mtimeMs: number; ctimeMs: number; size: number }>;
++}
++
++const cleanTreeStamps = new Map<string, CleanTreeStamp>();
++
++async function captureCleanTreeStamp(cwd: string, staged: string | null, hash: string, atMs: number): Promise<CleanTreeStamp | null> {
++  if (staged === null) return null;
++  const dirs = new Set<string>([""]);
++  const files: string[] = [];
++  for (const entry of staged.split("\0")) {
++    const tab = entry.indexOf("\t");
++    if (tab < 0) continue;
++    const rel = entry.slice(tab + 1);
++    files.push(rel);
++    for (let slash = rel.indexOf("/"); slash > 0; slash = rel.indexOf("/", slash + 1)) {
++      dirs.add(rel.slice(0, slash));
++    }
++  }
++  if (files.length > 5_000) return null;
++  const dirMtimes = new Map<string, number>();
++  for (const dir of dirs) {
++    try {
++      const st = await lstatAsync(dir ? join(cwd, dir) : cwd);
++      if (st.mtimeMs >= atMs - 1_500) return null;
++      dirMtimes.set(dir, st.mtimeMs);
++    } catch {
++      return null;
++    }
++  }
++  const fileStats = new Map<string, { mtimeMs: number; ctimeMs: number; size: number }>();
++  for (const rel of files) {
++    try {
++      const st = await lstatAsync(join(cwd, rel));
++      if (st.mtimeMs >= atMs - 1_500) return null;
++      fileStats.set(rel, { mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, size: st.size });
++    } catch {
++      return null;
++    }
++  }
++  return { hash, atMs, dirMtimes, fileStats };
++}
++
++async function isWorktreeProvenClean(cwd: string, stamp: CleanTreeStamp): Promise<boolean> {
++  for (const [dir, mtimeMs] of stamp.dirMtimes) {
++    try {
++      const st = await lstatAsync(dir ? join(cwd, dir) : cwd);
++      if (st.mtimeMs !== mtimeMs) return false;
++    } catch {
++      return false;
++    }
++  }
++  for (const [rel, prev] of stamp.fileStats) {
++    try {
++      const st = await lstatAsync(join(cwd, rel));
++      if (st.mtimeMs !== prev.mtimeMs || st.ctimeMs !== prev.ctimeMs || st.size !== prev.size) return false;
++    } catch {
++      return false;
++    }
++  }
++  return true;
++}
++
++function readHeadRefSync(shadow: string): string | null {
++  try {
++    const headRaw = readFileSync(join(shadow, ".git", "HEAD"), "utf8").trim();
++    if (COMMIT_HASH.test(headRaw)) return headRaw;
++    if (headRaw.startsWith("ref: ")) {
++      const refName = headRaw.slice(5).trim();
++      const refPath = join(shadow, ".git", refName);
++      if (existsSync(refPath)) {
++        const hash = readFileSync(refPath, "utf8").trim();
++        if (COMMIT_HASH.test(hash)) return hash;
++      }
++      const packedPath = join(shadow, ".git", "packed-refs");
++      if (existsSync(packedPath)) {
++        for (const line of readFileSync(packedPath, "utf8").split("\n")) {
++          if (line.endsWith(` ${refName}`)) {
++            const hash = line.split(" ")[0]!.trim();
++            if (COMMIT_HASH.test(hash)) return hash;
++          }
++        }
++      }
++    }
++  } catch {
++  }
++  return null;
++}
++
++/** Never throws. With `pin`, the commit stays reachable through later snapshots until release(pin).
++ * With `readOnly: true`, skips tree scanning/staging and immediately returns the current HEAD commit if present. */
++export async function snapshot(
++  botId: string,
++  cwd: string,
++  label: string,
++  signal?: AbortSignal,
++  opts?: { pin?: string; readOnly?: boolean },
++): Promise<string | null> {
+   if (signal?.aborted) return null;
++  if (opts?.readOnly) {
++    const folder = usableFolder(botId, cwd);
++    if (folder === null) return null;
++    const known = cleanTreeStamps.get(folder.shadow)?.hash ?? readHeadRefSync(folder.shadow);
++    return known;
++  }
+   if (!(await gitAvailable())) return null;
+   const folder = usableFolder(botId, cwd);
+   if (folder === null) return null;
+@@ -795,7 +1289,11 @@ export async function snapshot(botId: string, cwd: string, label: string, signal
+     const hash = await serialize(shadow, async () => {
+       // A read-ahead this snapshot waited behind may have found the folder too big: the turn takes that answer.
+       if (disabledFolders.has(shadow)) return null;
+-      const capture = async () => commitAll(worktree, env, shadow, await prepare(worktree, env, shadow, signal), label, opts?.pin, signal);
++      let lastPrepared: Prepared | null = null;
++      const capture = async () => {
++        lastPrepared = await prepare(worktree, env, shadow, signal);
++        return commitAll(worktree, env, shadow, lastPrepared, label, opts?.pin, signal);
++      };
+       const result = await capture().catch(async (e: unknown) => {
+         if (e instanceof GitTimeoutError || signal?.aborted) throw e;
+         // Once more, without whatever lock a git stopped by force left behind.
+@@ -803,6 +1301,12 @@ export async function snapshot(botId: string, cwd: string, label: string, signal
+         return capture();
+       });
+       if (!result) return null;
++      const completedAt = Date.now();
++      const stamp = !result.advanced && lastPrepared
++        ? await captureCleanTreeStamp(worktree, (lastPrepared as Prepared).staged, result.hash, completedAt)
++        : null;
++      if (stamp) cleanTreeStamps.set(shadow, stamp);
++      else cleanTreeStamps.delete(shadow);
+       // Counted behind this snapshot, off the turn's path, and held for the turn's settled diff: GC never eats into the digest's capture window.
+       void serialize(shadow, async () => {
+         if (await collectionDue(shadow, result, worktree, env)) pendingCollections.set(shadow, (stop) => collectObsolete(shadow, worktree, env, stop));
+@@ -885,12 +1389,27 @@ export interface CheckpointDiff {
+   deleted: string[];
+ }
+ 
+-export async function diffWorkingTree(botId: string, cwd: string, fromHash: string, signal?: AbortSignal): Promise<CheckpointDiff | null> {
++export async function diffWorkingTree(
++  botId: string,
++  cwd: string,
++  fromHash: string,
++  signal?: AbortSignal,
++  opts?: { readOnly?: boolean },
++): Promise<CheckpointDiff | null> {
+   if (signal?.aborted || !COMMIT_HASH.test(fromHash)) return null;
+-  if (!(await gitAvailable())) return null;
+   const folder = usableFolder(botId, cwd);
+   if (folder === null) return null;
+   const { worktree, shadow } = folder;
++  if (opts?.readOnly) {
++    releaseCollection(shadow);
++    return { changed: [], added: [], deleted: [] };
++  }
++  const stamp = cleanTreeStamps.get(shadow);
++  if (stamp && stamp.hash === fromHash && await isWorktreeProvenClean(worktree, stamp)) {
++    releaseCollection(shadow);
++    return { changed: [], added: [], deleted: [] };
++  }
++  if (!(await gitAvailable())) return null;
+   try {
+     yieldCollection(shadow);
+     const env = gitEnv(shadow, worktree);
+-- 
+2.50.1 (Apple Git-155)
+

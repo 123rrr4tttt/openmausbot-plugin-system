@@ -1,0 +1,51 @@
+"""Core functorial plugin metamodel and derived realizations for OpenMausBot."""
+
+from .paths import (
+    ensure_probe_tooling_paths,
+    ensure_sys_path,
+    ensure_workbench_paths,
+    resolve_functorial_kit_paths,
+    resolve_plugins_root,
+    resolve_probe_site_paths,
+    resolve_workbench_root,
+)
+from .plugin_functor import (
+    EffectKind,
+    FailureCategory,
+    OperationSpec,
+    PluginContributionSpec,
+    PluginFailure,
+    PluginResult,
+    ProviderSafeSchemaResult,
+    TurnContextEnvelope,
+    UiSurfaceManifest,
+    derive_agent_tools,
+    derive_turn_context,
+    derive_ui_surface_manifest,
+    sanitize_schema_for_providers,
+    validate_against_full_schema,
+)
+
+__all__ = [
+    "EffectKind",
+    "FailureCategory",
+    "OperationSpec",
+    "PluginContributionSpec",
+    "PluginFailure",
+    "PluginResult",
+    "ProviderSafeSchemaResult",
+    "TurnContextEnvelope",
+    "UiSurfaceManifest",
+    "derive_agent_tools",
+    "derive_turn_context",
+    "derive_ui_surface_manifest",
+    "ensure_probe_tooling_paths",
+    "ensure_sys_path",
+    "ensure_workbench_paths",
+    "resolve_functorial_kit_paths",
+    "resolve_plugins_root",
+    "resolve_probe_site_paths",
+    "resolve_workbench_root",
+    "sanitize_schema_for_providers",
+    "validate_against_full_schema",
+]

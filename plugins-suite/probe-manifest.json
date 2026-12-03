@@ -1,0 +1,373 @@
+{
+  "schema": "probe-site/1",
+  "probe_kind": "fibration",
+  "kind": "development",
+  "scope": "OpenMausBot 核心构架重构与函子化插件体系（首发：Probe 事务工作套件）研发推进台账",
+  "status_policy": {
+    "planned": "待开发或验证",
+    "baseline": "历史实现存在，本次消费者使用前须读回；不视为前置已经验收",
+    "in_progress": "实施中",
+    "complete": "本节点范围完成，有记录；不自动证明领域完成"
+  },
+  "documents": [
+    {
+      "id": "doc.a4e7aceb574f21972c83",
+      "path": "docs/01-OpenMausBot核心演进与函子化插件体系架构.md"
+    },
+    {
+      "id": "doc.f899e99116c81d518f07",
+      "path": "docs/02-Probe事务工作插件规格与三端接口契约.md"
+    },
+    {
+      "id": "doc.1bbe7910e2a538c783b9",
+      "path": "docs/03-工作台扫描与EntryShape目录派生回执.md"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "W0-SPEC",
+      "title": "专项编组组建与函子插件总体架构基线",
+      "scope": "以拓维为核心组建枢接/绘境/合契/Koda专项编组，落盘总体架构与Probe三端契约正本及原型内核",
+      "done_when": "编组与协作室生效，两份设计正本落盘，L1-L5定律单元测试全部通过",
+      "status": "complete",
+      "references": [
+        {
+          "document": "doc.a4e7aceb574f21972c83",
+          "role": "design",
+          "heading": "## 一、研发编组组织架构与职责边界"
+        },
+        {
+          "document": "doc.1bbe7910e2a538c783b9",
+          "role": "design"
+        }
+      ],
+      "evidence": [
+        "docs/01-OpenMausBot核心演进与函子化插件体系架构.md",
+        "docs/02-Probe事务工作插件规格与三端接口契约.md",
+        "omb_plugins/core/plugin_functor.py",
+        "omb_plugins/probe/plugin.py",
+        "tests/test_probe_plugin.py",
+        "docs/03-工作台扫描与EntryShape目录派生回执.md",
+        "catalog.py",
+        "omb_plugins/workbench_adapter.py"
+      ],
+      "tags": [
+        "wave-0",
+        "architecture",
+        "Nimbus",
+        "拓维"
+      ],
+      "progress_log": [
+        {
+          "timestamp": "2026-11-27T15:55:31+08:00",
+          "from_status": "in_progress",
+          "status": "complete",
+          "summary": "已完成编组建立、架构与契约正本落盘及函子插件原型内核 L1-L5 定律单元测试验证",
+          "check_result": "pass",
+          "next_focus": "推进 W1-SCHEMA-PATCH003 与 W1-HOST-PATCH004 沙箱合入",
+          "evidence": [
+            "docs/01-OpenMausBot核心演进与函子化插件体系架构.md",
+            "docs/02-Probe事务工作插件规格与三端接口契约.md",
+            "omb_plugins/core/plugin_functor.py",
+            "omb_plugins/probe/plugin.py",
+            "tests/test_probe_plugin.py"
+          ]
+        },
+        {
+          "timestamp": "2026-11-27T16:40:06+08:00",
+          "from_status": "complete",
+          "status": "complete",
+          "summary": "已补齐概念架构工作台 scan/materials 扫描、omb.plugin-spec.v1 EntryShape 注册及 catalog.py sync/check/verify 全链路闭环",
+          "check_result": "pass",
+          "evidence": [
+            "docs/03-工作台扫描与EntryShape目录派生回执.md",
+            "catalog.py",
+            "omb_plugins/workbench_adapter.py"
+          ]
+        }
+      ],
+      "updated_at": "2026-11-27T16:40:06+08:00"
+    },
+    {
+      "id": "W1-SCHEMA-PATCH003",
+      "title": "PATCH-003 跨引擎工具 Schema 完备净化层",
+      "scope": "在 openmausbot-sandbox 升级 tool-schema-profile.js，剥离严格引擎不支持的 maxItems/maxLength/additionalProperties 并保留服务端完整校验",
+      "done_when": "Gemini 4 Carbon 等严格模型下 coordinate_bots 与全部插件工具 100% 挂载可见且越界调用被服务端拦截",
+      "status": "complete",
+      "references": [
+        {
+          "document": "doc.a4e7aceb574f21972c83",
+          "role": "design",
+          "heading": "### 1. `PATCH-003`：跨模型引擎工具 Schema 完备净化器（修复严格引擎工具静默过滤）"
+        }
+      ],
+      "evidence": [
+        "PATCHSET_LEDGER.md"
+      ],
+      "tags": [
+        "wave-1",
+        "core-patch",
+        "拓维",
+        "枢接"
+      ],
+      "progress_log": [
+        {
+          "timestamp": "2026-11-27T19:05:21+08:00",
+          "from_status": "planned",
+          "status": "complete",
+          "summary": "PATCH-003 providerSafeInputSchema & stripHostileKeywordsOnly landed; 55/55 Vitest tests pass, 0 oxlint warnings",
+          "check_result": "pass",
+          "evidence": [
+            "PATCHSET_LEDGER.md"
+          ]
+        }
+      ],
+      "updated_at": "2026-11-27T19:05:21+08:00"
+    },
+    {
+      "id": "W1-HOST-PATCH004",
+      "title": "PATCH-004 通用可组合 pluginContexts 宿主通道",
+      "scope": "将 server/data-context.js 泛化为 PluginHostRegistry 与 pluginContexts，联动 delta-context.js 实现 SHA-256 增量幂等注入",
+      "done_when": "dataContext 旧卡片 100% 兼容，probeContext.v1 在多轮对话中按哈希水位精确增量注入",
+      "status": "complete",
+      "references": [
+        {
+          "document": "doc.a4e7aceb574f21972c83",
+          "role": "design",
+          "heading": "### 2. `PATCH-004`：从硬编码 `dataContext` 演进为通用可组合 `pluginContexts` 注入链"
+        }
+      ],
+      "evidence": [
+        "PATCHSET_LEDGER.md"
+      ],
+      "tags": [
+        "wave-1",
+        "core-patch",
+        "枢接",
+        "Koda"
+      ],
+      "progress_log": [
+        {
+          "timestamp": "2026-11-27T19:05:21+08:00",
+          "from_status": "planned",
+          "status": "complete",
+          "summary": "PATCH-004 PluginContextRegistry + SHA-256 delta watermarks + local ProbeDaemonServer landed",
+          "check_result": "pass",
+          "evidence": [
+            "PATCHSET_LEDGER.md"
+          ]
+        }
+      ],
+      "updated_at": "2026-11-27T19:05:21+08:00"
+    },
+    {
+      "id": "W1-PROBE-TOOLS",
+      "title": "Probe 事务工作插件 Agent 工具集与守护桥接",
+      "scope": "将 omb_plugins/probe 的 4 只读 + 4 变更工具接入宿主内置插件与本地 probe-site 守护服务，对齐工作台 Cell 暴露规则",
+      "done_when": "Full Access 与 Ask 模式下读写门禁表现符合 L2/L3 定律，与 probe-site / math-service 无缝互操作",
+      "status": "complete",
+      "references": [
+        {
+          "document": "doc.f899e99116c81d518f07",
+          "role": "design",
+          "heading": "## 二、Agent 工具接口契约（$F_{\\mathrm{Tool}}$：8 个同源派生工具）"
+        }
+      ],
+      "evidence": [
+        "omb_plugins/probe/plugin.py"
+      ],
+      "tags": [
+        "wave-1",
+        "probe-plugin",
+        "枢接",
+        "铸器",
+        "巧匠"
+      ],
+      "progress_log": [
+        {
+          "timestamp": "2026-11-27T19:05:21+08:00",
+          "from_status": "in_progress",
+          "status": "complete",
+          "summary": "F_Tool / F_Context / F_UI aligned with theory-geometry/1 (25 nodes, 35 G1-G6, 8 2-cells) + composite SHA-256",
+          "check_result": "pass",
+          "evidence": [
+            "omb_plugins/probe/plugin.py"
+          ]
+        }
+      ],
+      "updated_at": "2026-11-27T19:05:21+08:00"
+    },
+    {
+      "id": "W1-UI-PATCH005",
+      "title": "PATCH-005 PlacesRail 插件槽与 Probe 可视化套件",
+      "scope": "在 OpenMausUI 右侧栏增设 PluginSurfaceSlot 与底部 Active Context Pill，合入 Probe 事务拓扑/局部覆盖/伴随语境三视图套件",
+      "done_when": "侧栏面板与对话内联卡片共享只读投影源，一键绑定事务语境胶囊生效，满足统一视图规范",
+      "status": "complete",
+      "references": [
+        {
+          "document": "doc.f899e99116c81d518f07",
+          "role": "design",
+          "heading": "## 四、OpenMausUI 可视化套件规范（$F_{\\mathrm{UI}}$：`Probe Work Suite`）"
+        }
+      ],
+      "evidence": [
+        "docs/09-学说几何二阶方块与流形力场设计规范.md"
+      ],
+      "tags": [
+        "wave-1",
+        "openmausui",
+        "绘境",
+        "拓维"
+      ],
+      "progress_log": [
+        {
+          "timestamp": "2026-11-27T17:05:38+08:00",
+          "from_status": "in_progress",
+          "status": "in_progress",
+          "summary": "",
+          "note": "由观象与绘境联合重构 Probe Topological Studio 四模态内生拓扑空间画布，并完成 OpenMausBot 247 文件 TS 扫描覆盖建模"
+        },
+        {
+          "timestamp": "2026-11-27T19:05:21+08:00",
+          "from_status": "in_progress",
+          "status": "complete",
+          "summary": "2-cell SQ-01..SQ-08 membranes + G1-G6 manifold + ProbeManifoldDrawer.tsx & PluginContextPill.tsx landed (tsc --strict 0 errors)",
+          "check_result": "pass",
+          "evidence": [
+            "docs/09-学说几何二阶方块与流形力场设计规范.md"
+          ]
+        }
+      ],
+      "updated_at": "2026-11-27T19:05:21+08:00"
+    },
+    {
+      "id": "W2-WITNESS-GATE",
+      "title": "L1-L5 函子定律见证、A19 验收与补丁台账入库",
+      "scope": "执行全套函子定律自动化测试、A19.1-A19.6 界面交互恢复收验，登记 PATCHSET_LEDGER 并产出可一键回退构建包",
+      "done_when": "全部自动化测试退出码为 0，PATCH-003~005 完成台账登记与沙箱 Electron 冒烟验收",
+      "status": "complete",
+      "references": [
+        {
+          "document": "doc.a4e7aceb574f21972c83",
+          "role": "design",
+          "heading": "### 3.2 必须由自动化测试见证的五条函子与协议定律"
+        }
+      ],
+      "evidence": [
+        "docs/15-Wave2全案收口与单源内核同源门禁验收报告.md",
+        "tests/test_wave2_single_source_gate.py",
+        "omb-host-src-manifest.json"
+      ],
+      "tags": [
+        "wave-2",
+        "verification",
+        "合契",
+        "验契",
+        "拓维"
+      ],
+      "progress_log": [
+        {
+          "timestamp": "2026-11-28T01:22:18+08:00",
+          "from_status": "planned",
+          "status": "complete",
+          "summary": "Wave 2 全栈门禁通过：单源内核 SHA-256 一致、Python 27/27、concept_workbench 6/6、Vitest 23 套件 420/420、tsc/oxlint 0 报错、smoke2b 83/83、omb-host-src 0 陈旧（isolated-verified 待 Leg 4 封板）",
+          "check_result": "pass",
+          "evidence": [
+            "docs/15-Wave2全案收口与单源内核同源门禁验收报告.md",
+            "tests/test_wave2_single_source_gate.py",
+            "omb-host-src-manifest.json"
+          ]
+        }
+      ],
+      "updated_at": "2026-11-28T01:22:18+08:00"
+    }
+  ],
+  "edges": [
+    {
+      "from": "W0-SPEC",
+      "to": "W1-SCHEMA-PATCH003",
+      "kind": "requires",
+      "deliverable": "总体架构与 Schema 净化变换规格"
+    },
+    {
+      "from": "W0-SPEC",
+      "to": "W1-HOST-PATCH004",
+      "kind": "requires",
+      "deliverable": "pluginContexts 与 probeContext.v1 协议契约"
+    },
+    {
+      "from": "W0-SPEC",
+      "to": "W1-PROBE-TOOLS",
+      "kind": "requires",
+      "deliverable": "PROBE_PLUGIN_SPEC 单一权威声明与原型内核"
+    },
+    {
+      "from": "W0-SPEC",
+      "to": "W1-UI-PATCH005",
+      "kind": "requires",
+      "deliverable": "Probe Work Suite 视图与交互规格"
+    },
+    {
+      "from": "W1-SCHEMA-PATCH003",
+      "to": "W1-PROBE-TOOLS",
+      "kind": "requires",
+      "deliverable": "跨引擎零丢失工具挂载保障"
+    },
+    {
+      "from": "W1-HOST-PATCH004",
+      "to": "W1-UI-PATCH005",
+      "kind": "requires",
+      "deliverable": "Active Context Pill 后端接收与增量折叠通道"
+    },
+    {
+      "from": "W1-PROBE-TOOLS",
+      "to": "W2-WITNESS-GATE",
+      "kind": "requires",
+      "deliverable": "可测 Agent 工具集与读写门禁实现"
+    },
+    {
+      "from": "W1-UI-PATCH005",
+      "to": "W2-WITNESS-GATE",
+      "kind": "requires",
+      "deliverable": "可测 PlacesRail 面板与内嵌套件"
+    }
+  ],
+  "targets": {},
+  "views": {
+    "WAVE_0": {
+      "title": "Wave 0 · 架构、源码扫描与基线",
+      "nodes": [
+        "W0-SPEC"
+      ]
+    },
+    "WAVE_1": {
+      "title": "Wave 1 · 核心补丁与三端接线",
+      "nodes": [
+        "W1-SCHEMA-PATCH003",
+        "W1-HOST-PATCH004",
+        "W1-PROBE-TOOLS",
+        "W1-UI-PATCH005"
+      ],
+      "reused_inputs": [
+        "W0-SPEC"
+      ]
+    },
+    "WAVE_2": {
+      "title": "Wave 2 · 定律见证与A19收验门禁",
+      "nodes": [
+        "W2-WITNESS-GATE"
+      ],
+      "reused_inputs": [
+        "W1-PROBE-TOOLS",
+        "W1-UI-PATCH005"
+      ]
+    }
+  },
+  "roots": {
+    "default": "."
+  },
+  "context_sheaf": {
+    "store": "context-sheaf-store.json",
+    "root": "default"
+  }
+}

@@ -1,0 +1,35 @@
+# Never commit heavy binary artifacts or host source trees
+official/
+releases/
+updates/
+archive/
+openmausbot-src/
+node_modules/
+*.dmg
+*.pkg
+*.zip
+*.tar.gz
+*.tgz
+
+# Never commit secrets, runtime state, or conversation logs
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.sqlite
+*.sqlite3
+*.db
+*.jsonl
+config.json
+bots.json
+routines.json
+app-triggers.json
+context-sheaf-store.json
+
+# OS & tool caches
+.DS_Store
+__pycache__/
+*.pyc
+.pytest_cache/

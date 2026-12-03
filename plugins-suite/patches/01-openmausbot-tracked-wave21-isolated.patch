@@ -1,0 +1,1841 @@
+diff --git a/server/data-context.ts b/server/data-context.ts
+index a3a7aef..aa89626 100644
+--- a/server/data-context.ts
++++ b/server/data-context.ts
+@@ -1,8 +1,13 @@
+ import { z } from "zod";
+ 
+-import type { DataContext } from "../shared/data-context.ts";
++import {
++  dataContextFromPluginContexts,
++  type DataContext,
++  type PluginContextsMap,
++} from "../shared/data-context.ts";
++import { parsePluginContexts, type PluginContextRegistry } from "./plugin-context.ts";
+ 
+-export type { DataContext };
++export type { DataContext, PluginContextsMap };
+ 
+ /** A draft is one editor's contents; anything larger is not a draft. */
+ export const DATA_CONTEXT_DRAFT_MAX_BYTES = 100 * 1024;
+@@ -20,3 +25,21 @@ export function parseDataContext(value: unknown): DataContext | undefined {
+   }
+   return parsed.data;
+ }
++
++/** Unified PATCH-004 turn context parser: validates `dataContext` + `pluginContexts`,
++ * mapping legacy `dataContext` losslessly onto `pluginContexts["omb.data"]` and vice versa. */
++export function parseTurnPluginAndDataContexts(
++  input: { dataContext?: unknown; pluginContexts?: unknown },
++  registry?: PluginContextRegistry,
++): { dataContext?: DataContext; pluginContexts?: PluginContextsMap } {
++  const parsedData = parseDataContext(input.dataContext);
++  const pluginContexts = parsePluginContexts(input.pluginContexts, {
++    legacyDataContext: parsedData,
++    ...(registry ? { registry } : {}),
++  });
++  const effectiveData = parsedData ?? dataContextFromPluginContexts(pluginContexts);
++  return {
++    ...(effectiveData ? { dataContext: effectiveData } : {}),
++    ...(pluginContexts ? { pluginContexts } : {}),
++  };
++}
+diff --git a/server/delta-context.ts b/server/delta-context.ts
+index 67b860c..15283d9 100644
+--- a/server/delta-context.ts
++++ b/server/delta-context.ts
+@@ -1,6 +1,7 @@
+ // What a resumed provider session has not received yet. Whenever the record cannot say what the session holds, the turn replays.
+ 
+ import type { RuntimeEvent } from "./contracts.ts";
++import { PluginContextWatermarks } from "./plugin-context.ts";
+ import type { Message } from "./store.ts";
+ 
+ export interface ContextMessage {
+@@ -186,6 +187,8 @@ export interface Handoff {
+   placed: string[];
+   carried: string[];
+   own: string[];
++  /** Optional PATCH-004 callback committing SHA-256 plugin watermarks once the provider acts on the turn. */
++  commitPluginWatermarks?: () => void;
+ }
+ 
+ interface PendingHandoff extends Handoff {
+@@ -212,9 +215,11 @@ function actedOn(event: RuntimeEvent): boolean {
+ export class Handoffs {
+   private readonly pending = new Map<string, PendingHandoff>();
+   private readonly store: HandoffStore;
++  readonly pluginWatermarks: PluginContextWatermarks;
+ 
+-  constructor(store: HandoffStore) {
++  constructor(store: HandoffStore, pluginWatermarks = new PluginContextWatermarks()) {
+     this.store = store;
++    this.pluginWatermarks = pluginWatermarks;
+   }
+ 
+   /** Registered when the turn claims the thread, before any provider work. */
+@@ -226,6 +231,7 @@ export class Handoffs {
+ 
+   forget(threadId: string): void {
+     this.pending.delete(threadId);
++    this.pluginWatermarks.invalidateThread(threadId);
+   }
+ 
+   /** For a turn answered without its engine: nothing it would have handed counts as received. The returned call hands
+@@ -293,12 +299,16 @@ export class Handoffs {
+       pending.replaced = event.sessionId !== pending.resumeCursor;
+       pending.rebuilt = event.rebuilt === true;
+       // Nothing the old session held is trusted for its replacement.
+-      if (pending.replaced) this.store.write(pending.botId, event.threadId, pending.instanceId, { ids: [] });
++      if (pending.replaced) {
++        this.store.write(pending.botId, event.threadId, pending.instanceId, { ids: [] });
++        this.pluginWatermarks.invalidateThread(event.threadId, pending.instanceId);
++      }
+       return;
+     }
+     if ((actedOn(event) || (event.type === "turn.completed" && event.ok)) && !pending.accepted) {
+       pending.accepted = true;
+       pending.turnId ??= event.turnId;
++      pending.commitPluginWatermarks?.();
+       this.accept(event.threadId, pending);
+     }
+     if (event.type !== "turn.completed") return;
+diff --git a/server/mcp-bot-servers.ts b/server/mcp-bot-servers.ts
+index 3fb6f3a..23f5db4 100644
+--- a/server/mcp-bot-servers.ts
++++ b/server/mcp-bot-servers.ts
+@@ -7,7 +7,17 @@ import { basename, delimiter, isAbsolute, join, relative, resolve, sep } from "n
+ 
+ import type { StdioMcpSpec } from "./contracts.ts";
+ import { engineInstallRoots } from "./engine-roots.ts";
+-import { addDisabledMcpServer, isRemoteMcpServer, parseStoredMcpServer, type DisabledMcpServerAdd, type StoredMcpServer, type StoredStdioMcpServer } from "./mcp-registry.ts";
++import type { ToolScope } from "../shared/tool-scope.ts";
++import {
++  addDisabledMcpServer,
++  discoverFunctorialPluginServers,
++  isRemoteMcpServer,
++  parseStoredMcpServer,
++  type DisabledMcpServerAdd,
++  type FunctorialPluginDescriptor,
++  type StoredMcpServer,
++  type StoredStdioMcpServer,
++} from "./mcp-registry.ts";
+ 
+ const ID = /^[A-Za-z0-9_-]{1,128}$/;
+ /** What one server's files copied out of a conversation folder may add up to. */
+@@ -211,3 +221,64 @@ export function withoutBotMcpServers(raw: Record<string, unknown> | undefined, b
+   });
+   return kept.length === Object.keys(raw ?? {}).length ? null : Object.fromEntries(kept);
+ }
++
++export interface MountedBotPluginServer {
++  readonly pluginId: string;
++  readonly serverName: string;
++  readonly server: StoredStdioMcpServer;
++  readonly readOnly: boolean;
++  readonly toolScope?: ToolScope;
++  readonly gateEnv: Record<string, string>;
++}
++
++/** Mount functorial plugins for `botId` (`L_MCP_HOST`), enforcing boxed server-file isolation
++ * (`serverFileUse === null`) and per-bot approval-mode narrowing (`OMB_GATE_READ_ONLY` + `OMB_GATE_TOOL_SCOPE`). */
++export function mountBotFunctorialPlugins(
++  plugins: readonly FunctorialPluginDescriptor[],
++  opts: {
++    botId: string;
++    dataDir: string;
++    boxed?: boolean;
++    approvalMode?: "ask" | "full" | "readonly";
++    readOnly?: boolean;
++    toolScope?: ToolScope;
++    existingServers?: Record<string, unknown>;
++  },
++): Record<string, MountedBotPluginServer> {
++  const discovered = discoverFunctorialPluginServers(plugins, {
++    approvalMode: opts.approvalMode,
++    readOnly: opts.readOnly,
++    toolScope: opts.toolScope,
++    existingServers: opts.existingServers,
++  });
++  const mounted: Record<string, MountedBotPluginServer> = {};
++  for (const [name, entry] of Object.entries(discovered)) {
++    const kept = keepForBot(entry.server, opts.botId, opts.dataDir, opts.boxed === true);
++    if (!kept.ok) {
++      throw new Error(`Functorial plugin "${name}" rejected for bot "${opts.botId}": ${kept.error}`);
++    }
++    const upstream = {
++      command: kept.server.command,
++      args: kept.server.args,
++      ...(Object.keys(kept.server.env).length > 0 ? { env: kept.server.env } : {}),
++    };
++    const gateEnv: Record<string, string> = {
++      OMB_GATE_NAME: name,
++      OMB_GATE_UPSTREAM: JSON.stringify(upstream),
++      ...(kept.server.resultBudget !== undefined
++        ? { OMB_GATE_BUDGET: String(kept.server.resultBudget) }
++        : {}),
++      ...(entry.readOnly ? { OMB_GATE_READ_ONLY: "1" } : {}),
++      ...(entry.toolScope ? { OMB_GATE_TOOL_SCOPE: JSON.stringify(entry.toolScope) } : {}),
++    };
++    mounted[name] = {
++      pluginId: entry.pluginId,
++      serverName: name,
++      server: kept.server,
++      readOnly: entry.readOnly,
++      ...(entry.toolScope ? { toolScope: entry.toolScope } : {}),
++      gateEnv,
++    };
++  }
++  return mounted;
++}
+diff --git a/server/mcp-gate.ts b/server/mcp-gate.ts
+index c69020c..7720f5a 100644
+--- a/server/mcp-gate.ts
++++ b/server/mcp-gate.ts
+@@ -1,4 +1,5 @@
+ // stdout is the MCP transport. Never log there.
++import type { ValidateFunction } from "ajv";
+ import { spawn } from "node:child_process";
+ import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+ import { join } from "node:path";
+@@ -8,6 +9,8 @@ import { bridgedCallTarget } from "./drivers/agents-bridge.ts";
+ import { resolveCliSpawn } from "./env-path.ts";
+ import { APP_ONLY_REFUSAL, AppObserver, GATE_APPS_ENV, modelVisible, parseAppMount, withUiExtension } from "./mcp-app-observer.ts";
+ import { directoryCallTarget, isDirectoryTool } from "./mcp-directory.ts";
++import { isReadOnlyPermittedMcpTool } from "./mcp-registry.ts";
++import { schemaProblems, serverToolValidator, type ServerToolCheck } from "./mcp-schema-validator.ts";
+ import { QUERY_TOOL, QUERY_TOOL_NAME, ResultStore, answerQuery, describeShape, exampleQuery } from "./mcp-shape.ts";
+ import { fitToolList } from "./mcp-tool-schema.ts";
+ import { DEFAULT_RESULT_BUDGET, type HeldResult, trimResultText, trimStructured } from "./mcp-trim.ts";
+@@ -29,7 +32,7 @@ function gateEnvironment(): NodeJS.ProcessEnv {
+     const value = JSON.parse(process.env[key] ?? "");
+     if (!value || typeof value !== "object" || Array.isArray(value)
+       || !["OMB_GATE_NAME", "OMB_GATE_UPSTREAM"].every(name => typeof value[name] === "string")
+-      || (typeof value.OMB_GATE_TOOL_SCOPE !== "string" && typeof value[GATE_APPS_ENV] !== "string")
++      || (typeof value.OMB_GATE_TOOL_SCOPE !== "string" && typeof value[GATE_APPS_ENV] !== "string" && typeof value.OMB_GATE_READ_ONLY !== "string")
+       || !Object.entries(value).every(([name, setting]) => GATE_ENV_KEYS.includes(name) && typeof setting === "string")) throw new Error();
+     return value;
+   } catch {
+@@ -37,7 +40,7 @@ function gateEnvironment(): NodeJS.ProcessEnv {
+   }
+ }
+ /** The gate's own settings never reach the upstream server's environment. */
+-const GATE_ENV_KEYS = ["OMB_GATE_NAME", "OMB_GATE_SPILL_DIR", "OMB_GATE_BUDGET", "OMB_GATE_UPSTREAM", "OMB_GATE_SPILL_HINT", "OMB_GATE_TOOL_SCOPE", "OMB_GATE_DIRECTORY", GATE_APPS_ENV];
++const GATE_ENV_KEYS = ["OMB_GATE_NAME", "OMB_GATE_SPILL_DIR", "OMB_GATE_BUDGET", "OMB_GATE_UPSTREAM", "OMB_GATE_SPILL_HINT", "OMB_GATE_TOOL_SCOPE", "OMB_GATE_DIRECTORY", "OMB_GATE_READ_ONLY", GATE_APPS_ENV];
+ const gateEnv = gateEnvironment();
+ const NAME = gateEnv.OMB_GATE_NAME || "mcp";
+ const SPILL_DIR = gateEnv.OMB_GATE_SPILL_DIR || "";
+@@ -46,6 +49,7 @@ const BUDGET = Number.isFinite(rawBudget) && rawBudget >= 0 ? rawBudget : DEFAUL
+ const SPILL_MAX_AGE_MS = 24 * 60 * 60_000;
+ const SPILL_HINT = gateEnv.OMB_GATE_SPILL_HINT === "1";
+ const DIRECTORY = gateEnv.OMB_GATE_DIRECTORY === "1";
++const READ_ONLY = gateEnv.OMB_GATE_READ_ONLY === "1";
+ const SCHEMA_PROFILE = toolSchemaProfileFromEnv(process.env);
+ const TOOL_LIMIT = toolLimitFromEnv(process.env);
+ 
+@@ -212,6 +216,8 @@ function trimCallResult(result: Json, tool: string): boolean {
+ 
+ // Validate before starting a process: corrupt policy must never become pass-through.
+ const scope = toolScope();
++const restricted = Boolean(scope) || READ_ONLY;
++if (READ_ONLY && !/^[a-z][a-z0-9_-]{0,31}$/.test(NAME)) fail("invalid MCP server identity for read-only gate");
+ const observer = (() => {
+   try {
+     const mount = parseAppMount(gateEnv[GATE_APPS_ENV]);
+@@ -219,6 +225,9 @@ const observer = (() => {
+   } catch { return fail("invalid MCP apps configuration"); }
+ })();
+ const appOnly = new Set<string>();
++const readOnlyPermitted = new Set<string>();
++const readOnlyBlocked = new Set<string>();
++const toolValidators = new Map<string, { validate: ValidateFunction; check: ServerToolCheck }>();
+ const outputSchemas = new Map<string, boolean>();
+ const spec = upstreamSpec();
+ if (SPILL_DIR) sweepSpill(SPILL_DIR);
+@@ -299,9 +308,9 @@ readStdioLines(process.stdin, (line) => {
+       const parsed: unknown = JSON.parse(line);
+       if (isRecord(parsed)) message = parsed;
+     } catch {
+-      if (scope) return rejectRequest(null, -32700, "Invalid JSON-RPC frame");
++      if (restricted) return rejectRequest(null, -32700, "Invalid JSON-RPC frame");
+     }
+-    if (scope && (!message || message.jsonrpc !== "2.0")) return rejectRequest(message?.id, -32600, "Invalid JSON-RPC frame");
++    if (restricted && (!message || message.jsonrpc !== "2.0")) return rejectRequest(message?.id, -32600, "Invalid JSON-RPC frame");
+   }
+   const id = requestKey(message?.id);
+   const params = isRecord(message?.params) ? message.params : undefined;
+@@ -311,30 +320,52 @@ readStdioLines(process.stdin, (line) => {
+     process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: message.id, result: answerQuery(store, params.arguments, BUDGET) })}\n`);
+     return;
+   }
+-  if (scope && message?.method === "tools/call") {
++  if (restricted && message?.method === "tools/call") {
+     if (!id || typeof params?.name !== "string"
+       || (params.arguments !== undefined && !isRecord(params.arguments))) {
+       return rejectRequest(message.id, -32602, "Invalid tool call");
+     }
+-    // Security: should a bridged agents server answer here, use_tool is also judged by the tool it names. Each target
+-    // is judged with its own arguments, which say which action of an agents action tool runs.
+     const inner = isRecord(params.arguments) ? params.arguments.arguments : undefined;
+     const called = callTarget(params.name, params.arguments);
+-    const targets: Array<[string | undefined, unknown]> = [[called, called === params.name ? params.arguments : inner],
+-      ...(NAME === "agents" ? [[bridgedCallTarget(params.name, params.arguments), inner] as [string | undefined, unknown]] : [])];
+-    if (targets.some(([target, args]) => target !== undefined && !allowsTool(scope, { kind: "mcp", server: NAME, name: target }, args ?? {}))) {
+-      return rejectRequest(message.id, -32602, "Tool selection excludes this tool. Check the bot's Access settings.");
++    if (READ_ONLY && (!called || readOnlyBlocked.has(called) || !readOnlyPermitted.has(called))) {
++      return rejectRequest(message.id, -32602, `Read-only authority gate declines mutating or unverified tool "${called ?? params.name}".`);
++    }
++    if (scope) {
++      // Security: should a bridged agents server answer here, use_tool is also judged by the tool it names. Each target
++      // is judged with its own arguments, which say which action of an agents action tool runs.
++      const targets: Array<[string | undefined, unknown]> = [[called, called === params.name ? params.arguments : inner],
++        ...(NAME === "agents" ? [[bridgedCallTarget(params.name, params.arguments), inner] as [string | undefined, unknown]] : [])];
++      if (targets.some(([target, args]) => target !== undefined && !allowsTool(scope, { kind: "mcp", server: NAME, name: target }, args ?? {}))) {
++        return rejectRequest(message.id, -32602, "Tool selection excludes this tool. Check the bot's Access settings.");
++      }
+     }
+   }
+   if (message?.method === "tools/call" && typeof params?.name === "string") {
+     const target = callTarget(params.name, params.arguments);
+     if (target !== undefined && appOnly.has(target)) return rejectRequest(message.id, -32602, APP_ONLY_REFUSAL);
++    // Stage 3 enforcement: validate against the unreduced Full Schema retained before Stage 4 provider sanitization.
++    const validator = target !== undefined ? toolValidators.get(target) : undefined;
++    if (validator) {
++      const callArgs = target === params.name
++        ? (params.arguments ?? {})
++        : (isRecord(params.arguments) ? params.arguments.arguments : undefined);
++      if (callArgs !== undefined) {
++        if (!isRecord(callArgs) || !validator.validate(callArgs)) {
++          const problems = isRecord(callArgs) ? schemaProblems(validator.validate.errors) : ["arguments must be an object"];
++          return rejectRequest(
++            message.id,
++            -32602,
++            `Tool arguments do not match the full input schema for "${target}": ${problems.join("; ") || "invalid arguments"}`,
++          );
++        }
++      }
++    }
+   }
+-  if (scope && message?.method === "tools/list" && !id) {
++  if (restricted && message?.method === "tools/list" && !id) {
+     return rejectRequest(message.id, -32600, "Tool listing needs a request ID");
+   }
+   if (id && typeof message?.method === "string") {
+-    if (scope && pending.has(id)) fail("duplicate request ID on a restricted connection");
++    if (restricted && pending.has(id)) fail("duplicate request ID on a restricted connection");
+     if (message.method === "tools/call") {
+       const name = typeof params?.name === "string" ? params.name : "tool";
+       const target = callTarget(name, params?.arguments);
+@@ -345,7 +376,7 @@ readStdioLines(process.stdin, (line) => {
+         return child.stdin.write(`${JSON.stringify({ ...message, params: withUiExtension(message.params) })}\n`);
+       }
+       pending.set(id, { kind: "initialize" });
+-    } else if (message.method === "tools/list" || scope) {
++    } else if (message.method === "tools/list" || restricted) {
+       pending.set(id, { kind: message.method === "tools/list" ? "list" : "other" });
+     }
+   }
+@@ -364,16 +395,16 @@ readStdioLines(child.stdout, (line) => {
+     const parsed: unknown = JSON.parse(line);
+     if (isRecord(parsed)) message = parsed;
+   } catch {
+-    if (scope) fail("unreadable upstream frame on a restricted connection");
++    if (restricted) fail("unreadable upstream frame on a restricted connection");
+   }
+-  if (!message || (scope && message.jsonrpc !== "2.0")) {
+-    if (scope) fail("invalid upstream frame on a restricted connection");
++  if (!message || (restricted && message.jsonrpc !== "2.0")) {
++    if (restricted) fail("invalid upstream frame on a restricted connection");
+     process.stdout.write(`${line}\n`);
+     return;
+   }
+   const id = typeof message.method === "string" ? undefined : requestKey(message.id);
+   const request = id === undefined ? undefined : pending.get(id);
+-  if (scope && id !== undefined && !request) fail("unrequested upstream response on a restricted connection");
++  if (restricted && id !== undefined && !request) fail("unrequested upstream response on a restricted connection");
+   if (request?.kind === "initialize" && request.original && message.error !== undefined && id !== undefined) {
+     pending.set(id, { kind: "initialize" });
+     process.stderr.write(`mcp-gate(${NAME}): the server refused the MCP Apps extension; connecting without it\n`);
+@@ -383,6 +414,7 @@ readStdioLines(child.stdout, (line) => {
+   if (id !== undefined) pending.delete(id);
+   const result = message.result;
+   if (request?.kind === "initialize") observer?.initialized(result);
++  // Stage 2: Visibility + Approval / READ_ONLY + toolScope filtering BEFORE Stage 3/4/5 (`PATCHSET_LEDGER.md` §3.1).
+   // A tool only an MCP app's view may call is never listed to the model, and a call to it is refused.
+   if (request?.kind === "list" && message.error === undefined && isRecord(result) && Array.isArray(result.tools)) {
+     observer?.listed(result);
+@@ -394,26 +426,57 @@ readStdioLines(child.stdout, (line) => {
+     }
+     result.tools = result.tools.filter(modelVisible);
+   }
+-  if (scope && request?.kind === "list" && message.error === undefined) {
++  if (restricted && request?.kind === "list" && message.error === undefined) {
+     if (!isRecord(result) || !Array.isArray(result.tools)
+       || !result.tools.every((tool: unknown) => isRecord(tool) && typeof tool.name === "string" && tool.name.trim().length > 0)
+       || (result.nextCursor !== undefined && typeof result.nextCursor !== "string")) {
+       return rejectRequest(message.id, -32603, "Invalid tool catalog on a restricted connection");
+     }
+-    result.tools = result.tools.filter((tool: Json) => (DIRECTORY && isDirectoryTool(tool.name))
+-      || allowsTool(scope, { kind: "mcp", server: NAME, name: tool.name as string }));
++    let scopedTools = result.tools as Json[];
++    if (READ_ONLY) {
++      for (const tool of scopedTools) {
++        const name = tool.name as string;
++        if ((DIRECTORY && isDirectoryTool(name)) || isReadOnlyPermittedMcpTool(tool)) {
++          readOnlyPermitted.add(name);
++          readOnlyBlocked.delete(name);
++        } else {
++          readOnlyBlocked.add(name);
++          readOnlyPermitted.delete(name);
++        }
++      }
++      scopedTools = scopedTools.filter((tool: Json) => readOnlyPermitted.has(tool.name as string));
++    }
++    if (scope) {
++      scopedTools = scopedTools.filter((tool: Json) => (DIRECTORY && isDirectoryTool(tool.name))
++        || allowsTool(scope, { kind: "mcp", server: NAME, name: tool.name as string }));
++    }
++    result.tools = scopedTools;
+   }
+-  if (SCHEMA_PROFILE && request?.kind === "list" && message.error === undefined && isRecord(result) && Array.isArray(result.tools)) {
+-    result.tools = fitToolList(result.tools, SCHEMA_PROFILE, (note) => process.stderr.write(`mcp-gate(${NAME}): ${note}\n`));
++  // Stage 3: Compile serverToolValidator from UNREDUCED Full Schema BEFORE Stage 4 provider sanitization (Law L4).
++  if (request?.kind === "list" && message.error === undefined && isRecord(result) && Array.isArray(result.tools)) {
++    for (const tool of result.tools) {
++      if (!isRecord(tool) || typeof tool.name !== "string") continue;
++      if (isRecord(tool.inputSchema)) {
++        toolValidators.set(tool.name, serverToolValidator(tool.inputSchema));
++      } else {
++        toolValidators.delete(tool.name);
++      }
++      if ("effect" in tool) delete tool.effect;
++    }
+   }
+   if (BUDGET > 0 && request?.kind === "list" && message.error === undefined && isRecord(result) && Array.isArray(result.tools)) {
+     const tools = result.tools.filter((tool: unknown) => !isRecord(tool) || tool.name !== QUERY_TOOL_NAME);
+     if (result.nextCursor === undefined) tools.push(QUERY_TOOL);
+     result.tools = tools;
+   }
++  // Stage 4: Provider-facing schema sanitization (`PATCH-003` sanitizeSchemaForStrictProviders + fitToolList).
++  if (SCHEMA_PROFILE && request?.kind === "list" && message.error === undefined && isRecord(result) && Array.isArray(result.tools)) {
++    result.tools = fitToolList(result.tools, SCHEMA_PROFILE, (note) => process.stderr.write(`mcp-gate(${NAME}): ${note}\n`));
++  }
+   if (TOOL_LIMIT !== undefined && request?.kind === "list" && message.error === undefined && isRecord(result)) {
+     message.result = capToolListResult(result, TOOL_LIMIT, (note) => process.stderr.write(`mcp-gate(${NAME}): ${note}\n`));
+   }
++  // Stage 5: Session-level 55 KB `listShare` budget fitting (`PATCH-001` / `tool-list-share.ts`).
+   if (request?.kind === "list" && message.error === undefined) {
+     message.result = toolsListResultForSessionShare(message.result, process.env, (note) => process.stderr.write(`mcp-gate(${NAME}): ${note}\n`));
+   }
+diff --git a/server/mcp-registry.ts b/server/mcp-registry.ts
+index d1295ba..0e45793 100644
+--- a/server/mcp-registry.ts
++++ b/server/mcp-registry.ts
+@@ -1,8 +1,14 @@
++import type { ValidateFunction } from "ajv";
+ import { z } from "zod";
+ 
+ import { RESERVED_MCP_NAMES, slugMcpName } from "../shared/mcp-name.ts";
++import { allowsTool, parseToolScope, type ToolScope } from "../shared/tool-scope.ts";
+ import type { McpServerSpec, RemoteMcpSpec, StdioMcpSpec } from "./contracts.ts";
+ import { MCP_RESTART_ENV } from "./mcp-app-catalog.ts";
++import { schemaProblems, serverToolValidator, type ServerToolCheck } from "./mcp-schema-validator.ts";
++import { fitToolList, sanitizeSchemaForStrictProviders } from "./mcp-tool-schema.ts";
++import { TOOL_LIST_RECORD_ENV, TOOL_LIST_SHARE_ENV, toolsForSessionShare } from "./tool-list-share.ts";
++import type { ToolSchemaProfile } from "./tool-schema-profile.ts";
+ import { trimmedHeaderValues, unsendableHeader } from "./bot-box/broker-headers.ts";
+ 
+ export { importedMcpServerName } from "../shared/mcp-name.ts";
+@@ -590,3 +596,339 @@ export function parseMcpServersImport(
+   return { ok: true, servers };
+ }
+ 
++/* ─────────────────────────────────────────────────────────────────────────
++   L_MCP_HOST (PATCH-003 ∩ PATCH-004): Functorial Plugin Host & 5-Stage Pipeline
++   Order invariant (`PATCHSET_LEDGER.md` §3.1):
++     [1. Discovery & Registration]
++  -> [2. Strip child listShare + Approval / toolScope Filtering (Read-only blocks MUTATE)]
++  -> [3. Compile serverToolValidator from Unreduced Full Schema]
++  -> [4. Provider Schema Sanitization (sanitizeSchemaForStrictProviders + fitToolList)]
++  -> [5. Session 55 KB listShare Budget Fitting]
++   ───────────────────────────────────────────────────────────────────────── */
++
++export type FunctorialToolEffect = "observe" | "mutate" | "handoff";
++
++export interface FunctorialPluginToolSpec {
++  readonly name: string;
++  readonly title?: string;
++  readonly description: string;
++  readonly effect: FunctorialToolEffect;
++  readonly inputSchema: Record<string, unknown>;
++}
++
++export interface FunctorialPluginDescriptor {
++  readonly pluginId: string;
++  readonly serverName: string;
++  readonly version: string;
++  readonly title: string;
++  readonly command: string;
++  readonly args: readonly string[];
++  readonly env?: Readonly<Record<string, string>>;
++  readonly resultBudget?: number;
++  readonly readOnlyArg?: string;
++  readonly observeOperations: readonly string[];
++  readonly mutateOperations: readonly string[];
++  readonly tools?: readonly FunctorialPluginToolSpec[];
++}
++
++export const PROBE_OBSERVE_OPERATIONS = [
++  "probe_sites_overview",
++  "probe_work_plan",
++  "probe_work_inspect",
++  "probe_context_resolve",
++] as const;
++
++export const PROBE_MUTATE_OPERATIONS = [
++  "probe_site_bootstrap",
++  "probe_fibration_organize",
++  "probe_progress_record",
++  "probe_local_organize",
++] as const;
++
++export function createProbeFunctorialPluginDescriptor(opts?: {
++  serverName?: string;
++  command?: string;
++  args?: readonly string[];
++  pythonPath?: string;
++  resultBudget?: number;
++  tools?: readonly FunctorialPluginToolSpec[];
++}): FunctorialPluginDescriptor {
++  const env: Record<string, string> = {};
++  if (opts?.pythonPath) env.PYTHONPATH = opts.pythonPath;
++  return {
++    pluginId: "omb.probe",
++    serverName: opts?.serverName ?? "probe",
++    version: "0.2.0",
++    title: "Probe 事务工作套件",
++    command: opts?.command ?? "python3",
++    args: opts?.args ?? ["-m", "omb_plugins.probe.mcp_entry"],
++    ...(Object.keys(env).length > 0 ? { env } : {}),
++    ...(opts?.resultBudget !== undefined ? { resultBudget: opts.resultBudget } : {}),
++    readOnlyArg: "--read-only",
++    observeOperations: PROBE_OBSERVE_OPERATIONS,
++    mutateOperations: PROBE_MUTATE_OPERATIONS,
++    ...(opts?.tools ? { tools: opts.tools } : {}),
++  };
++}
++
++/** Narrow a bot's `ToolScope` for a functorial plugin under its approval mode (Law L3).
++ * Any mode other than `approvalMode === "full"` (or explicit `readOnly === true`) withholds all `MUTATE` tools. */
++export function narrowPluginToolScopeForApproval(
++  descriptor: FunctorialPluginDescriptor,
++  opts?: {
++    approvalMode?: "ask" | "full" | "readonly";
++    readOnly?: boolean;
++    toolScope?: ToolScope;
++  },
++): { readOnly: boolean; toolScope: ToolScope | undefined } {
++  const parsedScope = parseToolScope(opts?.toolScope);
++  if (!parsedScope.ok) {
++    throw new Error(parsedScope.error);
++  }
++  const readOnly =
++    opts?.readOnly === true ||
++    opts?.approvalMode === "readonly" ||
++    (opts?.approvalMode !== undefined && opts.approvalMode !== "full");
++  if (!readOnly) {
++    return { readOnly: false, toolScope: parsedScope.scope };
++  }
++  const mutateDeny = descriptor.mutateOperations.map(
++    (op) => `mcp:${descriptor.serverName}:${op}`,
++  );
++  const existingAllow = parsedScope.scope?.allow;
++  const mergedDeny = [...new Set([...(parsedScope.scope?.deny ?? []), ...mutateDeny])];
++  return {
++    readOnly: true,
++    toolScope: {
++      ...(existingAllow !== undefined ? { allow: existingAllow } : {}),
++      deny: mergedDeny,
++    },
++  };
++}
++
++export interface DiscoveredFunctorialPluginEntry {
++  readonly pluginId: string;
++  readonly serverName: string;
++  readonly server: StoredStdioMcpServer;
++  readonly readOnly: boolean;
++  readonly toolScope?: ToolScope;
++}
++
++/** Stage 1 of `L_MCP_HOST`: validate and register functorial plugin stdio MCP servers alongside custom servers. */
++export function discoverFunctorialPluginServers(
++  plugins: readonly FunctorialPluginDescriptor[],
++  opts?: {
++    approvalMode?: "ask" | "full" | "readonly";
++    readOnly?: boolean;
++    toolScope?: ToolScope;
++    existingServers?: Record<string, unknown>;
++  },
++): Record<string, DiscoveredFunctorialPluginEntry> {
++  const existing = opts?.existingServers ?? {};
++  const discovered: Record<string, DiscoveredFunctorialPluginEntry> = {};
++  const candidateEntries: StoredStdioMcpServer[] = [];
++
++  for (const descriptor of plugins) {
++    const nameErr = mcpServerNameError(descriptor.serverName);
++    if (nameErr) {
++      throw new Error(`Invalid functorial plugin server "${descriptor.serverName}": ${nameErr}`);
++    }
++    if (Object.hasOwn(existing, descriptor.serverName) || Object.hasOwn(discovered, descriptor.serverName)) {
++      throw new Error(`MCP server "${descriptor.serverName}" is already registered.`);
++    }
++    const { readOnly, toolScope } = narrowPluginToolScopeForApproval(descriptor, opts);
++    const args = readOnly && descriptor.readOnlyArg && !descriptor.args.includes(descriptor.readOnlyArg)
++      ? [...descriptor.args, descriptor.readOnlyArg]
++      : [...descriptor.args];
++    const parsed = parseStoredMcpServer(descriptor.serverName, {
++      command: descriptor.command,
++      args,
++      ...(descriptor.env ? { env: { ...descriptor.env } } : {}),
++      ...(descriptor.resultBudget !== undefined ? { resultBudget: descriptor.resultBudget } : {}),
++      enabled: true,
++    });
++    if (!parsed.ok || isRemoteMcpServer(parsed.server)) {
++      throw new Error(
++        `Invalid functorial plugin server "${descriptor.serverName}": ${!parsed.ok ? parsed.error : "expected stdio server"}`,
++      );
++    }
++    candidateEntries.push(parsed.server);
++    discovered[descriptor.serverName] = {
++      pluginId: descriptor.pluginId,
++      serverName: descriptor.serverName,
++      server: parsed.server,
++      readOnly,
++      ...(toolScope ? { toolScope } : {}),
++    };
++  }
++
++  const limitErr = mcpServerLimitError(existing, candidateEntries);
++  if (limitErr) {
++    throw new Error(limitErr);
++  }
++  return discovered;
++}
++
++export function isReadOnlyPermittedMcpTool(tool: Record<string, unknown>): boolean {
++  if (tool.effect === "mutate") return false;
++  const ann =
++    tool.annotations && typeof tool.annotations === "object" && !Array.isArray(tool.annotations)
++      ? (tool.annotations as Record<string, unknown>)
++      : undefined;
++  if (ann?.destructiveHint === true) return false;
++  if (ann?.readOnlyHint === false) return false;
++  return ann?.readOnlyHint === true || tool.effect === "observe";
++}
++
++export interface McpHostPipelineResult {
++  readonly stageOrder: readonly [
++    "1:discover",
++    "2:permission_filter",
++    "3:full_schema_validator",
++    "4:provider_sanitize_fit",
++    "5:session_budget_share",
++  ];
++  readonly sanitizedChildEnv: Record<string, string | undefined>;
++  readonly permittedTools: Record<string, unknown>[];
++  readonly validators: ReadonlyMap<string, { validate: ValidateFunction; check: ServerToolCheck }>;
++  readonly providerTools: Record<string, unknown>[];
++  readonly budgetedTools: Record<string, unknown>[];
++  validateCall(
++    toolName: string,
++    args: unknown,
++  ):
++    | { ok: true }
++    | { ok: false; stage: "authority" | "schema"; code: number; message: string };
++}
++
++/** Execute the canonical 5-stage `L_MCP_HOST` pipeline (`PATCH-003` ∩ `PATCH-004`). */
++export function runMcpHostFiveStagePipeline(input: {
++  serverName: string;
++  rawTools: readonly Record<string, unknown>[];
++  readOnly?: boolean;
++  toolScope?: ToolScope;
++  schemaProfile?: ToolSchemaProfile;
++  strictSanitize?: boolean;
++  sessionEnv?: Record<string, string | undefined>;
++  childEnv?: Record<string, string | undefined>;
++  log?: (line: string) => void;
++}): McpHostPipelineResult {
++  const nameErr = mcpServerNameError(input.serverName);
++  if (nameErr) {
++    throw new Error(`Invalid MCP server name "${input.serverName}": ${nameErr}`);
++  }
++  const parsedScope = parseToolScope(input.toolScope);
++  if (!parsedScope.ok) {
++    throw new Error(parsedScope.error);
++  }
++  const scope = parsedScope.scope;
++  const readOnly = input.readOnly === true;
++  const log = input.log ?? (() => {});
++
++  // Stage 2a: Strip session share & gate-private env variables from upstream child environment.
++  const sanitizedChildEnv: Record<string, string | undefined> = { ...input.childEnv };
++  for (const key of Object.keys(sanitizedChildEnv)) {
++    if (key.startsWith("OMB_GATE_")) delete sanitizedChildEnv[key];
++  }
++  delete sanitizedChildEnv[TOOL_LIST_SHARE_ENV];
++  delete sanitizedChildEnv[TOOL_LIST_RECORD_ENV];
++
++  // Stage 2b: Permission & approval filtering BEFORE schema sanitization or budget fitting (Law L3).
++  const permittedTools: Record<string, unknown>[] = [];
++  const permittedNames = new Set<string>();
++  for (const tool of input.rawTools) {
++    const name = typeof tool.name === "string" ? tool.name : "";
++    if (!name) continue;
++    if (readOnly && !isReadOnlyPermittedMcpTool(tool)) continue;
++    if (scope && !allowsTool(scope, { kind: "mcp", server: input.serverName, name })) continue;
++    // Strip internal `effect` tag before exposing to MCP wire while preserving `inputSchema` reference.
++    const { effect: _effect, ...wireTool } = tool;
++    permittedTools.push(wireTool);
++    permittedNames.add(name);
++  }
++
++  // Stage 3: Compile server-side Ajv validators from UNREDUCED Full Schema (Law L4).
++  const validators = new Map<string, { validate: ValidateFunction; check: ServerToolCheck }>();
++  for (const tool of permittedTools) {
++    const name = tool.name as string;
++    const rawSchema = tool.inputSchema;
++    if (rawSchema && typeof rawSchema === "object" && !Array.isArray(rawSchema)) {
++      validators.set(name, serverToolValidator(rawSchema as Record<string, unknown>));
++    }
++  }
++
++  // Stage 4: Provider-facing schema sanitization (`PATCH-003` sanitizeSchemaForStrictProviders + fitToolList).
++  let providerTools: Record<string, unknown>[];
++  if (input.schemaProfile) {
++    providerTools = fitToolList(permittedTools, input.schemaProfile, log) as Record<string, unknown>[];
++  } else if (input.strictSanitize) {
++    providerTools = permittedTools.map((tool) => {
++      const sanitized = sanitizeSchemaForStrictProviders(tool.inputSchema);
++      return sanitized.changed ? { ...tool, inputSchema: sanitized.schema } : tool;
++    });
++  } else {
++    providerTools = [...permittedTools];
++  }
++
++  // Stage 5: Session-wide 55 KB `listShare` budget fitting (`PATCH-001` / `tool-list-share.ts`).
++  const budgetedTools = toolsForSessionShare(
++    providerTools,
++    input.sessionEnv ?? {},
++    log,
++  ) as Record<string, unknown>[];
++
++  return {
++    stageOrder: [
++      "1:discover",
++      "2:permission_filter",
++      "3:full_schema_validator",
++      "4:provider_sanitize_fit",
++      "5:session_budget_share",
++    ],
++    sanitizedChildEnv,
++    permittedTools,
++    validators,
++    providerTools,
++    budgetedTools,
++    validateCall(toolName: string, args: unknown) {
++      if (readOnly && !permittedNames.has(toolName)) {
++        return {
++          ok: false,
++          stage: "authority",
++          code: -32602,
++          message: `Read-only authority gate declines mutating or unlisted tool "${toolName}".`,
++        };
++      }
++      if (scope && !allowsTool(scope, { kind: "mcp", server: input.serverName, name: toolName }, args ?? {})) {
++        return {
++          ok: false,
++          stage: "authority",
++          code: -32602,
++          message: "Tool selection excludes this tool. Check the bot's Access settings.",
++        };
++      }
++      const entry = validators.get(toolName);
++      if (!entry) return { ok: true };
++      if (!args || typeof args !== "object" || Array.isArray(args)) {
++        return {
++          ok: false,
++          stage: "schema",
++          code: -32602,
++          message: `Tool arguments do not match the full input schema for "${toolName}": arguments must be an object`,
++        };
++      }
++      if (!entry.validate(args)) {
++        const problems = schemaProblems(entry.validate.errors);
++        return {
++          ok: false,
++          stage: "schema",
++          code: -32602,
++          message: `Tool arguments do not match the full input schema for "${toolName}": ${problems.join("; ") || "invalid arguments"}`,
++        };
++      }
++      return { ok: true };
++    },
++  };
++}
++
++
+diff --git a/server/mcp-tool-schema.ts b/server/mcp-tool-schema.ts
+index bedd708..b3ba237 100644
+--- a/server/mcp-tool-schema.ts
++++ b/server/mcp-tool-schema.ts
+@@ -58,6 +58,124 @@ const REFERENCES = new Set(["$ref", "$dynamicRef", "$recursiveRef"]);
+ const VALUES = new Set(["const", "enum", "default", "examples", "example"]);
+ const SCHEMA_MAPS = new Set(["properties", "patternProperties", "$defs", "definitions", "dependentSchemas"]);
+ 
++/** JSON Schema keywords rejected or silently dropped by strict function-calling engines (e.g., Gemini / Antigravity).
++ * PATCH-003 strips them from the provider-facing declaration and folds their constraints into field descriptions, while
++ * `serverToolValidator` retains the full authored schema for server-side argument validation. */
++export const PROVIDER_HOSTILE_SCHEMA_KEYWORDS: ReadonlySet<string> = new Set([
++  "additionalProperties",
++  "maxItems",
++  "minItems",
++  "maxLength",
++  "minLength",
++  "pattern",
++  "$schema",
++]);
++
++export interface ProviderSanitizeResult {
++  schema: JsonObject;
++  extractedConstraints: string[];
++  changed: boolean;
++}
++
++function summarizeSubschema(value: unknown): string {
++  if (!isObject(value)) return String(value);
++  if (typeof value.type === "string") return value.type;
++  if (Array.isArray(value.type)) {
++    const types = value.type.filter((item): item is string => typeof item === "string");
++    if (types.length > 0) return types.join("|");
++  }
++  return "schema";
++}
++
++function formatHostileConstraint(key: string, value: unknown): string {
++  if (key === "additionalProperties" && value === false) return "strictly no unknown fields";
++  if (key === "additionalProperties" && isObject(value)) return `additionalProperties=${summarizeSubschema(value)}`;
++  if (typeof value === "string") return `${key}=${JSON.stringify(value)}`;
++  return `${key}=${String(value)}`;
++}
++
++/** Strips strict-engine-hostile JSON Schema keywords at every nesting depth while preserving their semantics as compact
++ * `[Constraints: ...]` notes in field descriptions. Does not mutate the input schema and is idempotent on clean input. */
++export function sanitizeSchemaForStrictProviders(schema: unknown): ProviderSanitizeResult {
++  const rooted = providerSafeInputSchema(schema);
++  const rootChanged = rooted !== schema;
++  const extractedConstraints: string[] = [];
++  let stripped = false;
++
++  const visit = (node: unknown, path: string, depth: number): unknown => {
++    if (Array.isArray(node)) return node.map((child, index) => visit(child, `${path}[${index}]`, depth + 1));
++    if (!isObject(node) || depth > 64) return node;
++
++    const out: JsonObject = {};
++    const localNotes: string[] = [];
++    for (const [key, value] of Object.entries(node)) {
++      if (PROVIDER_HOSTILE_SCHEMA_KEYWORDS.has(key)) {
++        stripped = true;
++        const note = formatHostileConstraint(key, value);
++        localNotes.push(note);
++        extractedConstraints.push(`${path || "<root>"}:${note}`);
++        continue;
++      }
++      if (SCHEMA_MAPS.has(key) && isObject(value)) {
++        out[key] = Object.fromEntries(
++          Object.entries(value).map(([propName, propSchema]) => [
++            propName,
++            visit(
++              propSchema,
++              key === "properties" ? (path ? `${path}.${propName}` : propName) : `${path}/${key}/${propName}`,
++              depth + 1,
++            ),
++          ]),
++        );
++      } else if (key === "items") {
++        out[key] = visit(value, `${path}[]`, depth + 1);
++      } else if (VALUES.has(key)) {
++        out[key] = value;
++      } else {
++        out[key] = visit(value, path, depth + 1);
++      }
++    }
++
++    if (localNotes.length > 0) {
++      const suffix = `[Constraints: ${localNotes.join(", ")}]`;
++      const existing = typeof out.description === "string" ? out.description.trim() : "";
++      if (!existing.includes(suffix)) out.description = existing ? `${existing} ${suffix}` : suffix;
++    }
++    return out;
++  };
++
++  const sanitized = visit(rooted, "", 0) as JsonObject;
++  if (!stripped && !rootChanged) return { schema: rooted, extractedConstraints: [], changed: false };
++  return { schema: sanitized, extractedConstraints, changed: true };
++}
++
++/** Lightweight post-pass for strict profiles after `fitToolSchema`, removing any placeholder-injected hostile keywords
++ * (such as `additionalProperties: true` from `topLevelOnly` / `collapseAt`) without inflating byte size. */
++function stripHostileKeywordsOnly(schema: JsonObject): JsonObject {
++  let changed = false;
++  const visit = (node: unknown, depth: number): unknown => {
++    if (Array.isArray(node)) return node.map((child) => visit(child, depth + 1));
++    if (!isObject(node) || depth > 64) return node;
++    const out: JsonObject = {};
++    for (const [key, value] of Object.entries(node)) {
++      if (PROVIDER_HOSTILE_SCHEMA_KEYWORDS.has(key)) {
++        changed = true;
++        continue;
++      }
++      if (SCHEMA_MAPS.has(key) && isObject(value)) {
++        out[key] = Object.fromEntries(Object.entries(value).map(([name, child]) => [name, visit(child, depth + 1)]));
++      } else if (VALUES.has(key)) {
++        out[key] = value;
++      } else {
++        out[key] = visit(value, depth + 1);
++      }
++    }
++    return out;
++  };
++  const cleaned = visit(schema, 0) as JsonObject;
++  return changed ? cleaned : schema;
++}
++
+ function resolvesInside(root: JsonObject, ref: string): boolean {
+   if (ref === "#") return true;
+   if (!ref.startsWith("#/")) return false;
+@@ -112,25 +230,28 @@ export function fitToolList(tools: readonly unknown[], profile: ToolSchemaProfil
+       continue;
+     }
+     const rooted = providerSafeInputSchema(tool.inputSchema);
+-    const fit = fitToolSchema(rooted, profile);
++    const strictSanitize = profile.id === "gemini";
++    const prepared = strictSanitize ? sanitizeSchemaForStrictProviders(rooted).schema : rooted;
++    const fit = fitToolSchema(prepared, profile);
+     const name = toolName(tool);
+     const limit = `${profile.provider}'s ${profile.maxSchemaBytes}-byte limit for one tool`;
+     if (fit.outcome === "dropped") {
+       log(`left out tool "${name}": its parameters are ${fit.from} bytes and still ${fit.bytes} at their shortest, over ${limit}`);
+       continue;
+     }
++    const finalSchema = strictSanitize ? stripHostileKeywordsOnly(fit.schema) : fit.schema;
+     if (fit.outcome === "kept") {
+-      fitted.push(fit.schema === tool.inputSchema ? tool : { ...tool, inputSchema: fit.schema });
++      fitted.push(finalSchema === tool.inputSchema ? tool : { ...tool, inputSchema: finalSchema });
+       continue;
+     }
+     const what = { trimmed: "shortened the descriptions in", loosened: "left nested fields out of", minimal: "kept only the top-level fields of" }[fit.outcome];
+     log(`${what} tool "${name}"'s parameters (${fit.from} to ${fit.bytes} bytes) to fit ${limit}`);
+     if (fit.outcome === "trimmed") {
+-      fitted.push({ ...tool, inputSchema: fit.schema });
++      fitted.push({ ...tool, inputSchema: finalSchema });
+       continue;
+     }
+     const description = typeof tool.description === "string" && tool.description.trim() ? `${tool.description.trimEnd()}\n\n` : "";
+-    fitted.push({ ...tool, description: description + shortenedToolNote(profile.provider), inputSchema: fit.schema });
++    fitted.push({ ...tool, description: description + shortenedToolNote(profile.provider), inputSchema: finalSchema });
+   }
+   return fitted;
+ }
+diff --git a/server/routes/bot-messages.ts b/server/routes/bot-messages.ts
+index 69a2e54..867f8ea 100644
+--- a/server/routes/bot-messages.ts
++++ b/server/routes/bot-messages.ts
+@@ -14,7 +14,15 @@ import { dismissQuestionCard } from "../card-dismissal.ts";
+ import { AppMessageRate, appContextBlock, prepareAppMessage } from "../chat-apps.ts";
+ import { prepareWidgetPress, reopenCancelledPress } from "../chat-widgets.ts";
+ import type { ModelSelection, RequestOutcome, SteerOutcome } from "../contracts.ts";
+-import { parseDataContext, type DataContext } from "../data-context.ts";
++import { parseTurnPluginAndDataContexts, type DataContext, type PluginContextsMap } from "../data-context.ts";
++import {
++  composeTurnPluginContexts,
++  DATA_PLUGIN_ID,
++  dataContextToPluginEnvelope,
++  PluginContextWatermarks,
++  withoutDataPluginContext,
++  type PluginContextRegistry,
++} from "../plugin-context.ts";
+ import { OPEN_PAGE_BAD, openPageBlock } from "../open-page.ts";
+ import { preparePointed } from "../pointed.ts";
+ import type { Handoffs } from "../delta-context.ts";
+@@ -63,7 +71,9 @@ export interface BotMessageRouteDeps {
+   /** On a team: the words for a turn with no AI to answer with, having told who can connect one. */
+   noAiRefusal?(threadId: string, sender: ResolvedSender | undefined, instanceId?: string): Error | null;
+   routines(): RoutineManager | null;
+-  handoffs: Pick<Handoffs, "current" | "steered">;
++  handoffs: Pick<Handoffs, "current" | "steered"> & { pluginWatermarks?: PluginContextWatermarks };
++  pluginContextRegistry?: PluginContextRegistry;
++  pluginWatermarks?: PluginContextWatermarks;
+   /** The turn running in a thread now, as its runtime events name it. */
+   liveTurn(threadId: string): string | undefined;
+   phoneSecretSubmissions: Pick<PhoneSecretSubmissionRegistry, "hasThread">;
+@@ -72,11 +82,11 @@ export interface BotMessageRouteDeps {
+   desktopManaged: boolean;
+   cloudHome: boolean;
+   DirectSendRefused: abstract new (...args: never[]) => { readonly status: number; readonly body: Record<string, unknown> };
+-  acceptDirectSend(input: DirectSendInput, guardedStart?: (currentAtStart: BotRecord) => Promise<DirectSendReceipt>): Promise<DirectSendReceipt>;
++  acceptDirectSend(input: DirectSendInput & { pluginContexts?: PluginContextsMap }, guardedStart?: (currentAtStart: BotRecord) => Promise<DirectSendReceipt>): Promise<DirectSendReceipt>;
+   directSendRefusal(botId: string, threadId: string): { status: number; body: Record<string, unknown> } | null;
+   startTurn(botId: string, text: string, opts?: {
+     threadId?: string; replyTo?: Message; sendId?: string; sender?: ResolvedSender; trigger?: UsageTrigger; relayed?: boolean;
+-    dataContext?: DataContext; compactOnly?: boolean; cardContinuation?: boolean; editedMessageId?: string;
++    dataContext?: DataContext; pluginContexts?: PluginContextsMap; compactOnly?: boolean; cardContinuation?: boolean; editedMessageId?: string;
+   }): Promise<Message>;
+   /** Retry on a line a caller sent through the Bot API, run as that call ran (bot-api-host.ts); null for any other line. */
+   botApiRetry?(botId: string, threadId: string, source: Message, sendId?: string): Promise<Message | null>;
+@@ -191,6 +201,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler
+   /** widget -> sendId of a press on its way in: a second tap before acceptance must not send a second answer. */
+   const pressesInFlight = new Map<string, string | undefined>();
+   const appMessageRate = new AppMessageRate();
++  const routePluginWatermarks = deps.pluginWatermarks ?? handoffs?.pluginWatermarks ?? new PluginContextWatermarks();
+   const route: RouteHandler = async (ctx) => {
+     const { req, res, path, method, auth, json, readBody } = ctx;
+     let m: RegExpMatchArray | null = null;
+@@ -298,13 +309,30 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler
+       if (pressKey && pressesInFlight.has(pressKey) && !(sendId && pressesInFlight.get(pressKey) === sendId)) {
+         return json(res, 409, userError("serverError.chat.answerSent"));
+       }
+-      const dataContext = press || appSent ? undefined : parseDataContext(body.dataContext);
++      const turnContexts = press || appSent
++        ? { dataContext: undefined, pluginContexts: undefined }
++        : parseTurnPluginAndDataContexts(
++            { dataContext: body.dataContext, pluginContexts: body.pluginContexts },
++            deps.pluginContextRegistry,
++          );
++      const { dataContext, pluginContexts } = turnContexts;
+       const retried = Boolean(sendId && (store.messagesFor(threadId).some((message) => message.sendId === sendId) || queuedSteeredMessage(bot.id, threadId, sendId)));
+       const slot = appSent ? appMessageRate.reserve(`${threadId}:${appSent.messageId}`, sendId) : null;
+       if (appSent && !slot) return json(res, 429, { error: "This app has sent too many messages. Wait a while, or type your message." });
+       // A relay is not the person at this screen: it never carries what their apps last showed.
+       const appContext = guarded || retried ? null : appContextBlock(store, threadId);
+-      const context = `${appContext?.block ?? ""}${openPage ?? ""}${pointed?.block ?? ""}`;
++      const nonDataPlugins = guarded ? undefined : withoutDataPluginContext(pluginContexts);
++      const composedPlugins = nonDataPlugins && !retried
++        ? composeTurnPluginContexts(nonDataPlugins, {
++            threadId,
++            instanceId: (turnSelection?.(bot.id, threadId) ?? bot.modelSelection)?.instanceId ?? "default",
++            watermarks: routePluginWatermarks,
++            ...(deps.pluginContextRegistry ? { registry: deps.pluginContextRegistry } : {}),
++            autoCommit: false,
++          })
++        : null;
++      const pluginBlock = composedPlugins?.prefix ? `${composedPlugins.prefix}\n\n` : "";
++      const context = `${pluginBlock}${appContext?.block ?? ""}${openPage ?? ""}${pointed?.block ?? ""}`;
+       const app = context || appSent || pointed
+         ? {
+             ...(context ? { context } : {}),
+@@ -335,7 +363,10 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler
+               throw Object.assign(new Error("wait for a free thread slot before retrying this message"), { status: 409, code: "guarded_busy" });
+             }
+             // The relayed line is named after the person it is for; with no key it is nobody's own line and acts for nobody.
+-            const message = await startTurn(bot.id, text, { threadId, replyTo, sendId, sender: onBehalfOf ? { name: onBehalfOf.name ?? onBehalfOf.email! } : sender, trigger, relayed: true, dataContext });
++            const message = await startTurn(bot.id, text, {
++              threadId, replyTo, sendId, sender: onBehalfOf ? { name: onBehalfOf.name ?? onBehalfOf.email! } : sender,
++              trigger, relayed: true, dataContext, ...(pluginContexts ? { pluginContexts } : {}),
++            });
+             return { ok: true as const, threadId, message };
+           }
+         : undefined;
+@@ -353,13 +384,16 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler
+       const ownWindowSettled = ownWindowSend ? ownWindowSendStarting(threadId, sendId, text) : undefined;
+       try {
+         const receipt = await acceptDirectSend({
+-          botId: bot.id, threadId, text, sendId, replyTo, sender, trigger, dataContext, ...(app ? { app } : {}),
++          botId: bot.id, threadId, text, sendId, replyTo, sender, trigger, dataContext,
++          ...(pluginContexts ? { pluginContexts } : {}),
++          ...(app ? { app } : {}),
+           personPresent, admin: owners.admin(auth), ...(followUp ? { followUp } : {}),
+           ...(mentions?.length && !press && !appSent ? { mentions } : {}),
+         }, guardedStart);
+         ownWindowSettled?.(true);
+         press?.settle("queueId" in receipt ? receipt.queueId : undefined);
+         appContext?.deliver();
++        composedPlugins?.commitWatermarks();
+         if (relayed && target && onBehalfOf) relayedReaction(threadId, target.id, onBehalfOf, relayed);
+         return json(res, 202, receipt);
+       } catch (error) {
+@@ -507,6 +541,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler
+       // Synchronous from here: startTurn flips busy before the next request, so a turn cannot slip past this check.
+       if (threadBusy(bot.id, bot.threadId)) return json(res, 409, userError("serverError.chat.busyFresh"));
+       if (phoneSecretSubmissions.hasThread(bot.threadId)) return json(res, 409, userError("serverError.chat.savingCredential"));
++      routePluginWatermarks.invalidateThread(bot.threadId);
+       return json(res, 200, { ok: true, message: startFresh(store, bot.id, bot.threadId), threadId: bot.threadId });
+     }
+ 
+@@ -574,9 +609,17 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler
+       if (apiRetry) return json(res, 202, { ok: true, message: apiRetry });
+       const quoted = source.replyToId ? resolveReplyTarget(bot.threadId, source.replyToId) : undefined;
+       const replyTo: ReplyTarget | undefined = quoted && source.reaction && text === source.text ? { ...quoted, reactedWith: source.reaction } : quoted;
+-      const dataContext = parseDataContext(body.dataContext) ?? (text === source.text ? source.dataContext : undefined);
+-      const message = await startTurn(bot.id, text, { threadId: bot.threadId, editedMessageId: messageId, replyTo, sendId, trigger: usageTriggerFor(auth), dataContext,
+-        ...(CLOUD_HOME ? { sender: messageSender(auth) } : {}) });
++      const editContexts = parseTurnPluginAndDataContexts(
++        { dataContext: body.dataContext, pluginContexts: body.pluginContexts },
++        deps.pluginContextRegistry,
++      );
++      const dataContext = editContexts.dataContext ?? (text === source.text ? source.dataContext : undefined);
++      const pluginContexts = editContexts.pluginContexts ?? (dataContext ? { [DATA_PLUGIN_ID]: dataContextToPluginEnvelope(dataContext) } : undefined);
++      const message = await startTurn(bot.id, text, {
++        threadId: bot.threadId, editedMessageId: messageId, replyTo, sendId, trigger: usageTriggerFor(auth),
++        dataContext, ...(pluginContexts ? { pluginContexts } : {}),
++        ...(CLOUD_HOME ? { sender: messageSender(auth) } : {}),
++      });
+       return json(res, 202, { ok: true, message });
+     }
+ 
+@@ -593,6 +636,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler
+       }
+       const leaf = store.setActiveLeaf(bot.threadId, String(body.messageId ?? ""));
+       if (!leaf) return json(res, 404, { error: "no such message" });
++      routePluginWatermarks.invalidateThread(bot.threadId);
+       store.patchTask(bot.id, bot.threadId, { rewound: true });
+       return json(res, 200, { activeLeafId: leaf });
+     }
+diff --git a/shared/data-context.ts b/shared/data-context.ts
+index d892152..5aa8410 100644
+--- a/shared/data-context.ts
++++ b/shared/data-context.ts
+@@ -4,6 +4,25 @@
+ // typed for every client, search and memory, and the server prepends the
+ // hint for the model when it composes the turn (promptWithDataContext).
+ import { SAVE_RUN_AS_SKILL_LINE } from "./learn-request.ts";
++import {
++  DATA_CONTEXT_FORMAT,
++  DATA_PLUGIN_ID,
++  type DataPluginContextEnvelope,
++  type PluginContextEnvelope,
++  type PluginContextsMap,
++  type PluginContextsWireInput,
++  type VersionedPluginEnvelope,
++} from "./plugin-context.ts";
++
++export {
++  DATA_CONTEXT_FORMAT,
++  DATA_PLUGIN_ID,
++  type DataPluginContextEnvelope,
++  type PluginContextEnvelope,
++  type PluginContextsMap,
++  type PluginContextsWireInput,
++  type VersionedPluginEnvelope,
++};
+ 
+ export interface DataContext {
+   cardId: string;
+@@ -11,6 +30,26 @@ export interface DataContext {
+   draftSql?: string;
+ }
+ 
++/** Lossless functorial projection of legacy `DataContext` onto `pluginContexts["omb.data"]`. */
++export function dataContextToPluginEnvelope(context: DataContext): DataPluginContextEnvelope {
++  return {
++    format: DATA_CONTEXT_FORMAT,
++    pluginId: DATA_PLUGIN_ID,
++    cardId: context.cardId,
++    ...(context.draftSql !== undefined ? { draftSql: context.draftSql } : {}),
++  };
++}
++
++/** Extract legacy `DataContext` from `pluginContexts["omb.data"]` when present and well-formed. */
++export function dataContextFromPluginContexts(contexts: PluginContextsMap | undefined): DataContext | undefined {
++  const entry = contexts?.[DATA_PLUGIN_ID];
++  if (!entry || typeof entry.cardId !== "string") return undefined;
++  return {
++    cardId: entry.cardId,
++    ...(typeof entry.draftSql === "string" ? { draftSql: entry.draftSql } : {}),
++  };
++}
++
+ /** The client's record of the result the Data tab is showing. */
+ export interface DataViewContext extends DataContext {
+   botId: string;
+diff --git a/shared/data-surface.ts b/shared/data-surface.ts
+index 953e73a..3593dd9 100644
+--- a/shared/data-surface.ts
++++ b/shared/data-surface.ts
+@@ -1 +1,56 @@
+ export * from "../packages/phone-protocol/src/data-surface.ts";
++
++// Declarative functorial plugin surface contracts (`PATCH-005`), homologous to `DATA_PANEL_VIEW`
++// and `DataCard` above while preserving Law L5 (`openWorld: true, adopted: false`).
++
++export const PROBE_SURFACE_ID = "omb.probe.manifold" as const;
++export const PROBE_SURFACE_VIEW = "probe" as const;
++export const PROBE_SURFACE_SNAPSHOT_FORMAT = "omb.plugin.probe.ui-snapshot.v1" as const;
++export const PROBE_SURFACE_RECEIPT_FORMAT = "omb.plugin.probe.receipt.v1" as const;
++
++export interface PluginSurfaceDescriptor {
++  readonly id: string;
++  readonly pluginId: string;
++  readonly view: string;
++  readonly title: string;
++  readonly snapshotFormat: string;
++  readonly openWorld: true;
++  readonly adopted: false;
++}
++
++export interface PluginSurfaceOpenState {
++  readonly open: boolean;
++  readonly surfaceId: string;
++  readonly site: string;
++  readonly target?: string;
++  readonly threadId?: string;
++  readonly botId?: string;
++}
++
++export interface ProbeSurfaceReceipt {
++  readonly format?: typeof PROBE_SURFACE_RECEIPT_FORMAT;
++  readonly pluginId?: "omb.probe";
++  readonly botId?: string;
++  readonly site: string;
++  readonly target?: string;
++  readonly title: string;
++  readonly probeKind?: "fibration" | "localization" | "cover";
++  readonly status?: string;
++  readonly sha256?: string;
++  readonly summary?: string;
++}
++
++export const PROBE_MANIFOLD_SURFACE: PluginSurfaceDescriptor = {
++  id: PROBE_SURFACE_ID,
++  pluginId: "omb.probe",
++  view: PROBE_SURFACE_VIEW,
++  title: "Probe 拓扑流形",
++  snapshotFormat: PROBE_SURFACE_SNAPSHOT_FORMAT,
++  openWorld: true,
++  adopted: false,
++};
++
++export const BUILTIN_PLUGIN_SURFACES: readonly PluginSurfaceDescriptor[] = [
++  PROBE_MANIFOLD_SURFACE,
++];
++
+diff --git a/src/components/ChromeRail.tsx b/src/components/ChromeRail.tsx
+index a555859..010d159 100644
+--- a/src/components/ChromeRail.tsx
++++ b/src/components/ChromeRail.tsx
+@@ -4,7 +4,7 @@ import { loadTheme, wornTheme } from "@/lib/theme/runtime";
+ import { wearSkin } from "@/lib/skins";
+ import { AccountsSheet, useAccountsSheet } from "./AccountMenu";
+ import { DesktopCapabilitiesProvider } from "./DesktopCapabilities";
+-import { PlacesRail } from "./PlacesRail";
++import { PlacesRail, PluginSurfaceSlot } from "./PlacesRail";
+ 
+ /** The window's own rail of places (main's chrome-rail.mjs): this app's page in a narrow view at the window's left edge,
+  * beside whichever place's page the window shows, in the skin and language of the app. Its sheets cover the window
+@@ -17,5 +17,5 @@ export function ChromeRail() {
+     void loadTheme().then(() => { if (!wornTheme()) wearSkin(skin); });
+   }), []);
+   const accounts = useAccountsSheet();
+-  return <DesktopCapabilitiesProvider><div data-chrome-rail className="h-full"><PlacesRail chrome /></div>{accounts.open && <AccountsSheet onClose={accounts.close} />}</DesktopCapabilitiesProvider>;
++  return <DesktopCapabilitiesProvider><div data-chrome-rail className="h-full"><PlacesRail chrome renderSurfaceSlot={false} /></div><PluginSurfaceSlot chrome />{accounts.open && <AccountsSheet onClose={accounts.close} />}</DesktopCapabilitiesProvider>;
+ }
+diff --git a/src/components/Composer.tsx b/src/components/Composer.tsx
+index 2e620f9..3b20141 100644
+--- a/src/components/Composer.tsx
++++ b/src/components/Composer.tsx
+@@ -40,6 +40,16 @@ import { DEVS_CHOICE, MentionMenu, teammateChoices, type MentionChoice } from ".
+ import { SlashCommandMenu } from "./SlashCommandMenu"; import { ComposerFailedSends } from "./ComposerFailedSends";
+ import { MentionTextarea } from "./MentionTextarea"; import { useSuggestedReply } from "./use-suggested-reply"; import { SUGGESTION_HINT_ID, SuggestedReplyGhost } from "./SuggestedReplyGhost";
+ import { ComposerAttachments, pathForFile } from "./ComposerAttachments";
++import { openPluginSurface } from "./PlacesRail";
++import {
++  buildTurnPluginContexts,
++  dismissPluginContextOverlay,
++  isImeComposingEvent,
++  pluginContextForSend,
++  resetPluginContextForScopeChange,
++  useActivePluginContext,
++  type PluginContextsMap,
++} from "./PluginContextPill";
+ import { PointedChips } from "./app/PointedChips"; import { SetupRequestChip, setupRequestPlaceholder } from "./SetupOffer";
+ import { takePointedChips } from "@/lib/pointed-chips";
+ import { openPageFor } from "@/lib/open-page";
+@@ -112,6 +122,10 @@ interface ComposerDraftSnapshot extends ComposerSendSnapshot {
+   reply: Message | null;
+ }
+ 
++type ComposerSendAction = Extract<Action, { type: "send" }> & {
++  pluginContexts?: PluginContextsMap;
++};
++
+ export function Composer({
+   bot: profile,
+   group,
+@@ -149,6 +163,16 @@ export function Composer({
+   const sendLabel = sendKeyLabel(sendKey);
+   const remoteClient = window.ogb?.remoteClient?.active === true;
+   const threadId = group?.threadId ?? bot?.threadId ?? "";
++  const conversationOwnerKey = group ? `group:${group.id}` : `bot:${bot?.id ?? ""}`;
++  const previousScopeRef = useRef<{ ownerKey: string; threadId: string } | null>(null);
++  useEffect(() => {
++    const nextScope = { ownerKey: conversationOwnerKey, threadId };
++    resetPluginContextForScopeChange(previousScopeRef.current, nextScope);
++    previousScopeRef.current = nextScope;
++  }, [conversationOwnerKey, threadId]);
++  const activePluginContext = useActivePluginContext(threadId, !group ? bot?.id : undefined);
++  const composerComposingRef = useRef(false);
++  const composerJustEndedCompositionRef = useRef(false);
+   const currentGroupTask = group?.tasks?.find((task) => task.threadId === threadId);
+   const groupBusyBotId = currentGroupTask?.busyBotId ?? (currentGroupTask?.working ? group?.busyBotId : (group?.threadId === threadId ? group?.busyBotId : null));
+   const groupWorking = group ? openTaskWorking(group) : false;
+@@ -594,6 +618,10 @@ export function Composer({
+     stopDictation();
+     const body = restoredRequestText(draftId) ?? composed;
+     const dataContext = dataContextFor(body, store.state().computerOpen ? store.state().dataView : null, !group && bot ? { botId: bot.id, threadId } : undefined);
++    const probeTurn = !group && bot && effectiveChannelMode !== "goal"
++      ? pluginContextForSend(body, activePluginContext, { botId: bot.id, threadId })
++      : undefined;
++    const pluginContexts = buildTurnPluginContexts(probeTurn?.envelope);
+     const sentDraft: ComposerDraftSnapshot = {
+       draftId,
+       revision: draftRevision(draftId),
+@@ -623,11 +651,14 @@ export function Composer({
+     } else if (bot) {
+       const points = effectiveChannelMode === "goal" ? null : takePointedChips(threadId);
+       const page = effectiveChannelMode === "goal" ? undefined : openPageFor(threadId);
+-      dispatch({
++      probeTurn?.commitWaterline();
++      const sendAction: ComposerSendAction = {
+         type: "send", botId: bot.id, text: body, sendId: sentDraft.sendId, replyToId: replyTo?.id, threadId, dataContext, mode: effectiveChannelMode, mentions: sentDraft.mentions,
++        ...(pluginContexts ? { pluginContexts } : {}),
+         ...(points ? { pointed: points.pointed } : {}), ...(page ? { openPage: page } : {}), ...(followUp ? { followUp } : {}),
+-        onError: () => { points?.restore(); restoreDraft(sentDraft); },
+-      });
++        onError: () => { points?.restore(); probeTurn?.rollbackWaterline(); restoreDraft(sentDraft); },
++      };
++      dispatch(sendAction);
+       directMessageSent(state.instances, bot.modelSelection?.instanceId, busy && followUp !== "steer");
+     }
+     setText("");
+@@ -761,6 +792,16 @@ export function Composer({
+           onNotice={setAttachmentNotice}
+           onPendingChange={(pending) => changeDraftAttachmentPending(draftId, pending)}
+           uploadImage={uploadImage}
++          pluginContext={
++            !group && bot && threadId && !remoteClient
++              ? {
++                  threadId,
++                  botId: bot.id,
++                  onOpenDrawer: (site, target) =>
++                    openPluginSurface({ site, target, threadId, botId: bot.id }),
++                }
++              : undefined
++          }
+         />
+         <QueuedComposerMessages
+           items={queuedMessages}
+@@ -839,9 +880,31 @@ export function Composer({
+           onPaste={handlePaste}
+           onKeyUp={(e) => setCaret((e.target as HTMLTextAreaElement).selectionStart ?? 0)}
+           onClick={(e) => setCaret((e.target as HTMLTextAreaElement).selectionStart ?? 0)}
++          onCompositionStart={() => {
++            composerComposingRef.current = true;
++            composerJustEndedCompositionRef.current = false;
++          }}
++          onCompositionEnd={() => {
++            composerComposingRef.current = false;
++            composerJustEndedCompositionRef.current = true;
++            queueMicrotask(() => {
++              composerJustEndedCompositionRef.current = false;
++            });
++          }}
++          onBlur={() => {
++            composerComposingRef.current = false;
++            composerJustEndedCompositionRef.current = false;
++          }}
+           onKeyDown={(e) => {
+             // An input method's confirming Enter and arrows pick its own candidates, not a mention or command.
+-            if (imeComposing(e.nativeEvent) || suggestion.onKeyDown(e)) return;
++            // Guards all 3 IME layers: W3C `isComposing`, WebKit `keyCode === 229`, and post-`compositionend` microtask window.
++            if (
++              imeComposing(e.nativeEvent) ||
++              isImeComposingEvent(e.nativeEvent, composerComposingRef.current || composerJustEndedCompositionRef.current) ||
++              suggestion.onKeyDown(e)
++            ) {
++              return;
++            }
+             const submitsFork = fork.command && commandCandidates[highlight]?.id === "fork" && sendsMessage(e.nativeEvent, sendKey);
+             // A complete /archive or /delete is its own action: Enter runs it instead of only completing the word.
+             const submitsThreadCommand = Boolean(threadCommand) && commandCandidates[highlight]?.id === threadCommand && sendsMessage(e.nativeEvent, sendKey);
+@@ -888,6 +951,10 @@ export function Composer({
+               if (!e.nativeEvent.repeat) toggleMic();
+               return;
+             }
++            if (e.key === "Escape" && dismissPluginContextOverlay(threadId)) {
++              e.preventDefault();
++              return;
++            }
+             if (onClearReply && escapeCancelsReply(e.nativeEvent, { replying: Boolean(replyTo), recording })) {
+               e.preventDefault();
+               onClearReply();
+diff --git a/src/components/ComposerAttachments.tsx b/src/components/ComposerAttachments.tsx
+index ca23a77..7ce85e3 100644
+--- a/src/components/ComposerAttachments.tsx
++++ b/src/components/ComposerAttachments.tsx
+@@ -11,10 +11,17 @@ import {
+ } from "@/lib/composer-attachments";
+ import { AttachmentPreviewDialog, previewImage, type PreviewImage } from "./AttachmentPreview";
+ import { CitationBadge } from "./CitationUI";
++import { PluginContextPill } from "./PluginContextPill";
+ import type { CitationAttachment } from "@/lib/citations";
+ import { t } from "@/lib/i18n";
+ import { attachNoticeText, pasteSummaryText, sizeText } from "@/lib/attach-notice";
+ 
++export interface ComposerPluginContextMount {
++  threadId: string;
++  botId?: string;
++  onOpenDrawer?: (site: string, target: string) => void;
++}
++
+ /** Electron 32 removed File.path — only the preload can name a file. */
+ export function pathForFile(file: File): string {
+   return window.ogb?.getPathForFile?.(file) ?? "";
+@@ -31,6 +38,7 @@ export function ComposerAttachments({
+   onNotice,
+   onPendingChange,
+   uploadImage,
++  pluginContext,
+ }: {
+   items: Attachment[];
+   onAdd: (attachments: Attachment[]) => void;
+@@ -42,6 +50,7 @@ export function ComposerAttachments({
+   onNotice: (notice: string | null) => void;
+   onPendingChange?: (pending: boolean) => void;
+   uploadImage: (file: File) => Promise<Attachment | null>;
++  pluginContext?: ComposerPluginContextMount;
+ }) {
+   const [dragging, setDragging] = useState(false);
+   const [preview, setPreview] = useState<PreviewImage | null>(null);
+@@ -131,6 +140,15 @@ export function ComposerAttachments({
+         </div>
+       )}
+ 
++      {pluginContext && (
++        <PluginContextPill
++          key={`${pluginContext.botId ?? "room"}:${pluginContext.threadId}`}
++          threadId={pluginContext.threadId}
++          botId={pluginContext.botId}
++          onOpenDrawer={pluginContext.onOpenDrawer}
++        />
++      )}
++
+       {items.length > 0 && (
+         <div className="mb-2 flex flex-wrap gap-2">
+           {items.map((a) =>
+diff --git a/src/components/DataResultChip.tsx b/src/components/DataResultChip.tsx
+index 078b3a7..6e6af56 100644
+--- a/src/components/DataResultChip.tsx
++++ b/src/components/DataResultChip.tsx
+@@ -1,18 +1,76 @@
+ import { useId, useState } from "react";
+-import { ArrowUpRight, ChartNoAxesCombined, ChevronRight, Table2 } from "lucide-react";
++import { ArrowUpRight, ChartNoAxesCombined, ChevronRight, Network, Table2 } from "lucide-react";
+ import { useStore, type Message } from "@/state/store";
+ import { t } from "@/lib/i18n";
++import type { ProbeSurfaceReceipt } from "../../shared/data-surface";
+ import { InlineDataChart } from "./data/InlineDataChart";
++import { openPluginSurface } from "./PlacesRail";
++
++export function PluginResultChip({
++  receipt,
++  remoteDisabled = false,
++}: {
++  receipt: ProbeSurfaceReceipt;
++  remoteDisabled?: boolean;
++}) {
++  const [expanded, setExpanded] = useState(false);
++  const summaryId = useId();
++  const targetKey = receipt.target ? `${receipt.site}:${receipt.target}` : receipt.site;
++  return (
++    <div
++      data-probe-result={targetKey}
++      className="w-full max-w-[min(var(--chat-prose-max),var(--chat-card-pct))] overflow-hidden rounded-xl border border-hairline/40 bg-panel text-sm"
++    >
++      <div className="flex items-center gap-3 px-3 py-2">
++        <Network size={16} className="shrink-0 text-accent-text" aria-hidden="true" />
++        {receipt.summary ? (
++          <button
++            type="button"
++            aria-expanded={expanded}
++            aria-controls={summaryId}
++            onClick={() => setExpanded(!expanded)}
++            className="flex min-w-0 items-center gap-1.5 rounded text-left text-ink hover:text-accent focus-visible:outline-accent"
++          >
++            <span className="truncate" title={receipt.title}>{receipt.title}</span>
++            <ChevronRight size={13} className={`shrink-0 text-ink-tertiary ${expanded ? "rotate-90" : ""}`} aria-hidden="true" />
++          </button>
++        ) : (
++          <span className="min-w-0 truncate text-ink" title={receipt.title}>{receipt.title}</span>
++        )}
++        <button
++          type="button"
++          data-open-probe-receipt
++          disabled={remoteDisabled}
++          onClick={() => openPluginSurface({ site: receipt.site, target: receipt.target, botId: receipt.botId })}
++          className="ml-auto flex shrink-0 items-center gap-1 text-xs text-accent hover:underline disabled:opacity-40"
++        >
++          Probe<ArrowUpRight size={13} aria-hidden="true" />
++        </button>
++      </div>
++      {receipt.summary && expanded && (
++        <div id={summaryId} className="border-t border-hairline/40 px-3 py-2">
++          <pre dir="ltr" className="max-h-64 overflow-auto rounded-lg bg-inset p-2.5 font-mono text-xs whitespace-pre-wrap break-words text-ink">
++            <code>{receipt.summary}</code>
++          </pre>
++        </div>
++      )}
++    </div>
++  );
++}
+ 
+ export function DataResultChip({ message }: { message: Message }) {
+   const { state, dispatch } = useStore();
+   const [expanded, setExpanded] = useState(false);
+   const queryId = useId();
++  const companion = window.ogb?.remoteClient?.active === true;
+   const result = message.dataResult;
+-  if (!result) return null;
++  if (!result) {
++    const probeResult = (message as Message & { probeResult?: ProbeSurfaceReceipt }).probeResult;
++    if (probeResult) return <PluginResultChip receipt={probeResult} remoteDisabled={companion} />;
++    return null;
++  }
+   const chart = result.kind === "chart";
+   const Icon = chart ? ChartNoAxesCombined : Table2;
+-  const companion = window.ogb?.remoteClient?.active === true;
+   const available = !companion && state.bots.some((bot) => bot.id === result.botId);
+   return (
+     <div data-data-result={result.cardId} className="w-full max-w-[min(var(--chat-prose-max),var(--chat-card-pct))] overflow-hidden rounded-xl border border-hairline/40 bg-panel text-sm">
+diff --git a/src/components/PlacesRail.tsx b/src/components/PlacesRail.tsx
+index 0995b32..bfe14dc 100644
+--- a/src/components/PlacesRail.tsx
++++ b/src/components/PlacesRail.tsx
+@@ -8,10 +8,17 @@
+ // never paid for (asked first; main takes it off their list on the Admin), and Make … my home for a server of theirs that
+ // main says this computer's bots may move to (one tap: main starts the move). With several accounts signed in here, the tiles
+ // are grouped by account with a thin divider, and a click on another account's tile switches to it first (main does that).
+-import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
+-import { Check, Cloud, House, Laptop, Loader2, MoreHorizontal, Plus, Search, Server, UserRound } from "lucide-react";
++import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
++import { Check, Cloud, House, Laptop, Loader2, MoreHorizontal, Network, Plus, Search, Server, UserRound } from "lucide-react";
+ import type { CloudSwatch } from "../../electron/cloud-list.mjs";
+ import type { PlaceColorOutcome } from "../../electron/place-look.mjs";
++import {
++  BUILTIN_PLUGIN_SURFACES,
++  PROBE_MANIFOLD_SURFACE,
++  PROBE_SURFACE_ID,
++  type PluginSurfaceDescriptor,
++  type PluginSurfaceOpenState,
++} from "../../shared/data-surface";
+ import { track } from "@/lib/analytics";
+ import { cn } from "@/lib/cn";
+ import { cloudColor, cloudColorFill } from "@/lib/cloud-look";
+@@ -19,11 +26,13 @@ import { activeLocale, t } from "@/lib/i18n";
+ import { localizedRelativeTime } from "@/lib/relative-time";
+ import { useAdvancedMode } from "@/lib/interface-mode";
+ import { useBesideFramed } from "@/lib/chrome-rail";
++import { imeComposing } from "@/lib/send-key";
+ import { computerName, editLocal, makeHome, placeInitials, recolorPlace, removeLocal, removePlace, renamePlace, setTogetherFromRail, usePlaces, type RailPlace } from "@/lib/places";
+ import { AccountsSheet, switchNote } from "./AccountMenu";
+ import { useDesktopCapabilities, windowFramed } from "./DesktopCapabilities";
+ import { MENU_ROW, MENU_SHEET } from "./menu-recipe";
+ import { PlaceAddSheet } from "./PlaceAddSheet";
++import { ProbeManifoldDrawer, type ProbeUiBundle } from "./ProbeManifoldDrawer";
+ import { SwatchRadios } from "./SwatchRadios";
+ 
+ /** Tiles before ⋯ opens the searchable list of every place. */
+@@ -411,10 +420,194 @@ function MorePlaces({ places, canPair, onOpen, onMenu, onClose }: { places: Rail
+ export const markingClicked = (places: RailPlace[], clicked: string | null): RailPlace[] => (clicked === null ? places
+   : places.map(({ active: _active, ...place }) => (place.id === clicked ? { ...place, active: true as const } : place)));
+ 
++/* ─────────────────────────────────────────────────────────────────────────
++   Declarative PluginSurfaceSlot & External Surface Store (`PATCH-005`)
++   ───────────────────────────────────────────────────────────────────────── */
++
++const DEFAULT_SURFACE_STATE: PluginSurfaceOpenState = {
++  open: false,
++  surfaceId: PROBE_SURFACE_ID,
++  site: "math-tutor",
++};
++
++let pluginSurfaceState: PluginSurfaceOpenState = DEFAULT_SURFACE_STATE;
++let preloadedSurfaceBundle: ProbeUiBundle | null = null;
++const pluginSurfaceListeners = new Set<() => void>();
++
++function setPluginSurfaceState(next: PluginSurfaceOpenState): void {
++  pluginSurfaceState = next;
++  for (const listener of pluginSurfaceListeners) listener();
++}
++
++function subscribePluginSurface(listener: () => void): () => void {
++  pluginSurfaceListeners.add(listener);
++  return () => pluginSurfaceListeners.delete(listener);
++}
++
++export function usePluginSurfaceState(): PluginSurfaceOpenState {
++  return useSyncExternalStore(
++    subscribePluginSurface,
++    () => pluginSurfaceState,
++    () => DEFAULT_SURFACE_STATE,
++  );
++}
++
++export function openPluginSurface(input?: {
++  surfaceId?: string;
++  site?: string;
++  target?: string;
++  threadId?: string;
++  botId?: string;
++  initialBundle?: ProbeUiBundle | null;
++}): void {
++  if (input?.initialBundle !== undefined) {
++    preloadedSurfaceBundle = input.initialBundle;
++  }
++  setPluginSurfaceState({
++    open: true,
++    surfaceId: input?.surfaceId ?? PROBE_SURFACE_ID,
++    site: input?.site ?? pluginSurfaceState.site ?? "math-tutor",
++    ...(input?.target !== undefined ? { target: input.target } : {}),
++    ...(input?.threadId !== undefined
++      ? { threadId: input.threadId }
++      : pluginSurfaceState.threadId !== undefined
++        ? { threadId: pluginSurfaceState.threadId }
++        : {}),
++    ...(input?.botId !== undefined
++      ? { botId: input.botId }
++      : pluginSurfaceState.botId !== undefined
++        ? { botId: pluginSurfaceState.botId }
++        : {}),
++  });
++}
++
++export function closePluginSurface(): void {
++  if (!pluginSurfaceState.open) return;
++  setPluginSurfaceState({
++    ...pluginSurfaceState,
++    open: false,
++  });
++}
++
++export function togglePluginSurface(input?: {
++  surfaceId?: string;
++  site?: string;
++  target?: string;
++  threadId?: string;
++  botId?: string;
++}): void {
++  const targetSurface = input?.surfaceId ?? PROBE_SURFACE_ID;
++  if (pluginSurfaceState.open && pluginSurfaceState.surfaceId === targetSurface && !input?.target) {
++    closePluginSurface();
++    return;
++  }
++  openPluginSurface(input);
++}
++
++export function resetPluginSurfaceState(): void {
++  preloadedSurfaceBundle = null;
++  setPluginSurfaceState(DEFAULT_SURFACE_STATE);
++}
++
++export function PluginSurfaceTrigger({
++  surface = PROBE_MANIFOLD_SURFACE,
++}: {
++  surface?: PluginSurfaceDescriptor;
++}) {
++  const state = usePluginSurfaceState();
++  const active = state.open && state.surfaceId === surface.id;
++  return (
++    <button
++      type="button"
++      aria-label={surface.title}
++      title={surface.title}
++      aria-haspopup="dialog"
++      aria-expanded={active}
++      data-rail-plugin-surface={surface.id}
++      onClick={() => togglePluginSurface({ surfaceId: surface.id })}
++      className={cn(
++        "grid size-6 place-items-center rounded-[8px] text-ink-secondary hover:bg-ink/[0.06] hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
++        active && "bg-ink/[0.08] text-accent-text",
++      )}
++    >
++      <Network size={13} aria-hidden="true" />
++    </button>
++  );
++}
++
++export function PluginSurfaceSlot({
++  chrome = false,
++  threadId: fallbackThreadId = "",
++  botId: fallbackBotId,
++  initialBundle,
++  surfaces = BUILTIN_PLUGIN_SURFACES,
++}: {
++  chrome?: boolean;
++  threadId?: string;
++  botId?: string;
++  initialBundle?: ProbeUiBundle | null;
++  surfaces?: readonly PluginSurfaceDescriptor[];
++}) {
++  const state = usePluginSurfaceState();
++  const descriptor = surfaces.find((entry) => entry.id === state.surfaceId);
++
++  useEffect(() => {
++    if (!state.open || !descriptor) return;
++    const onKeyDown = (event: KeyboardEvent) => {
++      if (imeComposing(event) || event.defaultPrevented) return;
++      if (event.key === "Escape") {
++        event.preventDefault();
++        closePluginSurface();
++      }
++    };
++    window.addEventListener("keydown", onKeyDown);
++    return () => window.removeEventListener("keydown", onKeyDown);
++  }, [state.open, descriptor]);
++
++  if (!state.open || !descriptor) return null;
++
++  const effectiveThreadId = state.threadId ?? fallbackThreadId;
++  const effectiveBotId = state.botId ?? fallbackBotId;
++  const bundle = initialBundle !== undefined ? initialBundle : preloadedSurfaceBundle;
++  const noDrag = ({ WebkitAppRegion: "no-drag" } as CSSProperties);
++
++  return (
++    <div
++      role="dialog"
++      aria-label={descriptor.title}
++      data-plugin-surface-slot={descriptor.id}
++      data-plugin-surface-chrome={chrome ? "true" : "false"}
++      data-open-world={String(descriptor.openWorld)}
++      data-adopted={String(descriptor.adopted)}
++      style={noDrag}
++      className={cn(
++        "z-50 flex flex-col bg-panel shadow-2xl",
++        chrome
++          ? "fixed inset-y-0 left-9 right-0"
++          : "fixed inset-y-0 right-0 w-[min(92vw,980px)] border-l border-edge",
++      )}
++    >
++      {descriptor.id === PROBE_SURFACE_ID && (
++        <ProbeManifoldDrawer
++          key={`probe-slot:${state.site}:${state.target ?? ""}:${effectiveThreadId}`}
++          threadId={effectiveThreadId}
++          botId={effectiveBotId}
++          initialSite={state.site}
++          initialTarget={state.target}
++          initialBundle={bundle}
++          onClose={closePluginSurface}
++          className="h-full w-full"
++        />
++      )}
++    </div>
++  );
++}
++
+ /** `chrome`: the window's own rail (ChromeRail), drawn whatever the window's width, whose sheets ask main for the whole
+  * window while open. Without it, a rail drawn on a page from a list main gave that page: wide windows only. */
+-export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
++export function PlacesRail({ chrome = false, renderSurfaceSlot = true }: { chrome?: boolean; renderSurfaceSlot?: boolean }) {
+   const state = usePlaces();
++  const surface = usePluginSurfaceState();
+   const calm = !useAdvancedMode();
+   const { capabilities } = useDesktopCapabilities();
+   const besideFramed = useBesideFramed();
+@@ -446,7 +639,7 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
+   }, [more, menu]);
+   const going = clicked && clicked.id !== clicked.from ? state.places.find((place) => place.id === clicked.id) ?? null : null;
+   const veil = chrome && going?.settling === undefined ? going : null;
+-  const covering = more || adding || connecting !== null || menu !== null || accounts !== null || veil !== null;
++  const covering = more || adding || connecting !== null || menu !== null || accounts !== null || veil !== null || surface.open;
+   useEffect(() => { if (chrome) void window.ogb?.rail?.expand?.(covering)?.catch(() => {}); }, [chrome, covering]);
+   if (!state.places.length) return null;
+   const bridge = window.ogb?.workspaces;
+@@ -506,6 +699,7 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
+         className="grid size-6 place-items-center rounded-[8px] border border-dashed border-ink/25 text-ink-secondary hover:border-ink/40 hover:bg-ink/[0.04] hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
+         <Plus size={13} aria-hidden="true" />
+       </button>}
++      <PluginSurfaceTrigger />
+     </div>
+     {/* The list is read again while it is open: the menu shows the place as main lists it now. */}
+     {menu && <div ref={menuRef} style={noDrag}>
+@@ -514,6 +708,7 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
+     {adding && <PlaceAddSheet choices={state.add} places={state.places} onClose={() => setAdding(false)} onAccount={() => { setAdding(false); setAccounts({ adding: "", note: null }); }} />}
+     {accounts && <AccountsSheet adding={accounts.adding} note={accounts.note} onClose={() => setAccounts(null)} />}
+     {connecting !== null && <PlaceAddSheet choices={state.add} connect={{ name: connecting }} onClose={() => setConnecting(null)} />}
++    {renderSurfaceSlot && <PluginSurfaceSlot chrome={chrome} />}
+     {veil && <div role="status" data-rail-veil style={drag} className="absolute inset-y-0 left-full z-40 flex w-[calc(100vw-2.25rem)] flex-col items-center justify-center gap-3 bg-panel text-[13px] text-ink-secondary">
+       <PlaceMark place={veil} size={40} />
+       <span>{state.switching?.id === veil.id && state.switching.waking ? t("homeScreen.waking") : t("homeScreen.openingNamed", { name: veil.kind === "computer" ? computerName(veil) : veil.name })}</span>
+diff --git a/src/components/PluginsPanel.tsx b/src/components/PluginsPanel.tsx
+index 8392795..4948f0d 100644
+--- a/src/components/PluginsPanel.tsx
++++ b/src/components/PluginsPanel.tsx
+@@ -1,8 +1,10 @@
+ import { Fragment, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+-import { ChevronDown, ChevronRight, Loader2, RefreshCw, Search, Server, TriangleAlert, X } from "lucide-react";
++import { ArrowUpRight, ChevronDown, ChevronRight, Loader2, Network, RefreshCw, Search, Server, TriangleAlert, X } from "lucide-react";
+ import { api, type Bot, type InstanceInfo } from "@/state/store";
+ import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
+ import { cn } from "@/lib/cn";
++import { PROBE_MANIFOLD_SURFACE } from "../../shared/data-surface";
++import { openPluginSurface } from "./PlacesRail";
+ import { glassPopupFrameStyle } from "@/lib/glass-popup";
+ import { activeLocale, intlLocale, t } from "@/lib/i18n";
+ import type { LocaleKey } from "@/locales";
+@@ -109,6 +111,20 @@ export function botsUsingService(bots: Bot[], instances: InstanceInfo[], slug: s
+   return botsForApps(bots, instances).filter((bot) => botAppScope(bot, slug) !== null);
+ }
+ 
++export function openProbeSurfaceFromPlugins(
++  closePanel: () => void,
++  options?: { site?: string; target?: string; threadId?: string; botId?: string },
++): void {
++  closePanel();
++  openPluginSurface({
++    surfaceId: PROBE_MANIFOLD_SURFACE.id,
++    site: options?.site ?? "math-tutor",
++    ...(options?.target !== undefined ? { target: options.target } : {}),
++    ...(options?.threadId !== undefined ? { threadId: options.threadId } : {}),
++    ...(options?.botId !== undefined ? { botId: options.botId } : {}),
++  });
++}
++
+ export function PluginsPanel() {
+   const surface = useStoreSelector((state) => state.pluginsSurface);
+   const bots = useStoreSelector((state) => state.bots);
+@@ -757,6 +773,25 @@ export function PluginsPanel() {
+           {filter !== "connected" && category === null && (
+             <div className={cn(filter === "all" && "mt-8 border-t border-hairline/30 pt-6", filter === "mcp" && "pt-1")}>
+               <McpServersPanel embedded hideHosted={filter === "all"} />
++              {mcpServers.some((server) => server.enabled && (server.name === "probe" || server.name === "omb.probe")) && (
++                <div
++                  data-functorial-surface={PROBE_MANIFOLD_SURFACE.id}
++                  className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-hairline/40 bg-control/40 px-4 py-3 text-[13px]"
++                >
++                  <div className="flex min-w-0 items-center gap-2.5">
++                    <Network size={15} className="shrink-0 text-accent-text" aria-hidden="true" />
++                    <span className="truncate font-medium text-ink">{PROBE_MANIFOLD_SURFACE.title}</span>
++                  </div>
++                  <button
++                    type="button"
++                    data-open-probe-surface
++                    onClick={() => openProbeSurfaceFromPlugins(close)}
++                    className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full bg-raised px-3 text-[12px] font-medium text-ink hover:bg-raised-hover"
++                  >
++                    打开工作面<ArrowUpRight size={13} aria-hidden="true" />
++                  </button>
++                </div>
++              )}
+             </div>
+           )}
+         </div>

@@ -1,0 +1,63 @@
+{
+  "version": "kit-sketches.v1",
+  "entries": [
+    {
+      "shape": "cell-dual-projection-with-context-sheaf",
+      "objects": [
+        "PluginContributionSpec",
+        "ProbeSiteRef",
+        "FibrationWorkNode",
+        "LocalizedNeighborhood",
+        "ProbeTurnContextEnvelope",
+        "ProbeUiSnapshot"
+      ],
+      "operations": [
+        "probe_sites_overview",
+        "probe_work_plan",
+        "probe_work_inspect",
+        "probe_context_resolve",
+        "probe_site_bootstrap",
+        "probe_fibration_organize",
+        "probe_progress_record",
+        "probe_local_organize"
+      ],
+      "equations": [
+        {
+          "claim": "Evaluating F_Context twice on the same (site, active_target, view, focus) with unchanged manifest_sha256 yields the compact identity delta marker without repeating full slice text.",
+          "class": "testable",
+          "witness": "test:test_context_delta_idempotence"
+        },
+        {
+          "claim": "In read_only mode or on invalid domain inputs, every MUTATE operation returns a classified ProbePluginFailure and preserves manifest bytes and SHA-256.",
+          "class": "testable",
+          "witness": "test:test_readonly_and_invalid_mutation_atomicity"
+        },
+        {
+          "claim": "Inspecting before progress_record and inspecting after progress_record produce distinct observations and manifest_sha256; order is non-commutative and preserved.",
+          "class": "testable",
+          "witness": "test:test_mutate_then_observe_non_commutativity"
+        },
+        {
+          "claim": "Every tool schema derived by F_Tool strips provider-hostile validation keywords (maxItems, minItems, maxLength, minLength, additionalProperties) into explicit description contracts while server-side validation still enforces them.",
+          "class": "testable",
+          "witness": "test:test_provider_safe_schema_completeness"
+        }
+      ],
+      "axes": {
+        "open": [
+          "registered probe sites",
+          "plugin contribution instances in PluginHostRegistry"
+        ],
+        "closed": [
+          "EffectKind (observe | mutate | handoff)",
+          "FailureCategory (domain_rejection | authority_declined | staleness_conflict | transport_unavailable)",
+          "omb.plugin-context.probe.v1 envelope fields"
+        ]
+      },
+      "change": {
+        "kind": "extension",
+        "declared_loss": []
+      }
+    }
+  ]
+}

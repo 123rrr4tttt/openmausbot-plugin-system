@@ -1,0 +1,275 @@
+{
+  "schema": "probe-site/1",
+  "probe_kind": "cover",
+  "scope": "OpenMausBot 本体源码（TypeScript Server + React OpenMausUI）工作台静态扫描与三补丁开覆盖拓扑站点",
+  "locals": {
+    "L_SCHEMA_GATE": {
+      "title": "跨引擎工具 Schema 净化核",
+      "purpose": "PATCH-003 写面：providerSafeInputSchema / fitToolSchema 扩展严格引擎关键字无损下沉，保留 lenientToolValidator 服务端完整校验",
+      "seeds": [
+        {
+          "target": "server/mcp-tool-schema.ts",
+          "role": "impl"
+        },
+        {
+          "target": "server/tool-schema-profile.ts",
+          "role": "impl"
+        },
+        {
+          "target": "server/mcp-schema-validator.ts",
+          "role": "impl"
+        }
+      ]
+    },
+    "L_MCP_HOST": {
+      "title": "插件与 MCP 注册门禁中枢",
+      "purpose": "PATCH-003 ∩ PATCH-004 交集核：连接 mcpServerServes、perTurnCustomMcp 与内置函子插件工具表挂载",
+      "seeds": [
+        {
+          "target": "server/mcp-registry.ts",
+          "role": "impl"
+        },
+        {
+          "target": "server/mcp-gate.ts",
+          "role": "impl"
+        },
+        {
+          "target": "server/mcp-bot-servers.ts",
+          "role": "impl"
+        }
+      ]
+    },
+    "L_CONTEXT_PIPE": {
+      "title": "回合语境注入与水位折叠链",
+      "purpose": "PATCH-004 写面：将 parseDataContext / dataContextPrompt 泛化为 pluginContexts 注册表，接合 Handoffs / recordHanded 水位折叠",
+      "seeds": [
+        {
+          "target": "server/data-context.ts",
+          "role": "impl"
+        },
+        {
+          "target": "server/delta-context.ts",
+          "role": "impl"
+        },
+        {
+          "target": "server/context-budget.ts",
+          "role": "impl"
+        },
+        {
+          "target": "server/routes/bot-messages.ts",
+          "role": "impl"
+        },
+        {
+          "target": "shared/data-context.ts",
+          "role": "contract"
+        }
+      ]
+    },
+    "L_COMPOSER_PILL": {
+      "title": "Composer 输入栏与语境胶囊区",
+      "purpose": "PATCH-004 ∩ PATCH-005 交集核：复用 DataResultChip / ComposerAttachments 模式挂载 ActivePluginContextChip 并保持 IME 安全",
+      "seeds": [
+        {
+          "target": "src/components/Composer.tsx",
+          "role": "ui"
+        },
+        {
+          "target": "src/components/ComposerAttachments.tsx",
+          "role": "ui"
+        },
+        {
+          "target": "src/components/DataResultChip.tsx",
+          "role": "ui"
+        }
+      ]
+    },
+    "L_PLACES_RAIL": {
+      "title": "PlacesRail 右侧工作面轨",
+      "purpose": "PATCH-005 写面：在 PlacesRail / ChromeRail 新增声明式 PluginSurfaceSlot 承载 Probe 多拓扑画布",
+      "seeds": [
+        {
+          "target": "src/components/PlacesRail.tsx",
+          "role": "ui"
+        },
+        {
+          "target": "src/components/ChromeRail.tsx",
+          "role": "ui"
+        },
+        {
+          "target": "src/components/PluginsPanel.tsx",
+          "role": "ui"
+        },
+        {
+          "target": "shared/data-surface.ts",
+          "role": "contract"
+        },
+        {
+          "target": "src/components/ProbeManifoldDrawer.tsx",
+          "role": "ui"
+        },
+        {
+          "target": "src/components/PluginContextPill.tsx",
+          "role": "ui"
+        }
+      ]
+    },
+    "L_CHAT_APPS": {
+      "title": "对话内嵌交互卡片宿主",
+      "purpose": "PATCH-005 配套面：createAppCard / bundlePage / createChatAppsMcp 共享同一只读拓扑快照源",
+      "seeds": [
+        {
+          "target": "server/chat-apps.ts",
+          "role": "impl"
+        },
+        {
+          "target": "server/chat-apps-mcp.ts",
+          "role": "impl"
+        },
+        {
+          "target": "shared/app.ts",
+          "role": "contract"
+        }
+      ]
+    },
+    "L_MANIFOLD_KERNEL": {
+      "title": "单源连续流形纯计算内核",
+      "purpose": "PATCH-005 零依赖单源内核 v2.1.0：基数归一化力场、readingDensity=1.00 标准基线、屏幕显著度防叠字 LOD 与可读视距相机",
+      "seeds": [
+        {
+          "target": "shared/probe-manifold/contracts.ts",
+          "role": "contract"
+        },
+        {
+          "target": "shared/probe-manifold/oklch.ts",
+          "role": "impl"
+        },
+        {
+          "target": "shared/probe-manifold/physics.ts",
+          "role": "impl"
+        },
+        {
+          "target": "shared/probe-manifold/geometry.ts",
+          "role": "impl"
+        },
+        {
+          "target": "shared/probe-manifold/index.ts",
+          "role": "contract"
+        }
+      ]
+    }
+  },
+  "covers": {
+    "C_PATCH003_SCHEMA": {
+      "title": "PATCH-003 跨引擎工具净化覆盖",
+      "locals": [
+        "L_SCHEMA_GATE",
+        "L_MCP_HOST"
+      ],
+      "overlap_notes": "与 C_PATCH004_CONTEXT 交于 L_MCP_HOST：净化后的工具 Schema 与宿主注册门禁保持同一权威校验边界"
+    },
+    "C_PATCH004_CONTEXT": {
+      "title": "PATCH-004 通用语境注入覆盖",
+      "locals": [
+        "L_MCP_HOST",
+        "L_CONTEXT_PIPE",
+        "L_COMPOSER_PILL"
+      ],
+      "overlap_notes": "左交 L_MCP_HOST 核验插件启用范围，右交 L_COMPOSER_PILL 接收前端选定的活跃事务语境胶囊"
+    },
+    "C_PATCH005_SURFACE": {
+      "title": "PATCH-005 拓扑可视化套件覆盖",
+      "locals": [
+        "L_COMPOSER_PILL",
+        "L_PLACES_RAIL",
+        "L_CHAT_APPS",
+        "L_MANIFOLD_KERNEL"
+      ],
+      "overlap_notes": "与 C_PATCH004_CONTEXT 交于 L_COMPOSER_PILL：侧栏拓扑画布选中节点后一键推送语境胶囊至输入框"
+    }
+  },
+  "observations": [
+    {
+      "timestamp": "2026-11-27T19:03:49+08:00",
+      "local": "L_SCHEMA_GATE",
+      "verdict": "pass",
+      "summary": "PATCH-003 provider-safe schema sanitizer & stripHostileKeywordsOnly verified (55/55 Vitest tests pass)",
+      "seed_hashes": {
+        "server/mcp-tool-schema.ts": "3d11e061aa1188025d8d87e42d64b70560583c09b3e8401f9e33cb216496508a",
+        "server/tool-schema-profile.ts": "1a07aa13dfaea18a485bf0a5b1badff31104bde14f6819d1e3fb8720b84d6bbd",
+        "server/mcp-schema-validator.ts": "8239a19de26ecf90aff690001cc23b1b9bc95d4dc7181722024c44c72718f968"
+      }
+    },
+    {
+      "timestamp": "2026-11-28T01:18:22+08:00",
+      "local": "L_MCP_HOST",
+      "verdict": "pass",
+      "summary": "Step 2A/2C L_MCP_HOST 五段管线与函子插件挂载核验通过（mcp-registry / mcp-gate / mcp-bot-servers）",
+      "seed_hashes": {
+        "server/mcp-registry.ts": "e2d2eb54571fcf58004d9c51021bf5a2c6c9c54730a71c8a5f57b866ec397e67",
+        "server/mcp-gate.ts": "31a3afeacea8dccaaf8ca975c0f7b42eb79d825cbb6ae52ad0e2536bc5fc6b03",
+        "server/mcp-bot-servers.ts": "1a21bd4d33863e0c40c73af9caf413e90fc12c56261f330219ed73a54afc08bc"
+      }
+    },
+    {
+      "timestamp": "2026-11-28T01:18:22+08:00",
+      "local": "L_CONTEXT_PIPE",
+      "verdict": "pass",
+      "summary": "Step 2A/2C PATCH-004 通用 pluginContexts 与 SHA-256 水位折叠全链路核验通过",
+      "seed_hashes": {
+        "server/data-context.ts": "d9b5113a830dd0566a75e8167c174ebb140125bd35ef061d74b23b7bb7a13514",
+        "server/delta-context.ts": "dbc050f00091f5df5a5c33fe30217a8e53ad969a1b9fcb5cc5a3546fbe334069",
+        "server/context-budget.ts": "dd6e9c9ee0d3aa517e67850d1febaf3d7fd04fb757e9f39fb7148aa6f9a5f6a9",
+        "server/routes/bot-messages.ts": "7d5aa398f74b56695c10d43aa724039ead4e6d066dd058278c7d380fdcdfdfff",
+        "shared/data-context.ts": "d0b461e89de46eb3e6ffe9ce63e86b583786d4480bd7d4eae1314574ff1fca8e"
+      }
+    },
+    {
+      "timestamp": "2026-11-28T01:18:22+08:00",
+      "local": "L_COMPOSER_PILL",
+      "verdict": "pass",
+      "summary": "Step 2A/2C L_COMPOSER_PILL 薄挂载、三层 IME 保护与会话隔离核验通过",
+      "seed_hashes": {
+        "src/components/Composer.tsx": "7f4f984979ccb96d3e5f28ab6c871384247d181239b3c8c412254a5480d0af02",
+        "src/components/ComposerAttachments.tsx": "b5344473f41e91e8defbb3734da02641aa5921a2015036b0b9eb205de712e33d",
+        "src/components/DataResultChip.tsx": "33974c59c305a1b411dea73de44593a4fb92431cec39ce7b21ecc50c65df5def"
+      }
+    },
+    {
+      "timestamp": "2026-11-28T05:32:54+08:00",
+      "local": "L_PLACES_RAIL",
+      "verdict": "pass",
+      "summary": "Wave 2.1 PATCH-005 PlacesRail 与 ProbeManifoldDrawer.tsx（readingDensity=1.00 标准基线 + 显著度防叠字）核验通过",
+      "seed_hashes": {
+        "src/components/PlacesRail.tsx": "276834114dc2cd5e8c0c16f7d4b912bca68464281b97c101fd11ca8fb3973116",
+        "src/components/ChromeRail.tsx": "b1b442ad79b2b176c44131c33ba092db70d70a206586e39e6edd92eab02ffdb5",
+        "src/components/PluginsPanel.tsx": "8246ab4e29467762cb442f15a9ba58c7ee85aa9ec457efd0526383f15c0e9b37",
+        "shared/data-surface.ts": "a6175d55d99f97acd0aa64f493570e4528ddd5af5bdd58bc64b3d564ebcae2bb",
+        "src/components/ProbeManifoldDrawer.tsx": "a4d2587374d1a6895c7cf3cd369eb411323f610f9be1ae252fc6050da7f98ecb",
+        "src/components/PluginContextPill.tsx": "7e766042e445b2bbed4c0afdd895efdfcd58811deea8515173f76de0988cbd65"
+      }
+    },
+    {
+      "timestamp": "2026-11-28T05:32:54+08:00",
+      "local": "L_MANIFOLD_KERNEL",
+      "verdict": "pass",
+      "summary": "Wave 2.1 单源流形纯内核 v2.1.0（2D 测度扩容、度数/簇重整化、强接触排斥与屏幕防叠字 LOD）核验通过",
+      "seed_hashes": {
+        "shared/probe-manifold/contracts.ts": "acf3831cf984987f05d711036d7b6a0f5ed77bdf9964ddbc02e4b7db0107b6d1",
+        "shared/probe-manifold/oklch.ts": "0dd1dc3d4a8b8ff8f5502ae8762e5d6c90d94b6ca90d3657dc3adf9bb085d364",
+        "shared/probe-manifold/physics.ts": "0e41bc915c19adea1abbe58a41f75fdb8df6a9ceeb88c00a325cf6e61ad30552",
+        "shared/probe-manifold/geometry.ts": "fb15a60f3f22540f477cd51946d4f7f2c9fbbfaaf9d63007c989b68a8fdb6028",
+        "shared/probe-manifold/index.ts": "cddb14e310e6903be0f6a95dd6940bbf17100ba12da2dd4655dfdc44741c5a48"
+      }
+    }
+  ],
+  "roots": {
+    "default": "./openmausbot-src"
+  },
+  "corpus_roots": [
+    "server",
+    "shared",
+    "src",
+    "typescript-observation.json"
+  ],
+  "current_local": "L_PLACES_RAIL"
+}

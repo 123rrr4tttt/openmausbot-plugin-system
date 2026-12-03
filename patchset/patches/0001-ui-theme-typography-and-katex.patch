@@ -1,0 +1,2547 @@
+From 74f1ca6435709be9836e533dfc691650e01685d7 Mon Sep 17 00:00:00 2001
+From: OpenMausBot Patchset Builder <patchset-builder@local>
+Date: Mon, 30 Nov 2026 01:31:44 +0800
+Subject: [PATCH] =?UTF-8?q?TOPIC-01:=20UI=20=E4=B8=BB=E9=A2=98=E3=80=81?=
+ =?UTF-8?q?=E6=8E=92=E7=89=88=E3=80=81KaTeX=20=E5=85=AC=E5=BC=8F=E4=B8=8E?=
+ =?UTF-8?q?=20Markdown/=E9=A2=84=E8=A7=88=E5=A2=9E=E5=BC=BA?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ src/components/ChatMarkdown.test.ts |  86 +++
+ src/components/ChatMarkdown.tsx     | 362 +++++++-----
+ src/components/CodeBlock.tsx        |  88 ++-
+ src/components/HtmlFilePreview.tsx  |  20 +-
+ src/components/TableFilePreview.tsx |  11 +-
+ src/lib/latex-markdown.ts           | 863 ++++++++++++++++++++++++++++
+ src/lib/markdown-anchors.test.ts    | 239 ++++++++
+ src/lib/markdown-anchors.ts         | 246 ++++++++
+ src/lib/markdown-render-cache.ts    |  10 +-
+ src/lib/markdown-stream-blocks.ts   |  12 +-
+ src/styles.css                      | 177 ++++++
+ 11 files changed, 1961 insertions(+), 153 deletions(-)
+ create mode 100644 src/lib/latex-markdown.ts
+ create mode 100644 src/lib/markdown-anchors.test.ts
+ create mode 100644 src/lib/markdown-anchors.ts
+
+diff --git a/src/components/ChatMarkdown.test.ts b/src/components/ChatMarkdown.test.ts
+index cdb2f14..56bcc79 100644
+--- a/src/components/ChatMarkdown.test.ts
++++ b/src/components/ChatMarkdown.test.ts
+@@ -11,6 +11,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
+ (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+ 
+ import {
++  auditChatMarkdownLatex,
+   ChatMarkdown,
+   CodeBlock,
+   HIGHLIGHT_CACHE_MAX,
+@@ -182,6 +183,67 @@ describe("math rendering", () => {
+     expect(html).toContain("katex-display");
+   });
+ 
++  it("never desyncs consecutive list-indented single-line $$...$$ equations or leaks sentinels", () => {
++    const doc = [
++      "1. **第一条**：说明 $T_L$ 与 $Y^*$：",
++      "   $$I(T_L;\\, Y^*) > 0.$$",
++      "2. **第二条**：包含行内公式 $j_{\\mathrm{nom}}$ 与中文正文：",
++      "   $$I(\\Delta_{\\mathrm{ext}}(L);\\, Y^* \\mid T_L) > 0.$$",
++      "3. **第三条**：收尾：",
++      "   $$I(G_{\\mathrm{loc}}(T_L);\\, Y^* \\mid T_L) \\equiv 0.$$",
++    ].join("\n");
++    const html = renderToStaticMarkup(createElement(ChatMarkdown, { text: doc, fullLatex: true }));
++    expect(html).not.toContain("OMB_DISP_");
++    expect(html).not.toContain("katex-error");
++    expect(html.match(/class="katex-display"/g)).toHaveLength(3);
++    expect(html).toContain("包含行内公式");
++  });
++
++  it("protects pipe | and norm \\| inside GFM table math without splitting cells", () => {
++    const table = [
++      "| 误差 | 数学定义 | 复杂度 |",
++      "| :--- | :--- | :--- |",
++      "| E1 | 在 $L_{\\alpha\\beta}$ 上 $O_\\alpha|_{L_{\\alpha\\beta}} \\not\\cong O_\\beta|_{L_{\\alpha\\beta}}$ | $O(\\|E\\|)$ |",
++    ].join("\n");
++    const html = renderToStaticMarkup(createElement(ChatMarkdown, { text: table, fullLatex: true }));
++    expect(html).toContain("<table");
++    expect(html).not.toContain("katex-error");
++    expect(html.match(/<td\b/g)).toHaveLength(3);
++    expect(html.match(/class="katex"/g)?.length).toBeGreaterThanOrEqual(3);
++  });
++
++  it("supports fullLatex mode (spaced inline math, document macros, eqnarray/subequations, optional latex fences) and accurate auditing", () => {
++    const doc = [
++      "$$\\newcommand{\\mycat}{\\mathcal{C}}\\DeclareMathOperator{\\Colim}{Colim}$$",
++      "",
++      "Spaced inline $ x + y = z $ and macro $\\Colim(\\mycat) \\defeq \\bm{1}$ and $\\mathbbm{1}$.",
++      "",
++      "\\begin{subequations}",
++      "\\begin{eqnarray*}",
++      "a &=& b + c \\\\[4pt]",
++      "d &=& e",
++      "\\end{eqnarray*}",
++      "\\end{subequations}",
++      "",
++      "```latex",
++      "\\int_0^1 x^2 \\, dx = \\frac{1}{3}",
++      "```",
++    ].join("\n");
++    const html = renderToStaticMarkup(createElement(ChatMarkdown, { text: doc, fullLatex: true, renderLatexFences: true }));
++    expect(html).not.toContain("katex-error");
++    expect(html.match(/class="katex"/g)?.length).toBeGreaterThanOrEqual(5);
++    const report = auditChatMarkdownLatex(doc, { fullLatex: true, renderLatexFences: true });
++    expect(report).not.toBeNull();
++    expect(report!.issues).toEqual([]);
++    expect(report!.macroCount).toBe(2);
++    expect(report!.totalFormulas).toBeGreaterThanOrEqual(5);
++
++    const broken = auditChatMarkdownLatex("Bad formula: $\\frac{1$ here.", { fullLatex: true });
++    expect(broken?.issues.length).toBe(1);
++    expect(broken?.issues[0]?.line).toBe(1);
++    expect(broken?.issues[0]?.kind).toBe("katex-error");
++  });
++
+   it("keeps code dollar signs and malformed TeX delimiters literal", () => {
+     const text = "`const price = '$5'`\n\n```tex\n\\(not rendered\\)\n```\n\nUnclosed \\(x";
+     const html = renderToStaticMarkup(createElement(ChatMarkdown, { text }));
+@@ -297,6 +359,30 @@ describe("math rendering", () => {
+     expect(html).not.toContain('class="katex"');
+   });
+ 
++  it("renders bare LaTeX display environments, ```math fences, blockquote display math, and table display math cleanly", () => {
++    const doc = [
++      "\\begin{align*}",
++      "F(X) &= \\mathrm{Hom}(A, X) \\\\",
++      "G(X) &= \\text{核}(X)",
++      "\\end{align*}",
++      "",
++      "```math",
++      "\\sum_{i=1}^{n} x_i = S",
++      "```",
++      "",
++      "> $$A \\xrightarrow{f} B$$",
++      "",
++      "| 对象 | 表达式 |",
++      "|---|---|",
++      "| 函子 | $$F: \\mathcal{C} \\to \\mathcal{D}$$ |",
++    ].join("\n");
++    const html = renderToStaticMarkup(createElement(ChatMarkdown, { text: doc }));
++    expect(html.match(/class="katex"/g)?.length).toBeGreaterThanOrEqual(4);
++    expect(html).toContain("<blockquote");
++    expect(html).toContain("<table");
++    expect(html).not.toContain("katex-error");
++  });
++
+   it.each([
+     "R$ 120.\n\n![receipt](/workspace/receipt.png)",
+     "Pay $5.\n\n![receipt][image]\n\n[image]: /workspace/receipt.png",
+diff --git a/src/components/ChatMarkdown.tsx b/src/components/ChatMarkdown.tsx
+index 8274b34..0683923 100644
+--- a/src/components/ChatMarkdown.tsx
++++ b/src/components/ChatMarkdown.tsx
+@@ -1,16 +1,26 @@
+ // Security: model output never reaches the DOM as raw HTML (no rehype-raw); Shiki's output is generator-escaped.
+-import { createContext, Fragment, memo, use, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
++import { createContext, Fragment, memo, use, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactElement, type ReactNode } from "react";
+ import Markdown, { defaultUrlTransform, type Components, type ExtraProps, type Options as MarkdownOptions } from "react-markdown";
+ import remarkGfm from "remark-gfm";
+ import remarkMath from "remark-math";
+-import { fromMarkdown, type Options as MarkdownParseOptions } from "mdast-util-from-markdown";
++import type { Options as MarkdownParseOptions } from "mdast-util-from-markdown";
+ import { Check, Copy, Download, Eye, FolderOpen, LoaderCircle, RotateCcw, WrapText, X } from "lucide-react";
+ import { useCopyFeedback } from "@/lib/copy-text";
+ import { t } from "@/lib/i18n";
+ import { cn } from "@/lib/cn";
+ import { useAdvancedMode } from "@/lib/interface-mode";
+ import { remarkMentions, sameMentionPerson, type MentionPeer, type MentionPerson } from "@/lib/mentions";
++import {
++  auditMarkdownLatex,
++  extractDocumentLatexMacros,
++  FULL_LATEX_DEFAULT_MACROS,
++  normalizeMarkdownLatex,
++  type LatexAuditReport,
++  type LatexNormalizeOptions,
++} from "@/lib/latex-markdown";
++export type { LatexAuditReport, LatexFormulaIssue, LatexNormalizeOptions } from "@/lib/latex-markdown";
+ import { createMarkdownRenderCache } from "@/lib/markdown-render-cache";
++import { extractFootnotePreviewText, navigateInPageAnchor } from "@/lib/markdown-anchors";
+ import { closedFence, mayHoldMath, openFence, splitMarkdownBlocks, splitStreamPieces, type StreamPieces } from "@/lib/markdown-stream-blocks";
+ import { drawStreamPieces, type ItemScope, type ParsePiece } from "@/lib/markdown-stream-pieces";
+ import { StreamingReplyContext } from "@/state/live-reply";
+@@ -222,10 +232,37 @@ export interface MermaidDiagramProps {
+ 
+ const MERMAID_FONT = '"Inter", -apple-system, BlinkMacSystemFont, "SF UI Text", "Segoe UI", system-ui, sans-serif';
+ 
++/** Single shared document-root `data-skin` observer (NO `subtree: true`) for all Mermaid diagrams on the page. */
++let documentSkinEpoch = 0;
++let documentSkinObserver: MutationObserver | null = null;
++const documentSkinListeners = new Set<() => void>();
++
++function subscribeDocumentSkin(listener: () => void): () => void {
++  documentSkinListeners.add(listener);
++  if (!documentSkinObserver && typeof MutationObserver !== "undefined" && typeof document !== "undefined") {
++    documentSkinObserver = new MutationObserver(() => {
++      documentSkinEpoch += 1;
++      for (const notify of documentSkinListeners) notify();
++    });
++    documentSkinObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-skin"] });
++  }
++  return () => {
++    documentSkinListeners.delete(listener);
++    if (documentSkinListeners.size === 0 && documentSkinObserver) {
++      documentSkinObserver.disconnect();
++      documentSkinObserver = null;
++    }
++  };
++}
++
++function useDocumentSkinEpoch(): number {
++  return useSyncExternalStore(subscribeDocumentSkin, () => documentSkinEpoch, () => 0);
++}
++
+ /** Security: the only HTML injected is the SVG mermaid.render() returns under securityLevel "strict". */
+ export function MermaidDiagram({ code }: MermaidDiagramProps) {
+   const frame = useRef<HTMLDivElement | null>(null);
+-  const [skinEpoch, setSkinEpoch] = useState(0);
++  const skinEpoch = useDocumentSkinEpoch();
+   const [svg, setSvg] = useState<string | null>(() =>
+     mermaidCache.get(mermaidKey(mermaidScheme(typeof document === "undefined" ? null : document.documentElement), code)) ?? null);
+   const markup = useMemo(() => (svg ? { __html: svg } : null), [svg]);
+@@ -234,13 +271,6 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
+   const { state: copied, copy } = useCopyFeedback(code);
+   const simple = !useAdvancedMode();
+ 
+-  useEffect(() => {
+-    if (typeof MutationObserver === "undefined" || typeof document === "undefined") return;
+-    const observer = new MutationObserver(() => setSkinEpoch((epoch) => epoch + 1));
+-    observer.observe(document.documentElement, { subtree: true, attributeFilter: ["data-skin"] });
+-    return () => observer.disconnect();
+-  }, []);
+-
+   useEffect(() => {
+     const scheme = mermaidScheme(frame.current);
+     const key = mermaidKey(scheme, code);
+@@ -363,7 +393,7 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
+ // source: the original a delivered copy came from, offered on right-click (Show in Finder) like in the gallery.
+ function LocalFileLink({ filePath, shownPath, shownName, name, source, children, message }: { filePath: string; shownPath: string; shownName: string; name?: string; source?: string; children?: ReactNode; message?: MessageAttachmentContext }) {
+   const save = useLocalFileSave(filePath, name, message);
+-  const preview = useHtmlPreview(filePath, shownName, message, shownPath);
++  const preview = useHtmlPreview(filePath, shownName, message, shownPath, source);
+   const revealMenu = useRevealOriginalMenu();
+   const fileOutsideWorkspace = useMessageFileOutsideWorkspace(filePath, message);
+   const revealHere = typeof window !== "undefined" && Boolean(window.ogb?.revealInFolder) && !window.ogb?.remoteClient?.active;
+@@ -489,107 +519,41 @@ const NO_MENTION_PEERS: readonly MentionPeer[] = [];
+ 
+ const MARKDOWN_IMAGE = "![";
+ 
+-const CURRENCY_DOLLAR = /(?<![$\p{L}\p{N}])(?:R|US|AU|A|CA|C|NZ|HK|SG|S|MX|NT|BZ|Z)\$(?=[ \t\u00a0]?\d)/gu;
+-
+-/**
+- * Pandoc's rule: an opening `$` is followed by non-space, a closing `$` is preceded by non-space and not followed by a
+- * digit, and the pair stays inside one paragraph.
+- */
+-function escapeLiteralDollars(text: string): string {
+-  const display: string[] = [];
+-  const hidden = text
+-    .replace(/\$\$[\s\S]*?\$\$/g, (math) => `\u0000OMB_MATH_${display.push(math) - 1}\u0000`)
+-    .replace(CURRENCY_DOLLAR, (sign) => `${sign.slice(0, -1)}\\$`);
+-  const literal = new Set<number>();
+-  const singles: number[] = [];
+-  for (let i = 0; i < hidden.length; i++) {
+-    if (hidden[i] === "\\") i++;
+-    else if (hidden[i] === "$") singles.push(i);
+-  }
+-  let open: number | null = null;
+-  for (const at of singles) {
+-    if (open !== null) {
+-      const closes = !/\s/.test(hidden[at - 1]) && !/\d/.test(hidden[at + 1] ?? "")
+-        && !/\n[ \t]*\n/.test(hidden.slice(open, at));
+-      if (closes) { open = null; continue; }
+-      literal.add(open);
+-    }
+-    open = /\S/.test(hidden[at + 1] ?? "") ? at : null;
+-    if (open === null) literal.add(at);
+-  }
+-  if (open !== null) literal.add(open);
+-  let escaped = "";
+-  for (let i = 0; i < hidden.length; i++) escaped += literal.has(i) ? "\\$" : hidden[i];
+-  display.forEach((math, index) => {
+-    escaped = escaped.split(`\u0000OMB_MATH_${index}\u0000`).join(math);
+-  });
+-  return escaped;
+-}
+-
+-export function normalizeMathDelimiters(text: string, imageOffsets?: Map<number, number>): string {
+-  if (!imageOffsets && !mayHoldMath(text)) return text;
+-  const protectedCode: Array<{ value: string; sourceOffset: number }> = [];
+-  const protect = (value: string, sourceOffset: number): string => {
+-    const token = `\u0000OMB_CODE_${protectedCode.length}\u0000`;
+-    protectedCode.push({ value, sourceOffset });
+-    return token;
+-  };
+-  const spans: Array<{ start: number; end: number }> = [];
+-  const imageStarts: number[] = [];
+-  const visit = (node: { type: string; children?: any[]; position?: { start: { offset?: number }; end: { offset?: number } } }, protectedParent = false) => {
+-    const start = node.position?.start.offset;
+-    const end = node.position?.end.offset;
+-    const image = node.type === "image" || node.type === "imageReference";
+-    if (image && start !== undefined) imageStarts.push(start);
+-    const labelEnd = node.type === "link" && start !== undefined && text[start] === "["
+-      ? node.children?.at(-1)?.position?.end.offset : undefined;
+-    const protectedNode = node.type === "code" || node.type === "inlineCode" || node.type === "definition" || node.type === "linkReference" || node.type === "link" || (imageOffsets !== undefined && image);
+-    if (!protectedParent && protectedNode && start !== undefined && end !== undefined) {
+-      spans.push({ start: labelEnd ?? start, end });
+-    }
+-    node.children?.forEach((child) => visit(child, protectedParent || (protectedNode && labelEnd === undefined)));
+-  };
+-  visit(fromMarkdown(text, normalizationParseOptions));
+-  for (const { start, end } of spans.sort((a, b) => b.start - a.start)) {
+-    text = text.slice(0, start) + protect(text.slice(start, end), start) + text.slice(end);
+-  }
+-  let normalized = text
+-    .replace(/\\\[([\s\S]*?)\\\]/g, (_match, math: string) => `$$\n${math}\n$$`)
+-    .replace(/\\\(([\s\S]*?)\\\)/g, (_match, math: string) => `$${math.trim()}$`)
+-    // remark-math treats flow math as a block only when the fences occupy their own lines.
+-    .replace(/\$\$[ \t]*([^\n][\s\S]*?)[ \t]*\$\$/g, (_match, math: string) => `$$\n${math}\n$$`);
+-  normalized = escapeLiteralDollars(normalized);
+-  let shift = 0;
+-  // oxlint-disable-next-line no-control-regex -- restore opaque code and image sentinels
+-  normalized = normalized.replace(/\u0000OMB_CODE_(\d+)\u0000/g, (token, index: string, at: number) => {
+-    const part = protectedCode[Number(index)];
+-    if (!part) return token;
+-    const { value, sourceOffset } = part;
+-    for (const imageOffset of imageStarts) {
+-      if (imageOffset >= sourceOffset && imageOffset < sourceOffset + value.length) {
+-        imageOffsets?.set(at + shift + imageOffset - sourceOffset, imageOffset);
+-      }
+-    }
+-    shift += value.length - token.length;
+-    return value;
+-  });
+-  return normalized;
++export function normalizeMathDelimiters(
++  text: string,
++  imageOffsets?: Map<number, number>,
++  options: LatexNormalizeOptions = {},
++): string {
++  if (!imageOffsets && !options.renderLatexFences && !mayHoldMath(text)) return text;
++  return normalizeMarkdownLatex(text, normalizationParseOptions, options, imageOffsets);
+ }
+ 
+ const normalizedCache = new Map<string, Pick<MessageScope, "imageOffsets"> & { source: string }>();
+ const NORMALIZED_CACHE_MAX = TRANSCRIPT_WINDOW_SIZE * 2;
+ 
+ /** Tables are repaired only in a message without images; `repair` carries that choice to a block of the message. */
+-function normalizeMarkdown(text: string, repair = !text.includes(MARKDOWN_IMAGE)) {
++function normalizeMarkdown(
++  text: string,
++  repair = !text.includes(MARKDOWN_IMAGE),
++  options: LatexNormalizeOptions = {},
++) {
+   const imageOffsets = text.includes(MARKDOWN_IMAGE) ? new Map<number, number>() : undefined;
+-  return { source: normalizeMathDelimiters(repair ? repairMarkdownTables(text) : text, imageOffsets), imageOffsets };
++  return {
++    source: normalizeMathDelimiters(repair ? repairMarkdownTables(text) : text, imageOffsets, options),
++    imageOffsets,
++  };
+ }
+ 
+-function normalizeMessageMarkdown(text: string, repair = !text.includes(MARKDOWN_IMAGE)) {
+-  const key = repair ? text : `\u0000${text}`;
++function normalizeMessageMarkdown(
++  text: string,
++  repair = !text.includes(MARKDOWN_IMAGE),
++  options: LatexNormalizeOptions = {},
++) {
++  const modeTag = `${repair ? "r" : "n"}${options.fullLatex ? "F" : "s"}${options.renderLatexFences ? "L" : "c"}\u0000`;
++  const key = `${modeTag}${text}`;
+   const cached = normalizedCache.get(key);
+   if (cached) return cached;
+-  const normalized = normalizeMarkdown(text, repair);
++  const normalized = normalizeMarkdown(text, repair, options);
+   if (normalizedCache.size >= NORMALIZED_CACHE_MAX) {
+     const first = normalizedCache.keys().next().value;
+     if (first !== undefined) normalizedCache.delete(first);
+@@ -599,15 +563,18 @@ function normalizeMessageMarkdown(text: string, repair = !text.includes(MARKDOWN
+ }
+ 
+ type KatexPlugin = (typeof import("rehype-katex"))["default"];
++type KatexRenderFn = (typeof import("katex"))["default"]["renderToString"];
+ 
+ let katexPlugin: KatexPlugin | null = null;
++let katexRenderToString: KatexRenderFn | null = null;
+ let katexLoad: Promise<void> | null = null;
+ 
+ export function ensureChatKatex(): Promise<void> {
+-  if (katexPlugin) return Promise.resolve();
+-  katexLoad ??= import("rehype-katex").then(async (mod) => {
++  if (katexPlugin && katexRenderToString) return Promise.resolve();
++  katexLoad ??= Promise.all([import("rehype-katex"), import("katex")]).then(async ([rehypeMod, katexMod]) => {
+     if (typeof document !== "undefined") await import("katex/dist/katex.min.css");
+-    katexPlugin = mod.default;
++    katexPlugin = rehypeMod.default;
++    katexRenderToString = katexMod.default.renderToString;
+   }).catch(error => {
+     katexLoad = null;
+     throw error;
+@@ -615,6 +582,44 @@ export function ensureChatKatex(): Promise<void> {
+   return katexLoad;
+ }
+ 
++const latexAuditCache = new Map<string, LatexAuditReport>();
++const LATEX_AUDIT_CACHE_MAX = 8;
++
++function auditTextHash(text: string): string {
++  let h1 = 0x811c9dc5;
++  let h2 = 0x9e3779b9;
++  for (let i = 0; i < text.length; i += 1) {
++    const ch = text.charCodeAt(i);
++    h1 ^= ch;
++    h1 = Math.imul(h1, 0x01000193);
++    h2 ^= ch + (i & 0xff);
++    h2 = Math.imul(h2, 0x85ebca6b);
++  }
++  return `${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
++}
++
++/** Runs a fast KaTeX integrity audit over a Markdown document (returns null until KaTeX is loaded). */
++export function auditChatMarkdownLatex(
++  text: string,
++  options: LatexNormalizeOptions = { fullLatex: true },
++): LatexAuditReport | null {
++  if (!katexRenderToString) return null;
++  const key = `${options.fullLatex ? "1" : "0"}:${options.renderLatexFences ? "1" : "0"}:${text.length}:${auditTextHash(text)}`;
++  const cached = latexAuditCache.get(key);
++  if (cached) {
++    latexAuditCache.delete(key);
++    latexAuditCache.set(key, cached);
++    return cached;
++  }
++  const report = auditMarkdownLatex(text, normalizationParseOptions, katexRenderToString, options);
++  if (latexAuditCache.size >= LATEX_AUDIT_CACHE_MAX) {
++    const oldest = latexAuditCache.keys().next().value;
++    if (oldest !== undefined) latexAuditCache.delete(oldest);
++  }
++  latexAuditCache.set(key, report);
++  return report;
++}
++
+ function normalizedSourceHasMath(source: string): boolean {
+   for (let i = 0; i < source.length; i++) {
+     if (source.charCodeAt(i) === 92) {
+@@ -721,6 +726,47 @@ function MarkdownLink({ href, children, ...rest }: { href?: string; children?: R
+     const shownName = copy ? fileName(localPath) : fileName(shownPath);
+     return <LocalFileLink filePath={copy ?? localPath} shownPath={shownPath} shownName={shownName} name={copy ? fileName(localPath) : undefined} source={copy ? original : shownPath} message={message}>{children}</LocalFileLink>;
+   }
++  if (href.startsWith("#")) {
++    const isFootnoteRef = props["data-footnote-ref"] !== undefined && props["data-footnote-ref"] !== false;
++    const isFootnoteBackref = props["data-footnote-backref"] !== undefined && props["data-footnote-backref"] !== false;
++    const anchorId = isFootnoteRef && typeof props.id === "string" && props.id.startsWith("user-content-") ? props.id : undefined;
++    const ariaLabel = typeof props["aria-label"] === "string" ? props["aria-label"] : undefined;
++    const ariaDescribedBy = typeof props["aria-describedby"] === "string" ? props["aria-describedby"] : undefined;
++    const rawTitle = typeof props.title === "string" ? props.title : undefined;
++    const syncFootnoteTitle = isFootnoteRef && !rawTitle
++      ? (el: HTMLAnchorElement) => {
++          const preview = extractFootnotePreviewText(el, href);
++          el.title = preview ?? "";
++        }
++      : undefined;
++    return (
++      <a
++        href={href}
++        id={anchorId}
++        dir="auto"
++        title={rawTitle}
++        aria-label={ariaLabel}
++        aria-describedby={ariaDescribedBy}
++        data-footnote-ref={isFootnoteRef ? "" : undefined}
++        data-footnote-backref={isFootnoteBackref ? "" : undefined}
++        onClick={(event) => {
++          event.preventDefault();
++          navigateInPageAnchor(event.currentTarget, href);
++        }}
++        onAuxClick={(event) => {
++          if (event.button === 1) {
++            event.preventDefault();
++            navigateInPageAnchor(event.currentTarget, href);
++          }
++        }}
++        onMouseEnter={syncFootnoteTitle ? (event) => syncFootnoteTitle(event.currentTarget) : undefined}
++        onFocus={syncFootnoteTitle ? (event) => syncFootnoteTitle(event.currentTarget) : undefined}
++        className={isFootnoteRef ? "md-footnote-ref" : isFootnoteBackref ? "md-footnote-backref" : LINK_CLASS}
++      >
++        {children}
++      </a>
++    );
++  }
+   if (!/^https?:\/\//i.test(href)) {
+     return (
+       <a href={href} target="_blank" rel="noreferrer" dir="auto" className={LINK_CLASS}>
+@@ -782,23 +828,32 @@ const MARKDOWN_COMPONENTS: Components = {
+   ol({ node, children }: BlockProps) {
+     return <ol dir={blockDirection(node)} className="list-decimal space-y-1 ps-5">{children}</ol>;
+   },
+-  h1({ node, children }: BlockProps) {
+-    return <div dir={blockDirection(node)} className="md-heading mt-3 text-[20px] font-semibold leading-[26px] tracking-[-0.01em]">{children}</div>;
++  h1({ node, children, id }: BlockProps & { id?: string }) {
++    const safeId = typeof id === "string" && id.startsWith("user-content-") ? id : undefined;
++    return <div id={safeId} dir={blockDirection(node)} className="md-heading mt-3 text-[20px] font-semibold leading-[26px] tracking-[-0.01em]">{children}</div>;
+   },
+-  h2({ node, children }: BlockProps) {
+-    return <div dir={blockDirection(node)} className="md-heading mt-2 text-[17px] font-semibold leading-6 tracking-[-0.005em]">{children}</div>;
++  h2({ node, children, id, className }: BlockProps & { id?: string; className?: string }) {
++    const safeId = typeof id === "string" && (id === "footnote-label" || id.startsWith("user-content-")) ? id : undefined;
++    if (typeof className === "string" && /\bsr-only\b/.test(className)) {
++      return <div id={safeId} className="sr-only">{children}</div>;
++    }
++    return <div id={safeId} dir={blockDirection(node)} className="md-heading mt-2 text-[17px] font-semibold leading-6 tracking-[-0.005em]">{children}</div>;
+   },
+-  h3({ node, children }: BlockProps) {
+-    return <div dir={blockDirection(node)} className="mt-1.5 font-semibold">{children}</div>;
++  h3({ node, children, id }: BlockProps & { id?: string }) {
++    const safeId = typeof id === "string" && id.startsWith("user-content-") ? id : undefined;
++    return <div id={safeId} data-md-heading="" dir={blockDirection(node)} className="mt-1.5 font-semibold">{children}</div>;
+   },
+-  h4({ node, children }: BlockProps) {
+-    return <div dir={blockDirection(node)} className="mt-1.5 font-semibold">{children}</div>;
++  h4({ node, children, id }: BlockProps & { id?: string }) {
++    const safeId = typeof id === "string" && id.startsWith("user-content-") ? id : undefined;
++    return <div id={safeId} data-md-heading="" dir={blockDirection(node)} className="mt-1.5 font-semibold">{children}</div>;
+   },
+-  h5({ node, children }: BlockProps) {
+-    return <div dir={blockDirection(node)} className="mt-1.5 text-[14px] font-semibold">{children}</div>;
++  h5({ node, children, id }: BlockProps & { id?: string }) {
++    const safeId = typeof id === "string" && id.startsWith("user-content-") ? id : undefined;
++    return <div id={safeId} data-md-heading="" dir={blockDirection(node)} className="mt-1.5 text-[14px] font-semibold">{children}</div>;
+   },
+-  h6({ node, children }: BlockProps) {
+-    return <div dir={blockDirection(node)} className="mt-1.5 text-[14px] font-semibold text-ink-secondary">{children}</div>;
++  h6({ node, children, id }: BlockProps & { id?: string }) {
++    const safeId = typeof id === "string" && id.startsWith("user-content-") ? id : undefined;
++    return <div id={safeId} data-md-heading="" dir={blockDirection(node)} className="mt-1.5 text-[14px] font-semibold text-ink-secondary">{children}</div>;
+   },
+   blockquote({ node, children }: BlockProps) {
+     return (
+@@ -821,10 +876,27 @@ const NO_THREAD_REFS: ThreadRefsValue = { threads: [] };
+ // links only when it may name one, so most messages render the same way whatever the bot list holds.
+ const BASE_REMARK_PLUGINS: NonNullable<MarkdownOptions["remarkPlugins"]> = [[remarkGfm, GFM_OPTIONS], remarkMath, remarkWindowsPathDestinations, remarkPlainPaths, unwrapLinkedImages, remarkSoftBreaks, remarkGithubRefs];
+ const NO_REHYPE_PLUGINS: NonNullable<MarkdownOptions["rehypePlugins"]> = [];
++const KATEX_OPTIONS = { strict: false, throwOnError: false } as const;
+ let katexPlugins: { plugin: KatexPlugin; list: NonNullable<MarkdownOptions["rehypePlugins"]> } | null = null;
+-const rehypePluginsFor = (math: KatexPlugin | null) => {
++let katexFullPlugins: { plugin: KatexPlugin; list: NonNullable<MarkdownOptions["rehypePlugins"]> } | null = null;
++const rehypePluginsFor = (
++  math: KatexPlugin | null,
++  fullLatex = false,
++  docMacros?: Readonly<Record<string, string>>,
++): NonNullable<MarkdownOptions["rehypePlugins"]> => {
+   if (!math) return NO_REHYPE_PLUGINS;
+-  if (katexPlugins?.plugin !== math) katexPlugins = { plugin: math, list: [math] };
++  const hasDocMacros = Boolean(docMacros && Object.keys(docMacros).length > 0);
++  if (hasDocMacros) {
++    const mergedMacros = fullLatex ? { ...FULL_LATEX_DEFAULT_MACROS, ...docMacros } : { ...docMacros };
++    return [[math, { ...KATEX_OPTIONS, macros: mergedMacros }]];
++  }
++  if (fullLatex) {
++    if (katexFullPlugins?.plugin !== math) {
++      katexFullPlugins = { plugin: math, list: [[math, { ...KATEX_OPTIONS, macros: { ...FULL_LATEX_DEFAULT_MACROS } }]] };
++    }
++    return katexFullPlugins.list;
++  }
++  if (katexPlugins?.plugin !== math) katexPlugins = { plugin: math, list: [[math, KATEX_OPTIONS]] };
+   return katexPlugins.list;
+ };
+ 
+@@ -847,11 +919,19 @@ const threadListId = (threads: object) => {
+   return id;
+ };
+ 
+-/** Test seam: drops every cached message. */
++/** Test seam: drops every cached rendered message tree (preserves normalizedCache for test assertions). */
+ export function clearChatMarkdownCache(): void {
+   markdownCache.clear();
+ }
+ 
++/** Reclaims all Markdown renderer memory caches (rendered trees, normalized sources, Mermaid SVGs, LaTeX audits). */
++export function evictChatMarkdownMemoryCaches(): void {
++  markdownCache.clear();
++  normalizedCache.clear();
++  mermaidCache.clear();
++  latexAuditCache.clear();
++}
++
+ interface MarkdownPart {
+   text: string;
+   source: string;
+@@ -874,31 +954,49 @@ function remarkLooseList() {
+ 
+ /** A finished message is one part. A streaming one is its blocks: the finished ones are parsed once and kept, and only
+  * the last is parsed again as text arrives. */
+-function markdownParts(text: string, streaming: boolean): MarkdownPart[] {
+-  if (!streaming) return [{ text, ...normalizeMessageMarkdown(text), finished: true }];
++function markdownParts(text: string, streaming: boolean, mathOptions: LatexNormalizeOptions = {}, cacheable = true): MarkdownPart[] {
++  if (!streaming) {
++    const normalized = cacheable
++      ? normalizeMessageMarkdown(text, !text.includes(MARKDOWN_IMAGE), mathOptions)
++      : normalizeMarkdown(text, !text.includes(MARKDOWN_IMAGE), mathOptions);
++    return [{ text, ...normalized, finished: true }];
++  }
+   const blocks = splitMarkdownBlocks(text) ?? [text];
+   const repair = !text.includes(MARKDOWN_IMAGE);
+   return blocks.map((block, index): MarkdownPart => {
+-    if (index < blocks.length - 1) return { text: block, ...normalizeMessageMarkdown(block, repair), finished: true, repair };
++    if (index < blocks.length - 1) {
++      const normalized = cacheable
++        ? normalizeMessageMarkdown(block, repair, mathOptions)
++        : normalizeMarkdown(block, repair, mathOptions);
++      return { text: block, ...normalized, finished: true, repair };
++    }
+     const fence = openFence(block);
+     const pieces = fence ? null : splitStreamPieces(block);
+     if (pieces) return { text: block, source: block, finished: false, pieces, repair };
+-    if (!fence) return { text: block, ...normalizeMarkdown(block, repair), finished: false };
++    if (!fence) return { text: block, ...normalizeMarkdown(block, repair, mathOptions), finished: false };
+     const [info = "", ...meta] = fence.info.split(/\s+/);
+     return { text: block, source: block, finished: false, fence: { ...parseFenceInfo(info, meta.join(" ")), code: fence.code } };
+   });
+ }
+ 
+-function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS, everyone = false, mentionPerson, delivered, originals }: {
++function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS, everyone = false, mentionPerson, delivered, originals, fullLatex = false, renderLatexFences = false, cacheable = true }: {
+   text: string; message?: MessageAttachmentContext;
+   mentionPeers?: readonly MentionPeer[]; everyone?: boolean; mentionPerson?: MentionPerson;
+   /** Delivered copies by file name, and the originals those copies came from (copy path -> original). */
+   delivered?: DeliveredFiles; originals?: DeliveredFiles;
++  /** Enable full-LaTeX rendering mode (relaxed `$ math $`, academic KaTeX macros, macro harvesting). */
++  fullLatex?: boolean;
++  /** Render ```latex and ```tex code blocks as display math (used in IDE Full-LaTeX mode). */
++  renderLatexFences?: boolean;
++  /** Whether to retain parsed React trees in the global chat cache (set false for ephemeral IDE previews). */
++  cacheable?: boolean;
+ }) {
+   // use() may be called conditionally: only a message that can hold a thread link subscribes to the thread list.
+   const { threads, currentBotId } = MAY_LINK_THREAD.test(text) ? use(ThreadRefsContext) : NO_THREAD_REFS;
+   const streaming = use(StreamingReplyContext);
+-  const parts = useMemo(() => markdownParts(text, streaming), [text, streaming]);
++  const mathOptions = useMemo<LatexNormalizeOptions>(() => ({ fullLatex, renderLatexFences }), [fullLatex, renderLatexFences]);
++  const docMacros = useMemo(() => extractDocumentLatexMacros(text), [text]);
++  const parts = useMemo(() => markdownParts(text, streaming, mathOptions, cacheable), [text, streaming, mathOptions, cacheable]);
+   // One answer for the whole text, as a finished message gets: a block alone may hold half of a pair.
+   const needsMath = useMemo(() => normalizedSourceHasMath(parts.length === 1 ? parts[0]!.source : parts.map((part) => part.source).join("")), [parts]);
+   const [katexReady, setKatexReady] = useState(() => katexPlugin !== null);
+@@ -921,17 +1019,18 @@ function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS,
+   const linksThreads = threads.length > 0;
+   const parse = (source: string, cacheKey: string | null, loose = false, joined?: () => ReactElement | null) => {
+     const mentions = source.includes("@");
+-    const variant = `${mathPlugin ? "math" : ""}\u0003${mentions ? `${peerSignature(mentionPeers)}\u0001${everyone ? 1 : 0}\u0001${mentionPerson?.profileName ?? ""}` : ""}\u0003${linksThreads ? `${threadListId(threads)}\u0001${currentBotId ?? ""}` : ""}`;
++    const mathVariant = mathPlugin ? `math${fullLatex ? "F" : ""}${renderLatexFences ? "L" : ""}` : "";
++    const variant = `${mathVariant}\u0003${mentions ? `${peerSignature(mentionPeers)}\u0001${everyone ? 1 : 0}\u0001${mentionPerson?.profileName ?? ""}` : ""}\u0003${linksThreads ? `${threadListId(threads)}\u0001${currentBotId ?? ""}` : ""}`;
+     // Markdown is a plain function of its options (no hooks), so its elements can be kept and drawn again.
+     const render = () => {
+       const remarkPlugins = [...BASE_REMARK_PLUGINS];
+       if (mentions) remarkPlugins.push([remarkMentions, { peers: mentionPeers, everyone, person: mentionPerson }]);
+       if (linksThreads) remarkPlugins.push(remarkThreadRefs(threads, currentBotId));
+       if (loose) remarkPlugins.push(remarkLooseList);
+-      return joined?.() ?? Markdown({ children: source, remarkPlugins, rehypePlugins: rehypePluginsFor(mathPlugin), urlTransform: chatUrlTransform, components: MARKDOWN_COMPONENTS });
++      return joined?.() ?? Markdown({ children: source, remarkPlugins, rehypePlugins: rehypePluginsFor(mathPlugin, fullLatex, docMacros), urlTransform: chatUrlTransform, components: MARKDOWN_COMPONENTS });
+     };
+-    // Streamed text grows each render; keeping its drawing would only fill the cache with prefixes.
+-    return cacheKey === null ? render() : markdownCache.render(cacheKey, variant, render);
++    // Streamed text grows each render and ephemeral IDE previews stay memo-bound without pinning global cache memory.
++    return !cacheable || cacheKey === null ? render() : markdownCache.render(cacheKey, variant, render);
+   };
+   const piece: ParsePiece = (source, cacheKey, loose) => parse(source, cacheKey, loose);
+   const itemScope: ItemScope = (nodes, index, open) => <StreamSourceContext key={index} value={open}>{nodes}</StreamSourceContext>;
+@@ -946,7 +1045,7 @@ function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS,
+     }
+     const joined = pieces && drawStreamPieces(pieces, true, piece, itemScope);
+     if (joined) return <StreamSourceContext value={null}><>{joined}</></StreamSourceContext>;
+-    const whole = pieces ? normalizeMarkdown(partText, repair).source : source;
++    const whole = pieces ? normalizeMarkdown(partText, repair, mathOptions).source : source;
+     return <StreamSourceContext value={whole}>{parse(whole, null)}</StreamSourceContext>;
+   };
+   // A message still streaming has no saved files to fetch yet.
+@@ -974,6 +1073,9 @@ export function samePeers(previous: readonly MentionPeer[], next: readonly Menti
+ 
+ export const ChatMarkdown = memo(ChatMarkdownComponent, (previous, next) => (
+   previous.text === next.text
++  && Boolean(previous.fullLatex) === Boolean(next.fullLatex)
++  && Boolean(previous.renderLatexFences) === Boolean(next.renderLatexFences)
++  && (previous.cacheable ?? true) === (next.cacheable ?? true)
+   && samePeers(previous.mentionPeers ?? NO_MENTION_PEERS, next.mentionPeers ?? NO_MENTION_PEERS)
+   && previous.everyone === next.everyone && sameMentionPerson(previous.mentionPerson, next.mentionPerson)
+   && previous.message?.threadId === next.message?.threadId
+diff --git a/src/components/CodeBlock.tsx b/src/components/CodeBlock.tsx
+index 60ac6be..6da3d02 100644
+--- a/src/components/CodeBlock.tsx
++++ b/src/components/CodeBlock.tsx
+@@ -1,5 +1,5 @@
+ // Security: Shiki's output is generator-escaped; nothing else reaches the DOM as HTML.
+-import { useEffect, useMemo, useRef, useState } from "react";
++import { memo, useEffect, useMemo, useRef, useState } from "react";
+ import type { HighlighterCore } from "shiki/core";
+ import { Check, Copy, Download, MoreHorizontal, WrapText, X } from "lucide-react";
+ 
+@@ -14,6 +14,9 @@ import { SidebarPopoverMenu, type SidebarMenuItem } from "./SidebarPopoverMenu";
+ const highlightCache = new Map<string, string>();
+ export const HIGHLIGHT_CACHE_MAX = 200;
+ export const HIGHLIGHT_CACHE_MAX_CHARS = 4 * 1024 * 1024;
++export function clearCodeHighlightCache(): void {
++  highlightCache.clear();
++}
+ function rememberHighlight(key: string, html: string) {
+   if (html.length > HIGHLIGHT_CACHE_MAX_CHARS) return;
+   highlightCache.set(key, html);
+@@ -162,6 +165,32 @@ async function highlightFence(code: string, lang: string): Promise<string> {
+ const highlightKey = (lang: string, code: string) => `${lang}:${codeHash(code)}`;
+ // Shiki tokenizes on the renderer's main thread: 100 KB of TypeScript took 1.1 s, 1 MB took 12 s.
+ export const HIGHLIGHT_MAX_CHARS = 100_000;
++const SHIKI_CHUNK_LINES = 60;
++const SHIKI_CHUNK_MIN_LINES = 120;
++
++/**
++ * Group long Shiki `<pre><code><span class="line">...</span></code></pre>` output into block chunks
++ * so Chromium can skip offscreen paint/layout via `content-visibility: auto` during vertical scrolling.
++ * Small or non-Shiki HTML is returned unchanged.
++ */
++export function chunkShikiHtml(html: string, linesPerChunk = SHIKI_CHUNK_LINES): string {
++  const codeStart = html.indexOf("<code>");
++  const codeEnd = codeStart >= 0 ? html.lastIndexOf("</code>") : -1;
++  if (codeStart < 0 || codeEnd <= codeStart) return html;
++  const inner = html.slice(codeStart + 6, codeEnd);
++  if (!inner.includes('<span class="line"')) return html;
++  const lines = inner.split('\n<span class="line"');
++  if (lines.length < SHIKI_CHUNK_MIN_LINES) return html;
++  const chunks: string[] = [];
++  for (let i = 0; i < lines.length; i += linesPerChunk) {
++    const slice = lines.slice(i, i + linesPerChunk);
++    const body = slice
++      .map((part, idx) => (i === 0 && idx === 0 ? part : `<span class="line"${part}`))
++      .join("\n");
++    chunks.push(`<span class="shiki-chunk">${body}</span>`);
++  }
++  return `${html.slice(0, codeStart + 6)}${chunks.join("")}${html.slice(codeEnd)}`;
++}
+ 
+ export interface CodeBlockProps {
+   code: string;
+@@ -169,6 +198,8 @@ export interface CodeBlockProps {
+   initialWrap?: boolean;
+   /** The fence is still being written: no colouring and no actions until it closes. */
+   open?: boolean;
++  /** Embedded inside an outer unified scroll container (e.g. IDE viewer): avoid nested horizontal scroller. */
++  embedded?: boolean;
+ }
+ 
+ const PLATE_BUTTON = "inline-flex size-7 touch:size-11 items-center justify-center rounded-full text-ink-secondary transition-colors hover:bg-ink/[0.06] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60";
+@@ -198,7 +229,7 @@ export function CodePlate({ copied, onCopy, copyLabel, items }: {
+   );
+ }
+ 
+-export function CodeBlock({ code, lang, initialWrap = false, open = false }: CodeBlockProps) {
++export const CodeBlock = memo(function CodeBlock({ code, lang, initialWrap = false, open = false, embedded = false }: CodeBlockProps) {
+   const simple = !useAdvancedMode();
+   const frame = useRef<HTMLDivElement>(null);
+   // A long chat can hold dozens of blocks: coloured ones are thousands of spans to style and lay out on every switch,
+@@ -221,14 +252,27 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
+     const cached = highlightCache.get(key);
+     if (cached) return setHtml(cached);
+     let alive = true;
+-    highlightFence(code, lang || "text")
+-      .then((out) => {
+-        if (!alive) return;
+-        rememberHighlight(key, out);
+-        setHtml(out);
+-      })
+-      .catch(() => {
+-      });
++    const run = () => {
++      if (!alive) return;
++      highlightFence(code, lang || "text")
++        .then((out) => {
++          if (!alive) return;
++          const prepared = chunkShikiHtml(out);
++          rememberHighlight(key, prepared);
++          setHtml(prepared);
++        })
++        .catch(() => {
++        });
++    };
++    const ric = typeof window !== "undefined" ? (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void }) : undefined;
++    if (ric?.requestIdleCallback) {
++      const idleId = ric.requestIdleCallback(run, { timeout: 120 });
++      return () => {
++        alive = false;
++        ric.cancelIdleCallback?.(idleId);
++      };
++    }
++    run();
+     return () => {
+       alive = false;
+     };
+@@ -245,18 +289,25 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
+     <div
+       className={cn(`text-[13px] [&_pre]:!bg-transparent [&_pre]:m-0 ${pad}`, wrapLines
+         ? "whitespace-pre-wrap break-words overflow-x-hidden [&_pre]:!whitespace-pre-wrap [&_pre]:!break-words [&_code]:!whitespace-pre-wrap [&_code]:!break-words"
+-        : "overflow-x-auto")}
++        : embedded ? "w-max min-w-full" : "overflow-x-auto")}
+       dangerouslySetInnerHTML={markup}
+     />
+   ) : (
+-    <pre className={cn(`text-[13px] ${pad.replaceAll("[&_pre]:", "")}`, plainInk, wrapLines ? "whitespace-pre-wrap break-words overflow-x-hidden" : "overflow-x-auto")}>
++    <pre className={cn(`text-[13px] ${pad.replaceAll("[&_pre]:", "")}`, plainInk, wrapLines ? "whitespace-pre-wrap break-words overflow-x-hidden" : embedded ? "w-max min-w-full" : "overflow-x-auto")}>
+       {code}
+     </pre>
+   );
+ 
+   if (simple) {
+     return (
+-      <div ref={frame} dir="ltr" data-look="code-block" className="chat-code-block group/code relative my-2.5 overflow-hidden rounded-xl bg-ink/[0.04]">
++      <div
++        ref={frame}
++        dir="ltr"
++        data-look="code-block"
++        className={embedded
++          ? "chat-code-block group/code relative my-2.5 rounded-xl bg-ink/[0.04]"
++          : "chat-code-block group/code relative my-2.5 overflow-hidden rounded-xl bg-ink/[0.04]"}
++      >
+         {!open && <CodePlate copied={copied} onCopy={copy} copyLabel={t("code.copyTitle")} items={[
+           { key: "wrap", label: t("code.wrapLines"), icon: <WrapText size={14} aria-hidden="true" />, active: wrapLines, onSelect: () => setWrapLines((wrap) => !wrap) },
+           { key: "save", label: t("code.saveAsFile"), icon: <Download size={14} aria-hidden="true" />, onSelect: download },
+@@ -268,7 +319,14 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
+   }
+ 
+   return (
+-    <div ref={frame} dir="ltr" data-look="code-block" className="chat-code-block my-2 overflow-hidden rounded-lg border border-hairline/40 bg-inset">
++    <div
++      ref={frame}
++      dir="ltr"
++      data-look="code-block"
++      className={embedded
++        ? "chat-code-block my-2 rounded-lg border border-hairline/40 bg-inset"
++        : "chat-code-block my-2 overflow-hidden rounded-lg border border-hairline/40 bg-inset"}
++    >
+       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline/30 bg-raised/30 px-3 py-1.5 text-xs">
+         <div className="flex min-w-0 flex-1 items-center gap-2">
+           <span title={displayLanguage} className="min-w-0 truncate rounded border border-hairline/40 bg-raised px-1.5 py-0.5 text-[11px] font-medium tracking-wide text-ink select-none">
+@@ -326,4 +384,4 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
+       {body("leading-relaxed [&_pre]:p-3", "text-ink")}
+     </div>
+   );
+-}
++});
+diff --git a/src/components/HtmlFilePreview.tsx b/src/components/HtmlFilePreview.tsx
+index d9cefd4..02195e4 100644
+--- a/src/components/HtmlFilePreview.tsx
++++ b/src/components/HtmlFilePreview.tsx
+@@ -8,6 +8,8 @@ import { cn } from "@/lib/cn";
+ import { useFileBesideChat, type FilePreview } from "@/lib/file-preview";
+ import { t } from "@/lib/i18n";
+ import { tableDelimiter } from "@/lib/table-data";
++import { explorerText } from "@/lib/workspace-explorer";
++import { preferredExplorerPath, useOpenInWorkspaceExplorer } from "@/lib/workspace-explorer-open";
+ import { PREVIEW_MAX_BYTES } from "../../shared/upload-limits";
+ 
+ /** Security: the frame may draw what the file carries inline, and fetch nothing at all. */
+@@ -51,12 +53,24 @@ export function htmlBrowserBridge(): ((source: string, name: string) => Promise<
+   return ogb?.remoteClient?.active ? undefined : ogb?.openHtmlInBrowser;
+ }
+ 
+-/** The preview for an HTML or Markdown file in a message, opened by the eye button or by the file's name: beside the chat
+- * when the window has room for it, else in a dialog. */
+-export function useHtmlPreview(path: string, name: string, message?: MessageAttachmentContext, shownPath = path) {
++/** Opens local files directly in the right-sidebar WorkspaceExplorer when available; falls back to the legacy preview
++ * in rooms, remote clients, uploaded-only copies, or standalone tests without a bot store. */
++export function useHtmlPreview(path: string, name: string, message?: MessageAttachmentContext, shownPath = path, source?: string) {
+   const [open, setOpen] = useState(false);
+   const opener = useRef<HTMLElement | null>(null);
+   const beside = useFileBesideChat();
++  const explorer = useOpenInWorkspaceExplorer();
++  const explorerTarget = message !== undefined ? preferredExplorerPath(path, shownPath, source) : null;
++  if (explorerTarget && explorer.canOpen(explorerTarget, name)) {
++    return {
++      opens: true,
++      label: explorerText(`在右侧栏打开 ${name}`, `Open ${name} in Files`),
++      show: () => {
++        explorer.open(explorerTarget, name);
++      },
++      dialog: null,
++    };
++  }
+   const kind = message === undefined ? null
+     : isHtmlFile(name) || isHtmlFile(path) ? "html"
+       : isMarkdownFile(name) || isMarkdownFile(path) ? "markdown" : null;
+diff --git a/src/components/TableFilePreview.tsx b/src/components/TableFilePreview.tsx
+index ea34cb6..72e6d43 100644
+--- a/src/components/TableFilePreview.tsx
++++ b/src/components/TableFilePreview.tsx
+@@ -5,6 +5,8 @@ import { OutsideWorkspacePreview, refusedAsOutsideWorkspace } from "./OutsideWor
+ import { RichTable, TableDialog } from "./RichTable";
+ import { useFileBesideChat } from "@/lib/file-preview";
+ import { TABLE_FILE_MAX_BYTES, tableDelimiter, type TextTable } from "@/lib/table-data";
++import { explorerText } from "@/lib/workspace-explorer";
++import { preferredExplorerPath, useOpenInWorkspaceExplorer } from "@/lib/workspace-explorer-open";
+ import { t } from "@/lib/i18n";
+ 
+ /** A preview limit, not a download limit: chunked responses are bounded too. Text that is not UTF-8 is refused, unless
+@@ -41,14 +43,19 @@ export function TableFileButton({ path, shownPath, name, message }: { path: stri
+   const [open, setOpen] = useState(false);
+   const trigger = useRef<HTMLButtonElement>(null);
+   const beside = useFileBesideChat();
++  const explorer = useOpenInWorkspaceExplorer();
+   const delimiter = tableDelimiter(name) ?? tableDelimiter(path);
+   if (!delimiter) return null;
++  const explorerTarget = preferredExplorerPath(path, shownPath);
++  const opensInExplorer = Boolean(explorerTarget && explorer.canOpen(explorerTarget, name));
++  const label = opensInExplorer ? explorerText(`在右侧栏打开 ${name}`, `Open ${name} in Files`) : t("table.preview", { name });
+   const show = () => {
++    if (opensInExplorer && explorerTarget && explorer.open(explorerTarget, name)) return;
+     if (!beside({ kind: "table", path, shownPath, name, message, opener: trigger.current })) setOpen(true);
+   };
+   return <>
+-    <button ref={trigger} type="button" className="table-action" title={t("table.preview", { name })} aria-label={t("table.preview", { name })} onClick={show}><Table2 size={14} /></button>
+-    {open && <TableDialog title={name} returnFocus={trigger.current} onClose={() => setOpen(false)}><TableFileContent key={`${message.threadId}:${message.messageId}:${path}`} path={path} shownPath={shownPath} name={name} message={message} delimiter={delimiter} /></TableDialog>}
++    <button ref={trigger} type="button" className="table-action" title={label} aria-label={label} onClick={show}><Table2 size={14} /></button>
++    {!opensInExplorer && open && <TableDialog title={name} returnFocus={trigger.current} onClose={() => setOpen(false)}><TableFileContent key={`${message.threadId}:${message.messageId}:${path}`} path={path} shownPath={shownPath} name={name} message={message} delimiter={delimiter} /></TableDialog>}
+   </>;
+ }
+ 
+diff --git a/src/lib/latex-markdown.ts b/src/lib/latex-markdown.ts
+new file mode 100644
+index 0000000..1249232
+--- /dev/null
++++ b/src/lib/latex-markdown.ts
+@@ -0,0 +1,863 @@
++/**
++ * Single-pass, lexer-based LaTeX/Markdown normalizer, KaTeX macro harvester, and formula integrity auditor.
++ *
++ * Designed to guarantee full, desync-free rendering of mathematical Markdown documents (including nested
++ * list-indented `$$...$$`, blockquotes, GFM tables containing `|` / `\|` inside formulas, bare AMS/LaTeX
++ * environments, `\newcommand` / `\DeclareMathOperator` macros, and `\( ... \)` / `\[ ... \]` delimiters).
++ */
++import { fromMarkdown, type Options as MarkdownParseOptions } from "mdast-util-from-markdown";
++
++export interface LatexNormalizeOptions {
++  /** Enable full-LaTeX tolerance (spaced inline `$ x $`, macro harvesting, extra environments). */
++  fullLatex?: boolean;
++  /** Also render fenced ```tex / ```latex blocks as display math (used when explicitly enabled in Full-LaTeX mode). */
++  renderLatexFences?: boolean;
++}
++
++export interface LatexFormulaIssue {
++  line: number;
++  kind: "katex-error" | "unrendered-delimiter";
++  display: boolean;
++  source: string;
++  message: string;
++}
++
++export interface LatexAuditReport {
++  totalFormulas: number;
++  displayCount: number;
++  inlineCount: number;
++  macroCount: number;
++  issues: LatexFormulaIssue[];
++}
++
++export interface ExtractedMathFormula {
++  display: boolean;
++  source: string;
++  line: number;
++}
++
++/** Standard academic / category-theory KaTeX fallback macros that do not collide with KaTeX built-ins. */
++export const FULL_LATEX_DEFAULT_MACROS: Readonly<Record<string, string>> = Object.freeze({
++  "\\defeq": "\\coloneqq",
++  "\\eqdef": "\\eqqcolon",
++  "\\bm": "\\boldsymbol",
++  "\\mathbbm": "\\mathbb",
++  "\\coker": "\\operatorname{coker}",
++  "\\id": "\\operatorname{id}",
++  "\\im": "\\operatorname{im}",
++  "\\Hom": "\\operatorname{Hom}",
++  "\\End": "\\operatorname{End}",
++  "\\Aut": "\\operatorname{Aut}",
++  "\\Obj": "\\operatorname{Obj}",
++  "\\Mor": "\\operatorname{Mor}",
++  "\\Spec": "\\operatorname{Spec}",
++  "\\Proj": "\\operatorname{Proj}",
++  "\\Supp": "\\operatorname{Supp}",
++  "\\supp": "\\operatorname{supp}",
++  "\\sgn": "\\operatorname{sgn}",
++  "\\tr": "\\operatorname{tr}",
++  "\\Tr": "\\operatorname{Tr}",
++  "\\rank": "\\operatorname{rank}",
++  "\\diag": "\\operatorname{diag}",
++  "\\llbracket": "[\\![",
++  "\\rrbracket": "]\\!]",
++});
++
++const BARE_DISPLAY_ENVS = new Set([
++  "align",
++  "align*",
++  "aligned",
++  "equation",
++  "equation*",
++  "gather",
++  "gather*",
++  "gathered",
++  "multline",
++  "multline*",
++  "split",
++  "cases",
++  "dcases",
++  "rcases",
++  "eqnarray",
++  "eqnarray*",
++  "flalign",
++  "flalign*",
++  "alignat",
++  "alignat*",
++  "subequations",
++  "CD",
++  "pmatrix",
++  "bmatrix",
++  "Bmatrix",
++  "vmatrix",
++  "Vmatrix",
++  "matrix",
++  "array",
++]);
++
++const CODE_SENTINEL_PREFIX = "\u0000OMB_CODE_";
++const CURRENCY_PREFIX_RE = /^(?:R|US|AU|A|CA|C|NZ|HK|SG|S|MX|NT|BZ|Z)$/;
++const LETTER_OR_DIGIT_RE = /[\p{L}\p{N}$]/u;
++const MATH_SIGNAL_RE = /\\[a-zA-Z]+|[_^=<>±×÷∑∫∈∉⊂⊆∪∩∀∃→↔⇒⇔≠≤≥≈≡∞⊗⊕∘·]|^[A-Za-z][A-Za-z0-9()+\-*/.,|']{0,18}$/;
++
++/** Harvests document-defined `\newcommand`, `\renewcommand`, and `\DeclareMathOperator` into KaTeX macros. */
++export function extractDocumentLatexMacros(text: string): Record<string, string> {
++  if (!text.includes("\\newcommand") && !text.includes("\\renewcommand") && !text.includes("\\DeclareMathOperator")) {
++    return {};
++  }
++  const macros: Record<string, string> = {};
++  let count = 0;
++  const maxMacros = 100;
++
++  // \DeclareMathOperator*{\colim}{colim} or \DeclareMathOperator{\Hom}{Hom}
++  const opRe = /\\DeclareMathOperator(\*?)\s*\{(\\[A-Za-z]+)\}\s*\{([^{}]{1,80})\}/g;
++  for (const m of text.matchAll(opRe)) {
++    if (count >= maxMacros) break;
++    const star = m[1] === "*" ? "*" : "";
++    const name = m[2]!;
++    const body = m[3]!.trim();
++    if (body) {
++      macros[name] = `\\operatorname${star}{${body}}`;
++      count += 1;
++    }
++  }
++
++  // \newcommand{\foo}[1]{...} or \renewcommand{\foo}{...}
++  const cmdStartRe = /\\(?:re)?newcommand\*?\s*\{(\\[A-Za-z]+)\}(?:\s*\[(\d)\])?\s*\{/g;
++  for (const m of text.matchAll(cmdStartRe)) {
++    if (count >= maxMacros) break;
++    const name = m[1]!;
++    const openBrace = (m.index ?? 0) + m[0].length - 1;
++    const closeBrace = findBalancedBrace(text, openBrace);
++    if (closeBrace < 0) continue;
++    const body = text.slice(openBrace + 1, closeBrace).trim();
++    if (!body || body.includes(name)) continue;
++    macros[name] = body;
++    count += 1;
++  }
++  return macros;
++}
++
++function findBalancedBrace(text: string, openIndex: number): number {
++  let depth = 0;
++  for (let i = openIndex; i < text.length; i += 1) {
++    const ch = text[i]!;
++    if (ch === "\\") {
++      i += 1;
++      continue;
++    }
++    if (ch === "{") depth += 1;
++    else if (ch === "}") {
++      depth -= 1;
++      if (depth === 0) return i;
++    }
++  }
++  return -1;
++}
++
++function stripMacroDeclarations(math: string): string {
++  let out = math;
++  if (out.includes("\\DeclareMathOperator")) {
++    out = out.replace(/\\DeclareMathOperator\*?\s*\{\\[A-Za-z]+\}\s*\{[^{}]{1,80}\}/g, "");
++  }
++  if (out.includes("\\newcommand") || out.includes("\\renewcommand")) {
++    const cmdRe = /\\(?:re)?newcommand\*?\s*\{\\[A-Za-z]+\}(?:\s*\[\d\])?\s*\{/g;
++    let result = "";
++    let last = 0;
++    for (const m of out.matchAll(cmdRe)) {
++      const start = m.index ?? 0;
++      if (start < last) continue;
++      const openBrace = start + m[0].length - 1;
++      const closeBrace = findBalancedBrace(out, openBrace);
++      if (closeBrace < 0) continue;
++      result += out.slice(last, start);
++      last = closeBrace + 1;
++    }
++    if (last > 0) out = result + out.slice(last);
++  }
++  return out;
++}
++
++/** Rewrites KaTeX-hostile LaTeX environments and preamble-only macro declarations into KaTeX-safe equivalents. */
++export function normalizeLatexEnvCompat(math: string): string {
++  let out = stripMacroDeclarations(math);
++  if (out.includes("\\begin{subequations}")) {
++    out = out.replace(/\\begin\{subequations\}\s*/g, "").replace(/\s*\\end\{subequations\}/g, "");
++  }
++  if (out.includes("\\begin{eqnarray")) {
++    out = out
++      .replace(/\\begin\{eqnarray\*?\}/g, "\\begin{aligned}")
++      .replace(/\\end\{eqnarray\*?\}/g, "\\end{aligned}")
++      .replace(/&\s*=\s*&/g, "&=");
++  }
++  if (out.includes("\\begin{multline")) {
++    out = out
++      .replace(/\\begin\{multline\*?\}/g, "\\begin{gathered}")
++      .replace(/\\end\{multline\*?\}/g, "\\end{gathered}");
++  }
++  if (out.includes("\\begin{flalign")) {
++    out = out
++      .replace(/\\begin\{flalign\*?\}/g, "\\begin{aligned}")
++      .replace(/\\end\{flalign\*?\}/g, "\\end{aligned}");
++  }
++  return out;
++}
++
++/**
++ * Escapes `|` and `\|` inside math spans that appear inside a GFM table row so the GFM table parser
++ * never splits a formula cell on `|` and never strips `\` from `\|` (turning norm `\|E\|` into `|E|`).
++ * Preserves column-spec pipes inside `\begin{array}{c|c}`.
++ */
++export function escapeMathForGfmTable(math: string): string {
++  if (!math.includes("|")) return math;
++  let out = "";
++  let i = 0;
++  while (i < math.length) {
++    if (math.startsWith("\\begin{array}", i)) {
++      const specStart = math.indexOf("{", i + "\\begin{array}".length);
++      if (specStart >= 0 && specStart <= i + "\\begin{array}".length + 2) {
++        const specEnd = findBalancedBrace(math, specStart);
++        if (specEnd > specStart) {
++          out += math.slice(i, specEnd + 1);
++          i = specEnd + 1;
++          continue;
++        }
++      }
++    }
++    if (math[i] === "\\" && math[i + 1] === "|") {
++      const next = math[i + 2] ?? "";
++      out += /[A-Za-z]/.test(next) ? "\\Vert " : "\\Vert";
++      i += 2;
++      continue;
++    }
++    if (math[i] === "\\" && i + 1 < math.length) {
++      out += math.slice(i, i + 2);
++      i += 2;
++      continue;
++    }
++    if (math[i] === "|") {
++      const next = math[i + 1] ?? "";
++      out += /[A-Za-z]/.test(next) ? "\\vert " : "\\vert";
++      i += 1;
++      continue;
++    }
++    out += math[i]!;
++    i += 1;
++  }
++  return out;
++}
++
++interface LineContext {
++  blockquote: string;
++  indent: string;
++  onlyPrefix: boolean;
++  inTableRow: boolean;
++}
++
++function getLineContext(src: string, offset: number): LineContext {
++  const lineStart = src.lastIndexOf("\n", Math.max(0, offset - 1)) + 1;
++  const before = src.slice(lineStart, offset);
++  const bq = before.match(/^[ \t]*(?:>[ \t]*)+/)?.[0] ?? "";
++  const afterBq = before.slice(bq.length);
++  const indent = /^[ \t]*$/.test(afterBq) ? afterBq : "";
++  const onlyPrefix = /^[ \t]*$/.test(afterBq);
++  const inTableRow = /^[ \t]*(?:>[ \t]*)*\|/.test(before);
++  return { blockquote: bq, indent, onlyPrefix, inTableRow };
++}
++
++function formatDisplayBlock(
++  rawMath: string,
++  ctx: LineContext,
++  hasTrailingOnSameLine: boolean,
++): string {
++  const compat = normalizeLatexEnvCompat(rawMath);
++  const trimmed = compat.trim();
++  if (!trimmed) return "";
++  if (ctx.inTableRow && !trimmed.includes("\n")) {
++    return `$\\displaystyle ${escapeMathForGfmTable(trimmed)}$`;
++  }
++  const linePrefix = ctx.blockquote || (ctx.onlyPrefix ? ctx.indent : "");
++  const leading = ctx.onlyPrefix ? "" : `\n${ctx.blockquote}`;
++  const trailing = hasTrailingOnSameLine ? `\n${linePrefix}` : "";
++  const bodyLines = trimmed.split("\n").map((line) => {
++    if (!linePrefix) return line;
++    if (ctx.blockquote) {
++      const stripped = line.replace(/^[ \t]*(?:>[ \t]*)+/, "");
++      return `${ctx.blockquote}${stripped}`;
++    }
++    return line.startsWith(linePrefix) ? line : `${linePrefix}${line.trimStart()}`;
++  });
++  return `${leading}$$\n${bodyLines.join("\n")}\n${linePrefix}$$${trailing}`;
++}
++
++function isSentinelAt(src: string, index: number): number {
++  if (!src.startsWith(CODE_SENTINEL_PREFIX, index)) return -1;
++  const end = src.indexOf("\u0000", index + CODE_SENTINEL_PREFIX.length);
++  return end > index ? end + 1 : -1;
++}
++
++function isCurrencyDollarAt(src: string, dollarIndex: number): boolean {
++  const next = src[dollarIndex + 1] ?? "";
++  if (!/[ \t\u00a0]?\d/.test(src.slice(dollarIndex + 1, dollarIndex + 3))) return false;
++  // Look back up to 2 chars for known currency prefix like US$, R$, AU$, HK$, etc.
++  for (const len of [2, 1]) {
++    const start = dollarIndex - len;
++    if (start < 0) continue;
++    const prefix = src.slice(start, dollarIndex);
++    if (!CURRENCY_PREFIX_RE.test(prefix)) continue;
++    const beforePrefix = start > 0 ? src[start - 1]! : "";
++    if (beforePrefix && LETTER_OR_DIGIT_RE.test(beforePrefix)) continue;
++    // Distinguish `A$1$` (math) from `A$100` (currency): if a single-letter prefix is followed immediately
++    // by a short closing `$` on the same line (e.g. `A$1$`), it is math rather than currency.
++    if (len === 1 && /\d/.test(next)) {
++      const close = src.indexOf("$", dollarIndex + 1);
++      const nl = src.indexOf("\n", dollarIndex + 1);
++      if (close > dollarIndex + 1 && (nl < 0 || close < nl) && close - dollarIndex <= 12) {
++        const between = src.slice(dollarIndex + 1, close);
++        if (!/\s/.test(between) && !/^\d[\d,.]*$/.test(between)) return false;
++        if (between.length <= 3 && /^\d+$/.test(between)) return false;
++      }
++    }
++    return true;
++  }
++  return false;
++}
++
++function findMatchingBeginEnd(src: string, start: number, envName: string): number {
++  const openTag = `\\begin{${envName}}`;
++  const closeTag = `\\end{${envName}}`;
++  let depth = 1;
++  let i = start + openTag.length;
++  while (i < src.length) {
++    const sentinelEnd = isSentinelAt(src, i);
++    if (sentinelEnd > 0) {
++      i = sentinelEnd;
++      continue;
++    }
++    if (src.startsWith(openTag, i)) {
++      depth += 1;
++      i += openTag.length;
++      continue;
++    }
++    if (src.startsWith(closeTag, i)) {
++      depth -= 1;
++      i += closeTag.length;
++      if (depth === 0) return i;
++      continue;
++    }
++    i += 1;
++  }
++  return -1;
++}
++
++function findClosingInlineDollar(
++  src: string,
++  openIndex: number,
++  fullLatex: boolean,
++): { closeIndex: number; trimInner: boolean } | null {
++  const afterOpen = src[openIndex + 1] ?? "";
++  if (!afterOpen || afterOpen === "\n" || afterOpen === "\r") return null;
++  const openHasSpace = afterOpen === " " || afterOpen === "\t";
++  if (openHasSpace && !fullLatex) return null;
++
++  let i = openIndex + 1;
++  while (i < src.length) {
++    const sentinelEnd = isSentinelAt(src, i);
++    if (sentinelEnd > 0) return null;
++    const ch = src[i]!;
++    if (ch === "\\") {
++      i += 2;
++      continue;
++    }
++    if (ch === "\n") {
++      // Never cross a blank line; in spaced fullLatex mode stay on one line.
++      if (openHasSpace) return null;
++      if (/^\r?\n[ \t]*\r?\n/.test(src.slice(i))) return null;
++      i += 1;
++      continue;
++    }
++    if (ch === "$") {
++      // Do not close single `$` on a `$$` fence.
++      if (src[i + 1] === "$") return null;
++      const beforeClose = src[i - 1] ?? "";
++      const afterClose = src[i + 1] ?? "";
++      const closeHasSpace = beforeClose === " " || beforeClose === "\t";
++      const digitAfter = /\d/.test(afterClose);
++      if (!openHasSpace && !closeHasSpace && !digitAfter) {
++        return { closeIndex: i, trimInner: false };
++      }
++      if (fullLatex && !digitAfter && (openHasSpace || closeHasSpace)) {
++        const inner = src.slice(openIndex + 1, i).trim();
++        if (inner.length > 0 && inner.length <= 240 && !inner.includes("\n") && !/^\d[\d,.]*$/.test(inner) && MATH_SIGNAL_RE.test(inner)) {
++          return { closeIndex: i, trimInner: true };
++        }
++      }
++      return null;
++    }
++    i += 1;
++  }
++  return null;
++}
++
++/**
++ * Single-pass left-to-right math delimiter normalizer over text whose code/link spans have already
++ * been replaced by `\u0000OMB_CODE_N\u0000` sentinels.
++ */
++export function scanAndNormalizeMath(
++  src: string,
++  options: LatexNormalizeOptions = {},
++): string {
++  const fullLatex = Boolean(options.fullLatex);
++  let out = "";
++  let i = 0;
++
++  while (i < src.length) {
++    // 1. Skip protected code/link/image sentinel atomically
++    const sentinelEnd = isSentinelAt(src, i);
++    if (sentinelEnd > 0) {
++      out += src.slice(i, sentinelEnd);
++      i = sentinelEnd;
++      continue;
++    }
++
++    const ch = src[i]!;
++
++    // 2. Backslash sequences: \[...\], \(...\), bare \begin{env}...\end{env}, or escaped char
++    if (ch === "\\") {
++      const next = src[i + 1];
++      if (next === "[") {
++        let close = -1;
++        let j = i + 2;
++        while (j < src.length) {
++          const sEnd = isSentinelAt(src, j);
++          if (sEnd > 0) {
++            j = sEnd;
++            continue;
++          }
++          if (src[j] === "\\" && src[j + 1] === "]") {
++            close = j;
++            break;
++          }
++          if (src[j] === "\\" && src[j + 1] === "\\") {
++            j += 2;
++            continue;
++          }
++          j += 1;
++        }
++        if (close >= 0) {
++          const ctx = getLineContext(src, i);
++          const restOfLine = src.slice(close + 2, src.indexOf("\n", close + 2) < 0 ? src.length : src.indexOf("\n", close + 2));
++          const hasTrailing = /\S/.test(restOfLine);
++          out += formatDisplayBlock(src.slice(i + 2, close), ctx, hasTrailing);
++          i = close + 2;
++          continue;
++        }
++      }
++
++      if (next === "(") {
++        let close = -1;
++        let j = i + 2;
++        while (j < src.length) {
++          const sEnd = isSentinelAt(src, j);
++          if (sEnd > 0) {
++            j = sEnd;
++            continue;
++          }
++          if (src[j] === "\\" && src[j + 1] === ")") {
++            close = j;
++            break;
++          }
++          if (src[j] === "\\" && src[j + 1] === "\\") {
++            j += 2;
++            continue;
++          }
++          j += 1;
++        }
++        if (close >= 0) {
++          const ctx = getLineContext(src, i);
++          let body = normalizeLatexEnvCompat(src.slice(i + 2, close).trim());
++          if (ctx.inTableRow) body = escapeMathForGfmTable(body);
++          out += `$${body}$`;
++          i = close + 2;
++          continue;
++        }
++      }
++
++      if (src.startsWith("\\begin{", i)) {
++        const endBrace = src.indexOf("}", i + 7);
++        if (endBrace > i + 7 && endBrace - (i + 7) <= 24) {
++          const envName = src.slice(i + 7, endBrace);
++          if (BARE_DISPLAY_ENVS.has(envName)) {
++            const matchEnd = findMatchingBeginEnd(src, i, envName);
++            if (matchEnd > 0) {
++              const ctx = getLineContext(src, i);
++              const nlAfter = src.indexOf("\n", matchEnd);
++              const restOfLine = src.slice(matchEnd, nlAfter < 0 ? src.length : nlAfter);
++              const hasTrailing = /\S/.test(restOfLine);
++              out += formatDisplayBlock(src.slice(i, matchEnd), ctx, hasTrailing);
++              i = matchEnd;
++              continue;
++            }
++          }
++        }
++      }
++
++      // Any other escaped character (including \$ or \\) is emitted verbatim
++      if (next !== undefined) {
++        out += src.slice(i, i + 2);
++        i += 2;
++        continue;
++      }
++      out += ch;
++      i += 1;
++      continue;
++    }
++
++    // 3. Display math `$$ ... $$` (atomic forward scan — closing `$$` is NEVER re-scanned as an opener)
++    if (ch === "$" && src[i + 1] === "$") {
++      let close = -1;
++      let j = i + 2;
++      while (j < src.length) {
++        const sEnd = isSentinelAt(src, j);
++        if (sEnd > 0) {
++          j = sEnd;
++          continue;
++        }
++        if (src[j] === "\\") {
++          j += 2;
++          continue;
++        }
++        if (src[j] === "$" && src[j + 1] === "$") {
++          close = j;
++          break;
++        }
++        j += 1;
++      }
++      if (close >= 0) {
++        const ctx = getLineContext(src, i);
++        const nlAfter = src.indexOf("\n", close + 2);
++        const restOfLine = src.slice(close + 2, nlAfter < 0 ? src.length : nlAfter);
++        const hasTrailing = /\S/.test(restOfLine);
++        out += formatDisplayBlock(src.slice(i + 2, close), ctx, hasTrailing);
++        i = close + 2;
++        continue;
++      }
++      // Unclosed `$$`: escape both so remark-math doesn't swallow the rest of the document
++      out += "\\$\\$";
++      i += 2;
++      continue;
++    }
++
++    // 4. Inline math `$ ... $` vs literal currency `$`
++    if (ch === "$") {
++      if (isCurrencyDollarAt(src, i)) {
++        out += "\\$";
++        i += 1;
++        continue;
++      }
++      const match = findClosingInlineDollar(src, i, fullLatex);
++      if (match) {
++        const ctx = getLineContext(src, i);
++        const rawInner = src.slice(i + 1, match.closeIndex);
++        let inner = normalizeLatexEnvCompat(match.trimInner ? rawInner.trim() : rawInner);
++        if (ctx.inTableRow) inner = escapeMathForGfmTable(inner);
++        out += `$${inner}$`;
++        i = match.closeIndex + 1;
++        continue;
++      }
++      out += "\\$";
++      i += 1;
++      continue;
++    }
++
++    out += ch;
++    i += 1;
++  }
++
++  return out;
++}
++
++/**
++ * Full AST-aware Markdown math normalizer: protects code blocks, inline code, links, definitions, and images,
++ * converts ```math (and optionally ```tex / ```latex) fences to display math, then runs the single-pass scanner.
++ */
++export function normalizeMarkdownLatex(
++  input: string,
++  parseOptions: MarkdownParseOptions,
++  options: LatexNormalizeOptions = {},
++  imageOffsets?: Map<number, number>,
++): string {
++  let text = input;
++  const protectedCode: Array<{ value: string; sourceOffset: number }> = [];
++  const protect = (value: string, sourceOffset: number): string => {
++    const token = `${CODE_SENTINEL_PREFIX}${protectedCode.length}\u0000`;
++    protectedCode.push({ value, sourceOffset });
++    return token;
++  };
++  const spans: Array<{ start: number; end: number; mathFence?: string }> = [];
++  const imageStarts: number[] = [];
++
++  const visit = (
++    node: {
++      type: string;
++      lang?: string | null;
++      value?: string;
++      children?: any[];
++      position?: { start: { offset?: number }; end: { offset?: number } };
++    },
++    protectedParent = false,
++  ) => {
++    const start = node.position?.start.offset;
++    const end = node.position?.end.offset;
++    const image = node.type === "image" || node.type === "imageReference";
++    if (image && start !== undefined) imageStarts.push(start);
++    const labelEnd = node.type === "link" && start !== undefined && text[start] === "["
++      ? node.children?.at(-1)?.position?.end.offset
++      : undefined;
++    const langLower = node.type === "code" && typeof node.lang === "string" ? node.lang.trim().toLowerCase() : "";
++    const isMathFence = langLower === "math" || (Boolean(options.renderLatexFences) && (langLower === "latex" || langLower === "tex"));
++    const protectedNode =
++      node.type === "code"
++      || node.type === "inlineCode"
++      || node.type === "definition"
++      || node.type === "linkReference"
++      || node.type === "link"
++      || (imageOffsets !== undefined && image);
++    if (!protectedParent && protectedNode && start !== undefined && end !== undefined) {
++      spans.push(isMathFence ? { start, end, mathFence: node.value ?? "" } : { start: labelEnd ?? start, end });
++    }
++    node.children?.forEach((child) => visit(child, protectedParent || (protectedNode && labelEnd === undefined)));
++  };
++
++  visit(fromMarkdown(text, parseOptions));
++
++  for (const { start, end, mathFence } of spans.sort((a, b) => b.start - a.start)) {
++    if (mathFence !== undefined) {
++      const ctx = getLineContext(text, start);
++      const rendered = formatDisplayBlock(mathFence, { ...ctx, inTableRow: false }, false);
++      text = text.slice(0, start) + rendered + text.slice(end);
++    } else {
++      text = text.slice(0, start) + protect(text.slice(start, end), start) + text.slice(end);
++    }
++  }
++
++  let normalized = scanAndNormalizeMath(text, options);
++
++  let shift = 0;
++  // oxlint-disable-next-line no-control-regex -- restore opaque code and image sentinels
++  normalized = normalized.replace(/\u0000OMB_CODE_(\d+)\u0000/g, (token, index: string, at: number) => {
++    const part = protectedCode[Number(index)];
++    if (!part) return token;
++    const { value, sourceOffset } = part;
++    for (const imageOffset of imageStarts) {
++      if (imageOffset >= sourceOffset && imageOffset < sourceOffset + value.length) {
++        imageOffsets?.set(at + shift + imageOffset - sourceOffset, imageOffset);
++      }
++    }
++    shift += value.length - token.length;
++    return value;
++  });
++
++  return normalized;
++}
++
++/** Extracts all normalized display & inline math spans with 1-based line numbers for formula auditing. */
++export function extractNormalizedFormulas(normalized: string): ExtractedMathFormula[] {
++  const formulas: ExtractedMathFormula[] = [];
++  let line = 1;
++  let i = 0;
++  let inFence: string | null = null;
++
++  while (i < normalized.length) {
++    const ch = normalized[i]!;
++    if (ch === "\n") {
++      line += 1;
++      i += 1;
++      continue;
++    }
++
++    // Track fenced code blocks so formulas inside code aren't audited
++    if (i === 0 || normalized[i - 1] === "\n") {
++      const fenceMatch = normalized.slice(i).match(/^[ \t]*(?:>[ \t]*)*(`{3,}|~{3,})/);
++      if (fenceMatch) {
++        const mark = fenceMatch[1]!;
++        if (!inFence) {
++          inFence = mark;
++        } else if (mark[0] === inFence[0] && mark.length >= inFence.length) {
++          inFence = null;
++        }
++        const nl = normalized.indexOf("\n", i);
++        i = nl < 0 ? normalized.length : nl;
++        continue;
++      }
++    }
++    if (inFence) {
++      i += 1;
++      continue;
++    }
++
++    // Skip inline code spans
++    if (ch === "`") {
++      let ticks = 1;
++      while (normalized[i + ticks] === "`") ticks += 1;
++      const close = normalized.indexOf("`".repeat(ticks), i + ticks);
++      if (close >= 0) {
++        for (let k = i; k < close + ticks; k += 1) {
++          if (normalized[k] === "\n") line += 1;
++        }
++        i = close + ticks;
++        continue;
++      }
++      i += ticks;
++      continue;
++    }
++
++    if (ch === "\\") {
++      i += 2;
++      continue;
++    }
++
++    if (ch === "$" && normalized[i + 1] === "$") {
++      const startLine = line;
++      let j = i + 2;
++      while (j < normalized.length) {
++        if (normalized[j] === "\\") {
++          j += 2;
++          continue;
++        }
++        if (normalized[j] === "\n") {
++          line += 1;
++          j += 1;
++          continue;
++        }
++        if (normalized[j] === "$" && normalized[j + 1] === "$") {
++          const body = normalized.slice(i + 2, j).replace(/^[ \t]*>[ \t]?/gm, "").trim();
++          formulas.push({ display: true, source: body, line: startLine });
++          i = j + 2;
++          break;
++        }
++        j += 1;
++      }
++      if (j >= normalized.length) break;
++      continue;
++    }
++
++    if (ch === "$") {
++      const startLine = line;
++      let j = i + 1;
++      while (j < normalized.length) {
++        if (normalized[j] === "\\") {
++          j += 2;
++          continue;
++        }
++        if (normalized[j] === "\n") {
++          line += 1;
++          j += 1;
++          continue;
++        }
++        if (normalized[j] === "$") {
++          const body = normalized.slice(i + 1, j).trim();
++          if (body) formulas.push({ display: false, source: body, line: startLine });
++          i = j + 1;
++          break;
++        }
++        j += 1;
++      }
++      if (j >= normalized.length) break;
++      continue;
++    }
++
++    i += 1;
++  }
++
++  return formulas;
++}
++
++/**
++ * Audits a Markdown document's LaTeX rendering with KaTeX, returning exact rendered formula counts
++ * and any KaTeX parse errors or suspected unrendered LaTeX delimiters with 1-based line numbers.
++ */
++export function auditMarkdownLatex(
++  rawText: string,
++  parseOptions: MarkdownParseOptions,
++  katexRender: (tex: string, opts: { displayMode: boolean; strict: boolean; throwOnError: boolean; output?: "html" | "mathml" | "htmlAndMathml"; macros: Record<string, string> }) => string,
++  options: LatexNormalizeOptions = { fullLatex: true },
++): LatexAuditReport {
++  const normalized = normalizeMarkdownLatex(rawText, parseOptions, options);
++  const docMacros = extractDocumentLatexMacros(rawText);
++  const macros: Record<string, string> = options.fullLatex
++    ? { ...FULL_LATEX_DEFAULT_MACROS, ...docMacros }
++    : { ...docMacros };
++  const formulas = extractNormalizedFormulas(normalized);
++  const issues: LatexFormulaIssue[] = [];
++  let displayCount = 0;
++  let inlineCount = 0;
++
++  for (const formula of formulas) {
++    if (formula.display) displayCount += 1;
++    else inlineCount += 1;
++    try {
++      katexRender(formula.source, {
++        displayMode: formula.display,
++        strict: false,
++        throwOnError: true,
++        output: "html",
++        macros,
++      });
++    } catch (error) {
++      const msg = error instanceof Error ? error.message : String(error);
++      issues.push({
++        line: formula.line,
++        kind: "katex-error",
++        display: formula.display,
++        source: formula.source.length > 100 ? `${formula.source.slice(0, 100)}…` : formula.source,
++        message: msg.replace(/^KaTeX parse error:\s*/i, ""),
++      });
++    }
++  }
++
++  // Also scan raw lines outside code/display-math blocks for suspicious unclosed TeX delimiters
++  const lines = rawText.split("\n");
++  let inFence = false;
++  let inDisplayMath = false;
++  for (let idx = 0; idx < lines.length; idx += 1) {
++    const lineText = lines[idx]!;
++    if (/^[ \t]*(?:>[ \t]*)*(?:`{3,}|~{3,})/.test(lineText)) {
++      inFence = !inFence;
++      continue;
++    }
++    if (inFence) continue;
++    if (/^[ \t]*(?:>[ \t]*)*\$\$[ \t]*$/.test(lineText)) {
++      inDisplayMath = !inDisplayMath;
++      continue;
++    }
++    if (inDisplayMath) continue;
++    const stripped = lineText.replace(/`[^`]*`/g, "");
++    if (/(?<!\\)\\\[/.test(stripped) && !rawText.includes("\\]")) {
++      issues.push({
++        line: idx + 1,
++        kind: "unrendered-delimiter",
++        display: true,
++        source: stripped.trim().slice(0, 80),
++        message: "未闭合的 \\[ ... \\] 显示公式定界符",
++      });
++    }
++    if (/(?<!\\)\\\(/.test(stripped) && !rawText.includes("\\)")) {
++      issues.push({
++        line: idx + 1,
++        kind: "unrendered-delimiter",
++        display: false,
++        source: stripped.trim().slice(0, 80),
++        message: "未闭合的 \\( ... \\) 行内公式定界符",
++      });
++    }
++  }
++
++  return {
++    totalFormulas: formulas.length,
++    displayCount,
++    inlineCount,
++    macroCount: Object.keys(docMacros).length,
++    issues,
++  };
++}
+diff --git a/src/lib/markdown-anchors.test.ts b/src/lib/markdown-anchors.test.ts
+new file mode 100644
+index 0000000..0bcae84
+--- /dev/null
++++ b/src/lib/markdown-anchors.test.ts
+@@ -0,0 +1,239 @@
++// @vitest-environment happy-dom
++import { act, createElement } from "react";
++import { createRoot } from "react-dom/client";
++import { renderToStaticMarkup } from "react-dom/server";
++import { afterEach, describe, expect, it, vi } from "vitest";
++
++(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
++
++import { ChatMarkdown } from "@/components/ChatMarkdown";
++import {
++  extractFootnotePreviewText,
++  findInPageAnchorTarget,
++  navigateInPageAnchor,
++  slugifyMarkdownHeading,
++} from "./markdown-anchors";
++
++describe("markdown-anchors", () => {
++  afterEach(() => {
++    document.body.innerHTML = "";
++    delete document.documentElement.dataset.reducedMotion;
++    vi.useRealTimers();
++  });
++
++  it("slugifies ASCII, CJK, and NFD combining-mark headings using GitHub-style rules", () => {
++    expect(slugifyMarkdownHeading("Claude Code CLI")).toBe("claude-code-cli");
++    expect(slugifyMarkdownHeading("第二章：信息资本主义下的具体劳动形式")).toBe("第二章信息资本主义下的具体劳动形式");
++    expect(slugifyMarkdownHeading("Phase 2-1: Overview!")).toBe("phase-2-1-overview");
++    expect(slugifyMarkdownHeading("Cafe\u0301 & Re\u0301sume\u0301")).toBe("café--résumé");
++  });
++
++  it("renders GFM footnotes without target=_blank and preserves bidirectional IDs and attributes", () => {
++    const md = [
++      "英文引用[^ilo-kenya]，中文引用[^考源]，重复[^基础任务]与再次[^基础任务]。",
++      "",
++      "[^ilo-kenya]: International Labour Organization. [PDF](https://example.org/ilo.pdf)",
++      "[^考源]: 中文考源说明。",
++      "[^基础任务]: 重复引用说明。",
++    ].join("\n");
++
++    const html = renderToStaticMarkup(createElement(ChatMarkdown, { text: md }));
++
++    // Footnote refs keep id & data-footnote-ref and NEVER emit target="_blank".
++    expect(html).toContain('href="#user-content-fn-ilo-kenya"');
++    expect(html).toContain('id="user-content-fnref-ilo-kenya"');
++    expect(html).toContain('data-footnote-ref=""');
++    expect(html).toContain('id="user-content-fnref-%E8%80%83%E6%BA%90"');
++    expect(html).toContain('id="user-content-fnref-%E5%9F%BA%E7%A1%80%E4%BB%BB%E5%8A%A1-2"');
++    expect(html).toContain('data-footnote-backref=""');
++    expect(html).toContain('<div id="footnote-label" class="sr-only">Footnotes</div>');
++
++    // No #hash link may carry target="_blank".
++    const host = document.createElement("div");
++    host.innerHTML = html;
++    const hashLinks = [...host.querySelectorAll<HTMLAnchorElement>('a[href^="#"]')];
++    expect(hashLinks.length).toBeGreaterThanOrEqual(8);
++    for (const link of hashLinks) {
++      expect(link.getAttribute("target")).toBeNull();
++    }
++
++    // External https:// links inside footnotes still open externally.
++    const pdfLink = host.querySelector<HTMLAnchorElement>('a[href="https://example.org/ilo.pdf"]');
++    expect(pdfLink).not.toBeNull();
++    expect(pdfLink?.getAttribute("target")).toBe("_blank");
++  });
++
++  it("scrolls in-page bidirectionally on footnote click, auxclick, and populates hover preview", async () => {
++    vi.useFakeTimers();
++    const md = [
++      "正文论述[^ilo-kenya] 以及中文[^考源] 和重复[^dup] 再来[^dup]。",
++      "",
++      "[^ilo-kenya]: ILO Kenya survey report.",
++      "[^考源]: 中文考源条目。",
++      "[^dup]: 重复条目内容。",
++    ].join("\n");
++
++    const host = document.createElement("div");
++    document.body.appendChild(host);
++    const root = createRoot(host);
++    await act(async () => {
++      root.render(createElement(ChatMarkdown, { text: md }));
++    });
++
++    const fnRef = host.querySelector<HTMLAnchorElement>('a[id="user-content-fnref-ilo-kenya"]')!;
++    const fnLi = host.querySelector<HTMLLIElement>('li[id="user-content-fn-ilo-kenya"]')!;
++    const scrollLi = vi.fn();
++    fnLi.scrollIntoView = scrollLi;
++
++    // Hover populates clean preview text without the backref arrow.
++    expect(extractFootnotePreviewText(fnRef, fnRef.getAttribute("href")!)).toBe("ILO Kenya survey report.");
++    act(() => {
++      fnRef.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
++      fnRef.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
++    });
++    expect(fnRef.title).toBe("ILO Kenya survey report.");
++
++    // Left click prevents default (no external browser / device connection detour), scrolls, and moves focus to footnote.
++    const clickEv = new MouseEvent("click", { bubbles: true, cancelable: true });
++    act(() => {
++      fnRef.dispatchEvent(clickEv);
++    });
++    expect(clickEv.defaultPrevented).toBe(true);
++    expect(scrollLi).toHaveBeenCalledTimes(1);
++    expect(fnLi.getAttribute("data-md-anchor-hit")).toBe("true");
++    expect(fnLi.getAttribute("tabindex")).toBe("-1");
++    expect(document.activeElement).toBe(fnLi);
++
++    // Temporary tabindex=-1 cleans up on blur.
++    act(() => {
++      fnLi.dispatchEvent(new FocusEvent("blur"));
++    });
++    expect(fnLi.getAttribute("tabindex")).toBeNull();
++
++    // Highlight clears automatically after timeout.
++    act(() => {
++      vi.advanceTimersByTime(1900);
++    });
++    expect(fnLi.getAttribute("data-md-anchor-hit")).toBeNull();
++
++    // Modifier-click (Cmd+click) also stays in-page and never leaks to external browser.
++    const cmdClick = new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true });
++    act(() => {
++      fnRef.dispatchEvent(cmdClick);
++    });
++    expect(cmdClick.defaultPrevented).toBe(true);
++    expect(scrollLi).toHaveBeenCalledTimes(2);
++
++    // Focus on footnote ref also populates preview title (keyboard users).
++    const cjkRef = host.querySelector<HTMLAnchorElement>('a[id="user-content-fnref-%E8%80%83%E6%BA%90"]')!;
++    act(() => {
++      cjkRef.focus();
++    });
++    expect(cjkRef.title).toBe("中文考源条目。");
++
++    // Middle-click on CJK footnote also jumps in-page and prevents default.
++    const cjkLi = host.querySelector<HTMLLIElement>('li[id="user-content-fn-%E8%80%83%E6%BA%90"]')!;
++    const scrollCjk = vi.fn();
++    cjkLi.scrollIntoView = scrollCjk;
++    const auxEv = new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 });
++    act(() => {
++      cjkRef.dispatchEvent(auxEv);
++    });
++    expect(auxEv.defaultPrevented).toBe(true);
++    expect(scrollCjk).toHaveBeenCalledTimes(1);
++
++    // Back-reference to the 2nd occurrence of a repeated footnote scrolls back and focuses that exact superscript.
++    const backref2 = host.querySelector<HTMLAnchorElement>('a[href="#user-content-fnref-dup-2"]')!;
++    const dupRef2 = host.querySelector<HTMLAnchorElement>('a[id="user-content-fnref-dup-2"]')!;
++    const scrollDup2 = vi.fn();
++    dupRef2.scrollIntoView = scrollDup2;
++    const backClick = new MouseEvent("click", { bubbles: true, cancelable: true });
++    act(() => {
++      backref2.dispatchEvent(backClick);
++    });
++    expect(backClick.defaultPrevented).toBe(true);
++    expect(scrollDup2).toHaveBeenCalledTimes(1);
++    expect(document.activeElement).toBe(dupRef2);
++    expect(dupRef2.closest("sup")?.getAttribute("data-md-anchor-hit")).toBe("true");
++
++    await act(async () => root.unmount());
++  });
++
++  it("scopes duplicate footnote IDs strictly to the enclosing ChatMarkdown document", async () => {
++    const doc1 = "Doc 1[^1]\n\n[^1]: Note from doc 1.";
++    const doc2 = "Doc 2[^1]\n\n[^1]: Note from doc 2.";
++
++    const host = document.createElement("div");
++    document.body.appendChild(host);
++    const root = createRoot(host);
++    await act(async () => {
++      root.render(createElement("div", null,
++        createElement(ChatMarkdown, { text: doc1 }),
++        createElement(ChatMarkdown, { text: doc2 }),
++      ));
++    });
++
++    const docs = host.querySelectorAll<HTMLElement>(".chat-md");
++    expect(docs).toHaveLength(2);
++    const refInDoc2 = docs[1]!.querySelector<HTMLAnchorElement>("a[data-footnote-ref]")!;
++    const liInDoc1 = docs[0]!.querySelector<HTMLLIElement>("li[id]")!;
++    const liInDoc2 = docs[1]!.querySelector<HTMLLIElement>("li[id]")!;
++
++    expect(findInPageAnchorTarget(refInDoc2, refInDoc2.getAttribute("href")!)).toBe(liInDoc2);
++    expect(findInPageAnchorTarget(refInDoc2, refInDoc2.getAttribute("href")!)).not.toBe(liInDoc1);
++
++    await act(async () => root.unmount());
++  });
++
++  it("resolves in-page heading anchors including CJK, h3-h6, duplicate headings, and respects reduced motion", async () => {
++    document.documentElement.dataset.reducedMotion = "true";
++    const md = [
++      "[跳转声明](#disclaimer) · [跳第二章](#第二章信息资本主义) · [第二个概览](#overview-1) · [无效](#does-not-exist)",
++      "",
++      "## 第二章：信息资本主义",
++      "",
++      "### Disclaimer",
++      "",
++      "### Overview",
++      "",
++      "### Overview",
++    ].join("\n");
++
++    const host = document.createElement("div");
++    document.body.appendChild(host);
++    const root = createRoot(host);
++    await act(async () => {
++      root.render(createElement(ChatMarkdown, { text: md }));
++    });
++
++    const encodedCjkHref = `#${encodeURIComponent("第二章信息资本主义")}`;
++    const linkDisclaimer = host.querySelector<HTMLAnchorElement>('a[href="#disclaimer"]')!;
++    const linkCjk = host.querySelector<HTMLAnchorElement>(`a[href="${encodedCjkHref}"]`)!;
++    const linkOverview1 = host.querySelector<HTMLAnchorElement>('a[href="#overview-1"]')!;
++    const linkMissing = host.querySelector<HTMLAnchorElement>('a[href="#does-not-exist"]')!;
++
++    const targetDisclaimer = findInPageAnchorTarget(linkDisclaimer, "#disclaimer");
++    expect(targetDisclaimer?.textContent).toBe("Disclaimer");
++
++    const targetCjk = findInPageAnchorTarget(linkCjk, linkCjk.getAttribute("href")!);
++    expect(targetCjk?.textContent).toBe("第二章：信息资本主义");
++
++    const allOverviews = [...host.querySelectorAll<HTMLElement>("[data-md-heading]")].filter((el) => el.textContent === "Overview");
++    expect(allOverviews).toHaveLength(2);
++    expect(findInPageAnchorTarget(linkOverview1, "#overview-1")).toBe(allOverviews[1]);
++
++    const scrollSpy = vi.fn();
++    targetDisclaimer!.scrollIntoView = scrollSpy;
++    expect(navigateInPageAnchor(linkDisclaimer, "#disclaimer")).toBe(true);
++    expect(scrollSpy).toHaveBeenCalledWith({ behavior: "auto", block: "center", inline: "nearest" });
++
++    // Missing anchor still calls preventDefault and never throws.
++    const missingEv = new MouseEvent("click", { bubbles: true, cancelable: true });
++    act(() => {
++      linkMissing.dispatchEvent(missingEv);
++    });
++    expect(missingEv.defaultPrevented).toBe(true);
++
++    await act(async () => root.unmount());
++  });
++});
+diff --git a/src/lib/markdown-anchors.ts b/src/lib/markdown-anchors.ts
+new file mode 100644
+index 0000000..67e2908
+--- /dev/null
++++ b/src/lib/markdown-anchors.ts
+@@ -0,0 +1,246 @@
++const anchorHitTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
++const ANCHOR_HIT_DURATION_MS = 1800;
++
++/**
++ * Computes a GitHub-style heading slug for in-page `#heading` anchor navigation.
++ * Normalizes to NFC and keeps Unicode letters, combining marks, digits (including CJK),
++ * hyphens, and underscores.
++ */
++export function slugifyMarkdownHeading(text: string): string {
++  return text
++    .normalize("NFC")
++    .trim()
++    .toLowerCase()
++    .replace(/[^\p{L}\p{M}\p{N}\s_-]+/gu, "")
++    .replace(/\s/g, "-");
++}
++
++function safeDecodeFragment(raw: string): string {
++  try {
++    return decodeURIComponent(raw);
++  } catch {
++    return raw;
++  }
++}
++
++function safeEncodeFragment(raw: string): string {
++  try {
++    return encodeURIComponent(raw);
++  } catch {
++    return raw;
++  }
++}
++
++function fragmentCandidates(rawFragment: string): {
++  exact: string[];
++  lower: Set<string>;
++  decodedLower: string;
++  slugBase: string;
++  slugIndex: number;
++} {
++  const decoded = safeDecodeFragment(rawFragment).normalize("NFC");
++  const encoded = safeEncodeFragment(decoded);
++  const rawList = [rawFragment, decoded, encoded];
++  const exact: string[] = [];
++  const seen = new Set<string>();
++  const add = (value: string) => {
++    if (!value || seen.has(value)) return;
++    seen.add(value);
++    exact.push(value);
++  };
++  for (const item of rawList) {
++    add(item);
++    if (item.startsWith("user-content-")) {
++      add(item.slice("user-content-".length));
++    } else {
++      add(`user-content-${item}`);
++    }
++  }
++  const lower = new Set(exact.map((item) => item.toLowerCase()));
++  const decodedLower = decoded.toLowerCase();
++  const suffixMatch = /^(.*)-(\d+)$/.exec(decodedLower);
++  const slugBase = suffixMatch ? suffixMatch[1]! : decodedLower;
++  const slugIndex = suffixMatch ? Number.parseInt(suffixMatch[2]!, 10) : 0;
++  return { exact, lower, decodedLower, slugBase, slugIndex };
++}
++
++/**
++ * Resolves an in-page `#fragment` target strictly inside the enclosing `.chat-md` container
++ * (falling back to `document` only when rendered outside `.chat-md`), preventing cross-message
++ * or app-shell jumps when multiple Markdown documents coexist on screen.
++ */
++export function findInPageAnchorTarget(anchorEl: HTMLElement, rawHref: string): HTMLElement | null {
++  if (!rawHref.startsWith("#") || rawHref.length <= 1) return null;
++  const rawFragment = rawHref.slice(1);
++  const scope: ParentNode = anchorEl.closest(".chat-md") ?? anchorEl.ownerDocument;
++  const { exact, lower, decodedLower, slugBase, slugIndex } = fragmentCandidates(rawFragment);
++
++  const idElements = scope.querySelectorAll<HTMLElement>("[id]");
++  let caseInsensitiveMatch: HTMLElement | null = null;
++  for (const el of idElements) {
++    const id = el.id;
++    if (!id) continue;
++    if (exact.includes(id)) return el;
++    if (!caseInsensitiveMatch && lower.has(id.toLowerCase())) {
++      caseInsensitiveMatch = el;
++    }
++  }
++  if (caseInsensitiveMatch) return caseInsensitiveMatch;
++
++  // Named legacy anchors (`<a name="...">`) if present inside the scope.
++  for (const el of scope.querySelectorAll<HTMLElement>("[name]")) {
++    const name = el.getAttribute("name");
++    if (name && (exact.includes(name) || lower.has(name.toLowerCase()))) return el;
++  }
++
++  // GitHub-style heading slug match (`.md-heading` for h1/h2 and `[data-md-heading]` for h3-h6).
++  const headings = scope.querySelectorAll<HTMLElement>(".md-heading, [data-md-heading], h1, h2, h3, h4, h5, h6");
++  const slugCounts = new Map<string, number>();
++  let exactSlugMatch: HTMLElement | null = null;
++  let indexedSlugMatch: HTMLElement | null = null;
++  for (const heading of headings) {
++    if (heading.classList.contains("sr-only")) continue;
++    const slug = slugifyMarkdownHeading(heading.textContent ?? "");
++    if (!slug) continue;
++    const count = slugCounts.get(slug) ?? 0;
++    slugCounts.set(slug, count + 1);
++    const disambiguated = count === 0 ? slug : `${slug}-${count}`;
++    if (disambiguated === decodedLower || lower.has(disambiguated)) {
++      exactSlugMatch = heading;
++      break;
++    }
++    if (!indexedSlugMatch && slug === slugBase && count === slugIndex) {
++      indexedSlugMatch = heading;
++    }
++  }
++  return exactSlugMatch ?? indexedSlugMatch;
++}
++
++/**
++ * Extracts concise plain text for a footnote target so hovering/focusing a citation superscript
++ * previews the note inline before clicking.
++ */
++export function extractFootnotePreviewText(anchorEl: HTMLElement, rawHref: string): string | null {
++  const target = findInPageAnchorTarget(anchorEl, rawHref);
++  if (!target) return null;
++  const clone = target.cloneNode(true) as HTMLElement;
++  for (const backref of clone.querySelectorAll("[data-footnote-backref]")) {
++    backref.remove();
++  }
++  const text = (clone.textContent ?? "").replace(/\s+/g, " ").trim();
++  if (!text) return null;
++  return text.length > 280 ? `${text.slice(0, 277)}…` : text;
++}
++
++function prefersReducedMotion(doc: Document): boolean {
++  if (doc.documentElement?.dataset?.reducedMotion === "true") return true;
++  const win = doc.defaultView;
++  return Boolean(win && typeof win.matchMedia === "function" && win.matchMedia("(prefers-reduced-motion: reduce)").matches);
++}
++
++function isNativelyFocusable(el: HTMLElement): boolean {
++  if (el.hasAttribute("tabindex")) return true;
++  const tag = el.tagName;
++  if (tag === "A" || tag === "AREA") return el.hasAttribute("href");
++  return tag === "BUTTON" || tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || tag === "SUMMARY";
++}
++
++function focusAnchorTarget(target: HTMLElement): void {
++  if (typeof target.focus !== "function") return;
++  if (!isNativelyFocusable(target)) {
++    target.setAttribute("tabindex", "-1");
++    target.addEventListener("blur", () => {
++      if (target.getAttribute("tabindex") === "-1") target.removeAttribute("tabindex");
++    }, { once: true });
++  }
++  target.focus({ preventScroll: true });
++}
++
++function findScrollContainer(el: HTMLElement): HTMLElement | null {
++  const win = el.ownerDocument.defaultView;
++  let parent = el.parentElement;
++  while (parent && parent !== el.ownerDocument.documentElement) {
++    if (win && typeof win.getComputedStyle === "function") {
++      const overflowY = win.getComputedStyle(parent).overflowY;
++      if ((overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay") && parent.scrollHeight > parent.clientHeight) {
++        return parent;
++      }
++    }
++    parent = parent.parentElement;
++  }
++  return null;
++}
++
++function isTargetOutsideViewport(target: HTMLElement, container: HTMLElement | null): boolean {
++  if (typeof target.getBoundingClientRect !== "function") return false;
++  const rect = target.getBoundingClientRect();
++  if (rect.width === 0 && rect.height === 0) return false;
++  if (container && typeof container.getBoundingClientRect === "function") {
++    const cRect = container.getBoundingClientRect();
++    if (cRect.height > 0) {
++      return rect.top < cRect.top - 4 || rect.bottom > cRect.bottom + 4;
++    }
++  }
++  const vh = target.ownerDocument.defaultView?.innerHeight ?? 0;
++  return vh > 0 && (rect.top < -4 || rect.bottom > vh + 4);
++}
++
++function flashAnchorTarget(target: HTMLElement): void {
++  const highlightEl = target.matches("a[data-footnote-ref]") ? (target.closest("sup") as HTMLElement | null) ?? target : target;
++  const prevTimer = anchorHitTimers.get(highlightEl);
++  if (prevTimer !== undefined) clearTimeout(prevTimer);
++  highlightEl.removeAttribute("data-md-anchor-hit");
++  // Force style flush so consecutive jumps to the same footnote replay the subtle highlight.
++  void highlightEl.offsetWidth;
++  highlightEl.setAttribute("data-md-anchor-hit", "true");
++  const timer = setTimeout(() => {
++    highlightEl.removeAttribute("data-md-anchor-hit");
++    anchorHitTimers.delete(highlightEl);
++  }, ANCHOR_HIT_DURATION_MS);
++  anchorHitTimers.set(highlightEl, timer);
++}
++
++/**
++ * Scrolls smoothly to an in-page Markdown anchor target inside the same document without
++ * mutating `window.location.hash` or triggering external browser navigation.
++ * Moves keyboard focus to the target and performs a one-shot post-layout correction pass
++ * when `content-visibility: auto` shifts offsets in long Markdown previews.
++ */
++export function navigateInPageAnchor(anchorEl: HTMLElement, rawHref: string): boolean {
++  const target = findInPageAnchorTarget(anchorEl, rawHref);
++  if (!target) return false;
++  const reduced = prefersReducedMotion(target.ownerDocument);
++  const inVirtualizedPreview = Boolean(anchorEl.closest('[data-testid="explorer-markdown-preview"], [data-markdown-file]'));
++
++  target.scrollIntoView?.({
++    behavior: reduced ? "auto" : "smooth",
++    block: "center",
++    inline: "nearest",
++  });
++  focusAnchorTarget(target);
++  flashAnchorTarget(target);
++
++  if (inVirtualizedPreview) {
++    const container = findScrollContainer(target);
++    const settle = () => {
++      if (!target.isConnected) return;
++      if (isTargetOutsideViewport(target, container)) {
++        target.scrollIntoView?.({ behavior: "auto", block: "center", inline: "nearest" });
++        flashAnchorTarget(target);
++      }
++    };
++    if (container && "onscrollend" in container) {
++      let settled = false;
++      const runOnce = () => {
++        if (settled) return;
++        settled = true;
++        settle();
++      };
++      container.addEventListener("scrollend", runOnce, { once: true });
++      setTimeout(runOnce, reduced ? 60 : 420);
++    } else {
++      setTimeout(settle, reduced ? 60 : 420);
++    }
++  }
++  return true;
++}
+diff --git a/src/lib/markdown-render-cache.ts b/src/lib/markdown-render-cache.ts
+index 2c2a948..d0f74f6 100644
+--- a/src/lib/markdown-render-cache.ts
++++ b/src/lib/markdown-render-cache.ts
+@@ -8,9 +8,13 @@ import type { ReactElement } from "react";
+ export const MARKDOWN_CACHE_BYTES = 10 * 1024 * 1024;
+ /** A longer text is parsed each time it is drawn rather than pinning its element tree. */
+ export const MARKDOWN_CACHE_MAX_CHARS = 200_000;
++/** KaTeX math trees are ~4x-15x heavier per source character than plain prose; cap single math entries tightly. */
++export const MARKDOWN_MATH_CACHE_MAX_CHARS = 40_000;
+ /** What one source character holds as an HTML syntax tree plus React elements: 57 bytes of V8 heap measured over 2,000
+  * replies of prose, lists, code and tables, so 10 MB is about 170,000 characters of Markdown. */
+ export const MARKDOWN_BYTES_PER_CHAR = 60;
++/** Higher per-character heap weight when KaTeX math trees are embedded in the rendered React elements. */
++export const MARKDOWN_MATH_BYTES_PER_CHAR = 240;
+ 
+ interface Entry {
+   variant: string;
+@@ -44,8 +48,10 @@ export function createMarkdownRenderCache(limit = MARKDOWN_CACHE_BYTES, maxChars
+       }
+       if (cached) drop(text, cached);
+       const element = render();
+-      const bytes = text.length * MARKDOWN_BYTES_PER_CHAR;
+-      if (text.length > maxChars || bytes > limit) return element;
++      const hasMath = variant.startsWith("math");
++      const effectiveMaxChars = hasMath ? Math.min(maxChars, MARKDOWN_MATH_CACHE_MAX_CHARS) : maxChars;
++      const bytes = text.length * (hasMath ? MARKDOWN_MATH_BYTES_PER_CHAR : MARKDOWN_BYTES_PER_CHAR);
++      if (text.length > effectiveMaxChars || bytes > limit) return element;
+       entries.set(text, { variant, element, bytes });
+       held += bytes;
+       for (const [oldest, entry] of entries) {
+diff --git a/src/lib/markdown-stream-blocks.ts b/src/lib/markdown-stream-blocks.ts
+index 594ed52..e024ca6 100644
+--- a/src/lib/markdown-stream-blocks.ts
++++ b/src/lib/markdown-stream-blocks.ts
+@@ -11,9 +11,19 @@ const MATH_DELIMITER = /\$\$|\\[[\]()]/;
+ const MATH_UNSAFE = /\$\$|\\[[\]()]|`|~~~|\]\(/;
+ const ONE_LINE_MATH = /^(?:\$\$(?!\$)(.+)(?<!\$)\$\$|\\\[(.+)\\\])$/;
+ 
++const BARE_MATH_ENV = /\\begin\{(?:align\*?|aligned|equation\*?|gather\*?|gathered|multline\*?|split|cases|dcases|rcases|eqnarray\*?|flalign\*?|alignat\*?|subequations|CD|pmatrix|bmatrix|Bmatrix|vmatrix|Vmatrix|matrix|array)\}/;
++const MATH_FENCE = /(?:^|\n)[ \t]*(?:>[ \t]*)*(?:`{3,}|~{3,})[ \t]*(?:math|latex|tex)[ \t]*(?:\r?\n|$)/i;
++
+ /** Whether math normalization could change `text`: without these it is returned as it came. */
+ export function mayHoldMath(text: string): boolean {
+-  return text.includes("$") || text.includes("\\(") || text.includes("\\[") || text.includes("\u0000");
++  return (
++    text.includes("$")
++    || text.includes("\\(")
++    || text.includes("\\[")
++    || text.includes("\u0000")
++    || BARE_MATH_ENV.test(text)
++    || MATH_FENCE.test(text)
++  );
+ }
+ 
+ /** A line whose only math delimiters are `\(…\)` pairs that open and close on it. */
+diff --git a/src/styles.css b/src/styles.css
+index 81fdb75..abc48ba 100644
+--- a/src/styles.css
++++ b/src/styles.css
+@@ -1328,6 +1328,18 @@
+ [data-reply-bubble] > [data-reply-table] + * .chat-md > .md-heading:first-child {
+   margin-top: 6px;
+ }
++/* Real layout box for every transcript logical item (replaces `display: contents` so Chromium scroll anchoring
++   and row measurements always see stable bounding boxes without creating a clipping stacking context). */
++.transcript-row {
++  display: flex;
++  flex-direction: column;
++  width: 100%;
++  min-width: 0;
++  gap: var(--transcript-gap, 0.75rem);
++}
++[data-simple-rows] {
++  --transcript-gap: 1rem;
++}
+ /* A card under its own bot's bubble (and a bubble under its card) sits 12px below it, not the 16px between senders. */
+ [data-simple-rows] > [data-tuck] > :first-child {
+   margin-top: -4px;
+@@ -3939,6 +3951,12 @@ button:disabled.bg-danger {
+   [data-chathead-tabs]::before { left: 0; background: radial-gradient(circle at 100% 100%, transparent calc(var(--chat-card-radius) - 0.5px), var(--color-edge) calc(var(--chat-card-radius) - 0.5px), var(--color-edge) var(--chat-card-radius), var(--color-panel) calc(var(--chat-card-radius) + 0.5px)); }
+   [data-chathead-tabs]::after { right: 0; background: radial-gradient(circle at 0 100%, transparent calc(var(--chat-card-radius) - 0.5px), var(--color-edge) calc(var(--chat-card-radius) - 0.5px), var(--color-edge) var(--chat-card-radius), var(--color-panel) calc(var(--chat-card-radius) + 0.5px)); }
+   [data-chathead-tabs]:has([data-panel-beside])::after { display: none; }
++  [data-chathead-tabs][data-split-head="left"] { background-size: calc(100% - var(--chat-card-radius)) 0.5px, auto; padding-inline: 10px 8px; }
++  [data-chathead-tabs][data-split-head="left"]::after { display: none; }
++  [data-chathead-tabs][data-split-head="right"] { background-position: 0 100%, 0 0; background-size: calc(100% - var(--chat-card-radius)) 0.5px, auto; padding-inline: 8px 10px; }
++  [data-chathead-tabs][data-split-head="right"]:has([data-panel-beside]) { background-size: 100% 0.5px, auto; }
++  [data-chathead-tabs][data-split-head="right"]::before { display: none; }
++  [data-chathead-tabs][data-split-head] [data-chathead-controls] { margin-inline-start: 4px; gap: 4px; }
+   :root:has([data-chathead-tabs="simple"]) [data-sidebar] { border-image: linear-gradient(to bottom, transparent 60px, var(--color-edge) 60px) 1; }
+   :root:has([data-chathead-tabs="advanced"]) [data-sidebar] { border-image: linear-gradient(to bottom, transparent 54px, var(--color-edge) 54px) 1; }
+   :root[data-skin="midnight"]:has([data-chathead-tabs]) { --color-frame: #0a0a0a; }
+@@ -3947,6 +3965,9 @@ button:disabled.bg-danger {
+   :root:has([data-chathead-tabs="simple"]) [data-sidebar-top-row="simple"] :is([data-rail-toggle], [data-sidebar-top-buttons] button.size-9) { width: 32px; height: 32px; }
+   [data-chathead-tabs] [data-chathead-row] { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; height: 100%; }
+   [data-chathead-tabs] [data-chathead-identity] { grid-column: 2; justify-self: stretch; align-self: stretch; -webkit-app-region: drag !important; }
++  [data-chathead-tabs] [data-thread-tabs],
++  [data-chathead-tabs] [data-thread-tabs] [role="tablist"],
++  [data-chathead-tabs] [data-chathead-identity] :is([data-tab-group], [data-tab-group] button, .thread-tab, [data-thread-tabs-new], [data-tab-group-new], [data-thread-tabs-split]) { -webkit-app-region: no-drag !important; }
+   [data-chathead-tabs] [data-chathead-identity] > :not([data-thread-tabs], [data-chathead-status]) { display: none; }
+   [data-chathead-tabs="advanced"] [data-chathead-identity] { margin-inline-start: 8px; }
+   [data-chathead-tabs] [data-chathead-controls] { grid-column: 3; margin-inline-start: 8px; gap: 10px; }
+@@ -3971,6 +3992,8 @@ button:disabled.bg-danger {
+ }
+ .thread-tab[aria-selected="true"]::before,
+ .thread-tab[aria-selected="true"] + .thread-tab::before,
++.thread-tab[data-tab-pane]::before,
++.thread-tab[data-tab-pane] + .thread-tab::before,
+ .thread-tab:hover::before,
+ .thread-tab:hover + .thread-tab::before { opacity: 0; }
+ .thread-tab[data-entering] { animation: thread-tab-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+@@ -3983,3 +4006,157 @@ button:disabled.bg-danger {
+ :root[data-reduced-motion="true"] .thread-tab,
+ :root[data-reduced-motion="true"] .thread-tab::before,
+ :root[data-reduced-motion="true"] .thread-tab-indicator { animation: none !important; transition: none !important; }
++
++/* IDE scroll performance: skip offscreen layout/paint for long Markdown previews, chunked Shiki code blocks, and tree leaves. */
++[data-testid="explorer-markdown-preview"] .chat-md > *,
++[data-markdown-file] .chat-md > * {
++  content-visibility: auto;
++  contain-intrinsic-size: auto 96px;
++}
++[data-explorer-tree-leaf] {
++  content-visibility: auto;
++  contain-intrinsic-size: auto 25px;
++}
++.shiki-chunk {
++  display: block;
++  content-visibility: auto;
++  contain-intrinsic-size: auto 1200px;
++}
++[data-explorer-code-view] .chat-code-block {
++  overflow: visible;
++}
++
++/* IDE Markdown preview math enhancements: crisp baseline-aligned inline formulas (no nested scrollers
++   or clipped super/subscripts), borderless seamless display equations embedded directly in prose,
++   scalable formula size, and subtle errors. */
++[data-testid="explorer-markdown-preview"] .chat-md :not(.katex-display) > .katex,
++[data-markdown-file] .chat-md :not(.katex-display) > .katex {
++  display: inline;
++  max-width: none;
++  overflow: visible;
++  vertical-align: baseline;
++  font-size: calc(1.06em * var(--explorer-math-scale, 1));
++}
++[data-testid="explorer-markdown-preview"] .chat-md .katex-display,
++[data-markdown-file] .chat-md .katex-display {
++  position: relative;
++  margin: 0.75rem 0;
++  padding: 0.15rem 0;
++  border: none;
++  border-radius: 0;
++  background: transparent;
++  overflow-x: auto;
++  overflow-y: hidden;
++  overscroll-behavior-x: contain;
++  cursor: copy;
++}
++[data-testid="explorer-markdown-preview"] .chat-md .katex-display > .katex,
++[data-markdown-file] .chat-md .katex-display > .katex {
++  font-size: calc(1.12em * var(--explorer-math-scale, 1));
++}
++[data-testid="explorer-markdown-preview"] .chat-md .katex-display::-webkit-scrollbar,
++[data-markdown-file] .chat-md .katex-display::-webkit-scrollbar {
++  height: 5px;
++}
++[data-testid="explorer-markdown-preview"] .chat-md .katex-error,
++[data-markdown-file] .chat-md .katex-error {
++  color: var(--color-danger) !important;
++  background: color-mix(in srgb, var(--color-danger) 10%, transparent);
++  padding: 0.1em 0.35em;
++  border-radius: 5px;
++  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
++  font-size: 0.88em;
++}
++
++/* In-page Markdown footnotes & anchor jumps (zero external-browser detour). */
++.chat-md a.md-footnote-ref {
++  display: inline-block;
++  margin-inline: 1px;
++  padding: 0 3.5px;
++  border-radius: 4px;
++  color: var(--color-accent-text);
++  font-weight: 500;
++  font-variant-numeric: tabular-nums;
++  text-decoration: none;
++  cursor: pointer;
++  transition: background-color 140ms ease-out, color 140ms ease-out;
++}
++.chat-md a.md-footnote-ref:hover {
++  background: color-mix(in srgb, var(--color-accent) 14%, transparent);
++}
++.chat-md a.md-footnote-ref:focus-visible {
++  background: color-mix(in srgb, var(--color-accent) 14%, transparent);
++  outline: 2px solid var(--color-focus);
++  outline-offset: 1px;
++}
++.chat-md a.md-footnote-backref {
++  display: inline-flex;
++  align-items: center;
++  margin-inline-start: 4px;
++  padding: 0 4px;
++  border-radius: 4px;
++  font-size: 0.88em;
++  color: var(--color-accent-text);
++  text-decoration: none;
++  cursor: pointer;
++  transition: background-color 140ms ease-out;
++}
++.chat-md a.md-footnote-backref:hover {
++  background: color-mix(in srgb, var(--color-accent) 14%, transparent);
++}
++.chat-md a.md-footnote-backref:focus-visible {
++  background: color-mix(in srgb, var(--color-accent) 14%, transparent);
++  outline: 2px solid var(--color-focus);
++  outline-offset: 1px;
++}
++@media (pointer: coarse) {
++  .chat-md a.md-footnote-ref {
++    padding: 3px 6px;
++  }
++  .chat-md a.md-footnote-backref {
++    min-height: 28px;
++    padding: 2px 8px;
++  }
++}
++.chat-md section[data-footnotes] {
++  margin-top: 1.4rem;
++  padding-top: 0.85rem;
++  border-top: 1px solid color-mix(in srgb, var(--color-hairline) 70%, transparent);
++  font-size: 0.9em;
++  line-height: 1.6;
++  color: var(--color-ink-secondary);
++}
++.chat-md section[data-footnotes] > ol {
++  margin-top: 0.25rem;
++  padding-inline-start: 1.75rem;
++}
++.chat-md section[data-footnotes] li {
++  border-radius: 6px;
++  padding: 2px 6px;
++  margin-inline: -6px;
++  transition: background-color 280ms ease-out;
++}
++.chat-md section[data-footnotes] li:focus:not(:focus-visible),
++.chat-md .md-heading:focus:not(:focus-visible),
++.chat-md [data-md-heading]:focus:not(:focus-visible) {
++  outline: none;
++}
++.chat-md [data-md-anchor-hit="true"] {
++  background: color-mix(in srgb, var(--color-accent) 15%, transparent);
++  border-radius: 6px;
++  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent) 28%, transparent);
++}
++.chat-md .md-heading[data-md-anchor-hit="true"],
++.chat-md [data-md-heading][data-md-anchor-hit="true"] {
++  padding-inline: 6px;
++  margin-inline: -6px;
++}
++.chat-md sup[data-md-anchor-hit="true"] {
++  padding-inline: 2px;
++  border-radius: 4px;
++}
++:root[data-reduced-motion="true"] .chat-md a.md-footnote-ref,
++:root[data-reduced-motion="true"] .chat-md a.md-footnote-backref,
++:root[data-reduced-motion="true"] .chat-md section[data-footnotes] li {
++  transition: none !important;
++}
+-- 
+2.50.1 (Apple Git-155)
+

@@ -1,0 +1,568 @@
+{
+  "schemaVersion": 2,
+  "description": "Design-intent verification contracts & full-patchset review-queue exit thresholds for OpenMausBot (TOPIC-01..TOPIC-11 + release deltas). Every audit starts strictly from each patch/topic's own effective activation timestamp and evaluates against its declared design intents first.",
+  "exitThresholds": {
+    "description": "专题补丁退出高频审核序列（graduated）的四道硬门槛；任一未达标留在队列，已退出后一旦代码 SHA 变更、上游版本升级或触发回归信号自动重新入队。",
+    "standardSoakHours": 24,
+    "criticalInfraSoakHours": 72,
+    "criticalCategories": [
+      "runtime",
+      "hotupdate",
+      "context-sheaf",
+      "memory-governance",
+      "desktop-integration"
+    ],
+    "minClean30MinWindowsSingle": 5,
+    "minClean30MinWindowsDense": 6,
+    "minRealUserInteractions": 3,
+    "requireZeroIntentFailures": true,
+    "requireZeroPendingStagedChanges": true,
+    "requireShaStability": true,
+    "autoReentryTriggers": [
+      "专题补丁文件 SHA-256 发生变化（被新补丁修改或重整）",
+      "上游 OpenMausBot 基准版本升级",
+      "常态低成本静默巡检中命中该专题归属域的 P0/P1 意图违背或用户回归反馈"
+    ]
+  },
+  "cumulativeBaselineIntents": [
+    {
+      "id": "BASE-038-ROOM-PARALLEL",
+      "patch": "PATCH-038 / TOPIC-05",
+      "title": "房间多成员并行车道（不因单通道锁死导致串行排队）",
+      "intent": "同房间多成员协作或并发派工应通过并行车道同时推进，不应频繁触发 room jobs run one at a time 串行排队或 >30s 长阻塞。",
+      "check": "room_parallel_lanes",
+      "blocking": false
+    },
+    {
+      "id": "BASE-038-TOOL-BUDGET",
+      "patch": "PATCH-003 / PATCH-038 / TOPIC-05",
+      "title": "跨引擎工具预算与核心能力可见性",
+      "intent": "跨引擎工具 Schema 净化与预算控制后，核心协作/自动化工具不应因容量超限触发 unknown tool 静默丢失。",
+      "check": "no_tool_drop_unknown",
+      "blocking": false
+    },
+    {
+      "id": "BASE-026-HOTUPDATE-INTEGRITY",
+      "patch": "PATCH-008 / PATCH-026 / TOPIC-06",
+      "title": "本地补丁完整性与热更激活一致",
+      "intent": "manifest.json 补丁 SHA-256 校验零失配、官方 0.1.181 回滚母本完好、已激活与运行中版本一致且无异常重启中断。",
+      "check": "hotupdate_integrity_and_no_restart_drop",
+      "blocking": true
+    }
+  ],
+  "topics": [
+    {
+      "id": "TOPIC-01",
+      "title": "UI 主题、排版、KaTeX 公式与 Markdown/预览增强",
+      "category": "ui",
+      "lastLiveRelease": "v0.1.181-hotupdate-035",
+      "stagedInRelease": null,
+      "designIntents": [
+        {
+          "id": "T01-LATEX-RENDER",
+          "patch": "PATCH-032..035",
+          "title": "Markdown 标题锚点与 KaTeX 公式稳定无边框渲染",
+          "intent": "自生效以来用户对话中无公式渲染失效、样式错乱或白屏反馈。",
+          "check": "no_katex_or_markdown_regression",
+          "blocking": true
+        }
+      ]
+    },
+    {
+      "id": "TOPIC-02",
+      "title": "右侧栏工作区文件树、基础 IDE 编辑器与安全路径门禁",
+      "category": "ide",
+      "lastLiveRelease": "v0.1.181-hotupdate-036",
+      "stagedInRelease": "v0.1.181-hotupdate-045",
+      "designIntents": [
+        {
+          "id": "T02-IDE-SMOOTH-AND-SAFE",
+          "patch": "PATCH-002..036 / PATCH-044",
+          "title": "右侧栏 IDE 文件浏览/编辑流畅且敏感目录门禁完好",
+          "intent": "生效后无 IDE 卡顿/打不开/500 报错反馈，且 PATCH-044 扩展敏感根目录阻断到位。",
+          "check": "no_ide_regression",
+          "blocking": true
+        }
+      ]
+    },
+    {
+      "id": "TOPIC-03",
+      "title": "顶部标签页、分组栏、右侧分屏面板与房间解耦导航",
+      "category": "navigation",
+      "lastLiveRelease": "v0.1.181-hotupdate-037",
+      "stagedInRelease": null,
+      "designIntents": [
+        {
+          "id": "T03-TABS-SPLIT-NAV",
+          "patch": "PATCH-011..037",
+          "title": "顶部标签页分组、显式分屏与房间解耦稳定无卡顿",
+          "intent": "生效后无标签页卡死、误弹分屏或房间/单聊串页反馈。",
+          "check": "no_tabs_split_regression",
+          "blocking": true
+        }
+      ]
+    },
+    {
+      "id": "TOPIC-04",
+      "title": "后端会话内核、有界商视口引擎、中英文流式零暂扣与多 Bot 气泡隔离",
+      "category": "conversation",
+      "lastLiveRelease": "v0.1.181-hotupdate-043",
+      "stagedInRelease": null,
+      "designIntents": [
+        {
+          "id": "T04-VIEWPORT-BUBBLES",
+          "patch": "PATCH-009..042",
+          "title": "有界商视口无回跳且多成员流式气泡零互相清空",
+          "intent": "生效后无滚动跳动、回跳、白屏或气泡被清等视口退化反馈。",
+          "check": "no_ui_viewport_regression",
+          "blocking": true
+        }
+      ]
+    },
+    {
+      "id": "TOPIC-05",
+      "title": "跨引擎工具预算与 Schema 净化、SWR 连接器、并发车道与运行时自愈",
+      "category": "runtime",
+      "lastLiveRelease": "v0.1.181-hotupdate-046",
+      "stagedInRelease": null,
+      "designIntents": [
+        {
+          "id": "T05-ROOM-PARALLEL",
+          "patch": "PATCH-038 / PATCH-045",
+          "title": "房间多成员并行车道实际并发执行（消灭首单锁房与房外退化）",
+          "intent": "多成员房间协作（房内/房外）及空闲单目标房内派工均走并行车道，不再触发 room jobs run one at a time 串行锁死。",
+          "check": "room_parallel_lanes",
+          "blocking": true
+        },
+        {
+          "id": "T05-TOOL-BUDGET",
+          "patch": "PATCH-001 / PATCH-003 / PATCH-038 / PATCH-045",
+          "title": "跨引擎 55 KB 工具预算优先保底核心协作与自动化工具",
+          "intent": "挂载桌面 59 项工具时优先保留 agents 核心工具配额，生效后零 unknown tool 丢失报错。",
+          "check": "no_tool_drop_unknown",
+          "blocking": true
+        },
+        {
+          "id": "T05-HANDOFF-SHARED-FILES",
+          "patch": "PATCH-045",
+          "title": "本机同宿主队友协作放行非敏感共享项目文件（仍阻断隐藏/系统目录）",
+          "intent": "生效后队友协作调用不再因本地共享项目文件“outside your working folder”被拒。",
+          "check": "coord_no_shared_file_refusal",
+          "blocking": true
+        },
+        {
+          "id": "T05-LOOP-GUARD-PRECISION",
+          "patch": "PATCH-045",
+          "title": "重复调用拦截器去截断误报（不再把多队友/深目录编辑误报卡死）",
+          "intent": "生效后 Same call repeated 截断误报归零，同时保持真死循环拦截能力。",
+          "check": "loop_guard_no_false_positives",
+          "blocking": false
+        }
+      ]
+    },
+    {
+      "id": "TOPIC-06",
+      "title": "本地零重签热更新、原子回合排空引擎、Fail-Closed 全量脚本验签与包体瘦身",
+      "category": "hotupdate",
+      "lastLiveRelease": "v0.1.181-hotupdate-043",
+      "stagedInRelease": "v0.1.181-hotupdate-045",
+      "designIntents": [
+        {
+          "id": "T06-HOTUPDATE-DRAIN",
+          "patch": "PATCH-008 / PATCH-026 / PATCH-044",
+          "title": "热更完整性、官方回滚母本完好且零异常重启中断",
+          "intent": "manifest 补丁 SHA 全一致、官方母本在位、自动更新零失败且无异常重启中断。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        }
+      ]
+    },
+    {
+      "id": "TOPIC-07",
+      "title": "前缀缓存 18 锚点切分、L3 离轮清零、技能语境化与温热引擎池限流",
+      "category": "performance",
+      "lastLiveRelease": "v0.1.181-hotupdate-046",
+      "stagedInRelease": "v0.1.181-hotupdate-047",
+      "designIntents": [
+        {
+          "id": "T07-ACP-POOL-CAP",
+          "patch": "PATCH-038 / PATCH-044",
+          "title": "常驻 Antigravity 引擎池 <= 8 槽且总 RSS <= 5.5 GB",
+          "intent": "空闲温热引擎池应受控在 8 槽以内且总常驻内存不超红线。",
+          "check": "acp_pool_within_cap",
+          "blocking": true
+        },
+        {
+          "id": "T07-PROMPT-SPLIT",
+          "patch": "PATCH-038 / PATCH-042 / PATCH-044",
+          "title": "prompt-split 18 锚点回执卫生与孤儿清理",
+          "intent": "无 leaves 旧格式与孤儿回执持续收敛清理。",
+          "check": "prompt_split_hygiene",
+          "blocking": false
+        }
+      ]
+    },
+    {
+      "id": "TOPIC-08",
+      "title": "影子 Git 共享对象池、池级无损跨包 repack 与多仓伞根拒止",
+      "category": "checkpoints",
+      "lastLiveRelease": "v0.1.181-hotupdate-038",
+      "stagedInRelease": "v0.1.181-hotupdate-045",
+      "designIntents": [
+        {
+          "id": "T08-POOL-COMPACT",
+          "patch": "PATCH-038 / PATCH-044",
+          "title": "影子池无多包膨胀且 checkpoints 总占受控",
+          "intent": "不存在 >=2 份 pack 且 >=200 MB 的膨胀影子池，多仓伞根不误建仓。",
+          "check": "checkpoint_pools_compact",
+          "blocking": true
+        }
+      ]
+    },
+    {
+      "id": "TOPIC-09",
+      "title": "L0–L3 几何支撑域、伞仓隔离、双通道话题门禁与跨域坐标退化",
+      "category": "context-sheaf",
+      "lastLiveRelease": "v0.1.181-hotupdate-043",
+      "stagedInRelease": "v0.1.181-hotupdate-045",
+      "designIntents": [
+        {
+          "id": "T09-NO-BLEED",
+          "patch": "PATCH-042 / PATCH-044",
+          "title": "支撑域限制映射与双层伞仓隔离（零跨域串味与重影）",
+          "intent": "生效后用户对话中无跨域/跨房间记忆串味或误召回反馈。",
+          "check": "no_context_bleed_signals",
+          "blocking": true
+        }
+      ]
+    },
+    {
+      "id": "TOPIC-10",
+      "title": "L2→L1→L0 几何记忆升格、模型语义整理、全局 L0 门禁与团队记忆跨 key 取代",
+      "category": "memory-governance",
+      "lastLiveRelease": "v0.1.181-hotupdate-043",
+      "stagedInRelease": "v0.1.181-hotupdate-045",
+      "designIntents": [
+        {
+          "id": "T10-MEMORY-HYGIENE",
+          "patch": "PATCH-042 / PATCH-043",
+          "title": "记忆层次卫生（无删除线残留、专题全带 scope:）",
+          "intent": "所有 Bot 的 MEMORY.md 零删除线残留，活跃专题笔记全部声明 scope:。",
+          "check": "memory_hygiene_clean",
+          "blocking": true
+        },
+        {
+          "id": "T10-GLOBAL-L0-GATE",
+          "patch": "PATCH-044",
+          "title": "全局 About me L0 门禁（<= 8 行跨部门通用约束）",
+          "intent": "单 Bot 局部偏好不得回流全局 profile.aboutMe。",
+          "check": "global_aboutme_clean",
+          "blocking": true
+        }
+      ]
+    },
+    {
+      "id": "TOPIC-11",
+      "title": "Electron 桌面壳集成、Ad-hoc 官方自动更新守卫与服务端总接线",
+      "category": "desktop-integration",
+      "lastLiveRelease": "v0.1.181-hotupdate-046",
+      "stagedInRelease": null,
+      "designIntents": [
+        {
+          "id": "T11-UPDATER-GUARD",
+          "patch": "PATCH-044 (P0-2)",
+          "title": "Ad-hoc 签名下官方自动更新守卫（生效后 updater.log 零新增报错）",
+          "intent": "官方自动更新检查在无开发者签名包下静默跳过，不再产生 updater.log 报错。",
+          "check": "updater_zero_post_errors",
+          "blocking": true
+        }
+      ]
+    }
+  ],
+  "releases": {
+    "v0.1.181-hotupdate-043": {
+      "previousReleaseId": "v0.1.181-hotupdate-038",
+      "deltaPatches": [
+        "PATCH-039",
+        "PATCH-040",
+        "PATCH-041",
+        "PATCH-042",
+        "PATCH-043"
+      ],
+      "summary": "有界商视口与多 Bot 气泡隔离、L0–L3 几何支撑域与作用域记忆召回、L2→L1→L0 记忆层次治理与删除线/跨 key 清理",
+      "designIntents": [
+        {
+          "id": "INTENT-043-MEMORY-HYGIENE",
+          "patch": "PATCH-042 / PATCH-043",
+          "title": "记忆层次卫生（无删除线残留、专题笔记带 scope: 支撑域）",
+          "intent": "所有 Bot 的 MEMORY.md 不残留过期删除线，所有活跃专题笔记均带 scope: 声明，防止扁平召回串味。",
+          "check": "memory_hygiene_clean",
+          "blocking": true
+        },
+        {
+          "id": "INTENT-043-NO-CONTEXT-BLEED",
+          "patch": "PATCH-042",
+          "title": "L0–L3 支撑域限制映射防跨域串味与重影",
+          "intent": "补丁生效后用户对话中不应出现“串味 / 跨房间 / 跨域误召回 / 重影”等上下文污染信号。",
+          "check": "no_context_bleed_signals",
+          "blocking": true
+        },
+        {
+          "id": "INTENT-043-BUBBLE-AND-VIEWPORT",
+          "patch": "PATCH-039 / PATCH-040 / PATCH-041",
+          "title": "有界商视口与多 Bot 气泡稳定渲染",
+          "intent": "补丁生效后不应出现滚动跳动、回跳、白屏或气泡被清等视口退化反馈。",
+          "check": "no_ui_viewport_regression",
+          "blocking": true
+        },
+        {
+          "id": "INTENT-043-NO-RESTART-INTERRUPTION",
+          "patch": "PATCH-043",
+          "title": "热更激活后零异常重启中断",
+          "intent": "生效后运行期间不应产生因补丁缺陷引发的服务端崩溃或 restartInterrupted 异常中断。",
+          "check": "no_restart_interrupted",
+          "blocking": true
+        }
+      ]
+    },
+    "v0.1.181-hotupdate-044": {
+      "previousReleaseId": "v0.1.181-hotupdate-043",
+      "deltaPatches": [
+        "PATCH-044"
+      ],
+      "summary": "全链路红队修复：双层嵌套伞仓隔离、Ad-hoc 官方自动更新守卫、35 文件 Fail-Closed 全量脚本验签与包体瘦身、全局 About me L0 门禁、多仓影子池拒止与无损 repack、孤儿 prompt-split 清理、空闲引擎池 8 槽/4GB 水位收紧",
+      "designIntents": [
+        {
+          "id": "INTENT-044-UPDATER-GUARD",
+          "patch": "PATCH-044 (P0-2)",
+          "title": "Ad-hoc 签名下官方自动更新守卫（生效后 updater.log 零新增报错）",
+          "intent": "hotupdate-044 生效后，electron/updater.mjs 应静默跳过无开发者签名包的官方自动更新检查，updater.log 自生效时刻起零新增 error。",
+          "check": "updater_zero_post_errors",
+          "blocking": true
+        },
+        {
+          "id": "INTENT-044-FAIL-CLOSED-SHA",
+          "patch": "PATCH-044 (P0-3)",
+          "title": "35 文件 Fail-Closed 验签激活且运行版本与激活版本完全一致",
+          "intent": "服务端 35 份脚本完整通过 SHA-256 校验，runningReleaseId 与 activeReleaseId 一致且零异常重启中断。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        },
+        {
+          "id": "INTENT-044-ACP-POOL-CAP",
+          "patch": "PATCH-044 (P1-5)",
+          "title": "常驻 Antigravity 引擎池 <= 8 槽且总 RSS 受控",
+          "intent": "IDLE_ENGINES_MOST=8 与 4GB 内存水位门限生效后，空闲常驻 antigravity-acp 进程数应受控在 <=8，总常驻 RSS 逐步回落。",
+          "check": "acp_pool_within_cap",
+          "blocking": true
+        },
+        {
+          "id": "INTENT-044-GLOBAL-ABOUTME-GATE",
+          "patch": "PATCH-044 (P0-4)",
+          "title": "全局 About me L0 门禁（防单 Bot 局部偏好回流全局）",
+          "intent": "全局 profile.aboutMe 保持精简跨部门通用约束（<=8 行），新增记忆变更不把单 Bot 局部偏好错误升格回全局。",
+          "check": "global_aboutme_clean",
+          "blocking": true
+        },
+        {
+          "id": "INTENT-044-CONTEXT-DOMAIN-ISOLATION",
+          "patch": "PATCH-044 (P0-1 / P1-5)",
+          "title": "双层嵌套伞仓隔离与短词界精确召回（零跨域串味）",
+          "intent": "生效后不出现跨子项目/跨房间记忆串味或短标签误命中信号。",
+          "check": "no_context_bleed_signals",
+          "blocking": true
+        },
+        {
+          "id": "INTENT-044-PROMPT-SPLIT-PRUNE",
+          "patch": "PATCH-044 (P1-4)",
+          "title": "孤儿 prompt-split 回执与旧格式清理",
+          "intent": "服务端启动与运行期按时回收孤儿 prompt-split 回执，旧格式无 leaves 回执不继续增长。",
+          "check": "prompt_split_hygiene",
+          "blocking": false
+        },
+        {
+          "id": "INTENT-044-CHECKPOINT-POOL-COMPACT",
+          "patch": "PATCH-044 (P1-1)",
+          "title": "多仓伞根拒止与影子池单包紧凑",
+          "intent": "影子 Git 对象池不再产生多 pack 膨胀（>=2 份 pack 且 >=200 MB）或伞根误建仓。",
+          "check": "checkpoint_pools_compact",
+          "blocking": false
+        }
+      ]
+    },
+    "v0.1.181-hotupdate-045": {
+      "previousReleaseId": "v0.1.181-hotupdate-044",
+      "deltaPatches": [
+        "PATCH-045"
+      ],
+      "summary": "补齐 TOPIC-05 未达设计意图与实测未覆盖痛点：打通房内/房外并行车道并消灭首单锁房、为 agents 核心协作与自动化工具设优先配额底线、放行本机同宿主非敏感共享项目文件协作传参、消除 loop-guard 截断标题与无参 Run 误报",
+      "designIntents": [
+        {
+          "id": "INTENT-045-ROOM-PARALLEL-LANES",
+          "patch": "PATCH-045",
+          "title": "房间多成员并行车道打通（消灭首单锁房与房外退化串行）",
+          "intent": "生效后多成员房间协作（含房外派单与房内分批派单）通过并行车道并发推进，不再频发 one-at-a-time 锁死。",
+          "check": "room_parallel_lanes",
+          "blocking": true
+        },
+        {
+          "id": "INTENT-045-AGENTS-BUDGET-FLOOR",
+          "patch": "PATCH-045",
+          "title": "Antigravity 工具预算优先保底核心协作与自动化工具",
+          "intent": "挂载桌面 59 项工具时优先保留 agents 紧凑底线配额并扩展保护名单，生效后零 unknown tool 静默丢失。",
+          "check": "no_tool_drop_unknown",
+          "blocking": true
+        },
+        {
+          "id": "INTENT-045-SHARED-HOST-HANDOFF-FILES",
+          "patch": "PATCH-045",
+          "title": "队友协作放行本机非敏感共享项目文件（保持隐藏/系统目录强阻断）",
+          "intent": "本机全权模式下队友协作传参本地共享项目文件不再报 outside your working folder，同时隐藏与系统目录仍被 403 拒绝。",
+          "check": "coord_no_shared_file_refusal",
+          "blocking": true
+        },
+        {
+          "id": "INTENT-045-LOOP-GUARD-PRECISION",
+          "patch": "PATCH-045",
+          "title": "重复调用拦截器去截断误报（消除 Run/长路径 File 假红错）",
+          "intent": "生效后多队友分派与同目录多文件编辑不再触发 Same call repeated 5× 截断误报。",
+          "check": "loop_guard_no_false_positives",
+          "blocking": false
+        }
+      ]
+    },
+    "v0.1.181-hotupdate-046": {
+      "previousReleaseId": "v0.1.181-hotupdate-045",
+      "deltaPatches": [
+        "PATCH-046"
+      ],
+      "summary": "加速降本组合优化（2-5项）：>8KB 工具结果头尾结构化外置裁剪与宿主机 read_file 行范围/预览、只读巡检/短查询轻量档分级路由（主脑零降档）、coordinate_bots 12 文件与 .lean/.py/.rs/.ts 源码附件放行及空参清洗、session/resume 系统提示词去重追加与 recent 跨日零抖动及 1h 旧回执加速回收",
+      "designIntents": [
+        {
+          "id": "INTENT-046-TOOL-SPILL-HEAD-TAIL",
+          "patch": "PATCH-046",
+          "title": "超大工具输出外置裁剪（>8KB 头尾预览 + 精确范围读）",
+          "intent": "生效后 agents 工具 >8KB 与宿主机大文本读取不再整块灌入未缓存上下文，保留尾部报错与行范围指针，降低未缓存输入膨胀。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        },
+        {
+          "id": "INTENT-046-HANDOFF-CODE-FILES-12",
+          "patch": "PATCH-046",
+          "title": "队友协作支持最多 12 个项目源码/形式文件传参（消灭 415/maxItems 失败）",
+          "intent": "生效后 coordinate_bots 传参 6–12 个 .lean/.py/.rs/.ts 等非可执行文本文件零 415/maxItems 报错，同时 .sh/.html 等可执行/脚本仍强阻断。",
+          "check": "coord_no_shared_file_refusal",
+          "blocking": true
+        },
+        {
+          "id": "INTENT-046-PROMPT-PREFIX-HYGIENE",
+          "patch": "PATCH-046",
+          "title": "session/resume 去重追加系统提示词与热变前缀/旧回执收敛",
+          "intent": "重启或引擎池回收后恢复会话不再重复追加 36 KB systemPrompt，跨日 recent 时间戳不触发无意义热变刷新，无 leaves 旧回执加速回收。",
+          "check": "prompt_split_hygiene",
+          "blocking": false
+        },
+        {
+          "id": "INTENT-046-MECHANICAL-FAST-ROUTE",
+          "patch": "PATCH-046",
+          "title": "纯只读巡检与短查询轻量档路由（高概念/形式/代码主脑零降档）",
+          "intent": "仅纯只读定时巡检与短事实查询路由到同厂商高速轻量档（失败自动回退主模型），数学/形式/架构/改码/深度语义审查严格锁定主模型。",
+          "check": "no_tool_drop_unknown",
+          "blocking": false
+        }
+      ]
+    },
+    "v0.1.181-hotupdate-047": {
+      "previousReleaseId": "v0.1.181-hotupdate-046",
+      "deltaPatches": [
+        "PATCH-047"
+      ],
+      "summary": "根治 ACP 会话重建（system prompt/团队花名册变动、sessionReset、reestablish）时提前吊销新回合 X-OMB-Session-Handle 导致 HTTP 401 与 agents/browser/data 全部工具丢失的故障",
+      "designIntents": [
+        {
+          "id": "INTENT-047-SESSION-HANDLE-OWNERSHIP",
+          "patch": "PATCH-047",
+          "title": "X-OMB-Session-Handle 绑定活体 AcpSession 生命周期（重建/重置零 401 丢工具）",
+          "intent": "生效后 ACP 会话因系统提示词、团队配置、MCP 拓扑变化或 sessionReset/reestablish 重建进程时，仅吊销旧进程句柄并为新进程签发全新有效句柄，不再出现 mcp_agents_* / browser / data 集体触发 unknown tool 的跨机器人通道断开故障。",
+          "check": "no_tool_drop_unknown",
+          "blocking": true
+        },
+        {
+          "id": "INTENT-047-HOTUPDATE-INTEGRITY",
+          "patch": "PATCH-047",
+          "title": "热更完整性与零异常重启中断",
+          "intent": "manifest 11 专题 SHA-256 与 35 份服务端脚本校验全通过，激活版本与运行版本一致且无异常重启中断。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        }
+      ]
+    },
+    "v0.1.181-hotupdate-048": {
+      "previousReleaseId": "v0.1.181-hotupdate-047",
+      "deltaPatches": [
+        "PATCH-048"
+      ],
+      "summary": "房间统一电脑入口与完整面板；房间文件独立归属；成员电脑预览支持房间线程并校验成员关系。",
+      "designIntents": [
+        {
+          "id": "INTENT-048-ROOM-COMPUTER",
+          "patch": "PATCH-048",
+          "title": "房间电脑入口与普通对话一致",
+          "intent": "房间显示 Monitor 按钮，复用电脑/浏览器/数据/文件及高级自动化页签，支持成员切换；文件仍归房间。房间电脑请求不再误报 no such task，不退回私聊环境。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        }
+      ]
+    },
+    "v0.1.181-hotupdate-049": {
+      "previousReleaseId": "v0.1.181-hotupdate-048",
+      "deltaPatches": [
+        "PATCH-049"
+      ],
+      "summary": "普通会话与房间复用 IDE 路径解析，支持冒号行号及列号的文本文件链接。",
+      "designIntents": []
+    },
+    "v0.1.181-hotupdate-050": {
+      "previousReleaseId": "v0.1.181-hotupdate-049",
+      "deltaPatches": [
+        "PATCH-050"
+      ],
+      "summary": "IDE经DATA_DIR只读白名单导航到工作文件，恢复自动展开、滚动和选中；内部配置与凭据不可见。",
+      "designIntents": []
+    },
+    "v0.1.181-hotupdate-051": {
+      "previousReleaseId": "v0.1.181-hotupdate-050",
+      "deltaPatches": [
+        "PATCH-051"
+      ],
+      "summary": "纯前端多同僚高并发降载：消除非切页后台附属任务事件滞留、合并不可见对话中间态活动补丁、隔离 ComputerPanel/RoomComputerPanel 全局重绘、收敛非选中工作态侧栏头像动画循环、跳过无监听后台流式 rAF 空唤醒。",
+      "designIntents": [
+        {
+          "id": "INTENT-051-RENDERER-MULTI-BOT-ISOLATION",
+          "patch": "PATCH-051",
+          "title": "多同僚高并发流式写入下窗口渲染器零冗余重绘与内存稳态",
+          "intent": "开启右侧电脑/IDE面板且多路后台同僚并发输出时，右侧面板与非当前选中侧栏头像不再被无关回合广播击穿，后台附属任务不无限滞留事件，纯前端热更新无需重启服务端。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        }
+      ]
+    },
+    "v0.1.181-hotupdate-052": {
+      "previousReleaseId": "v0.1.181-hotupdate-051",
+      "deltaPatches": [
+        "PATCH-052"
+      ],
+      "summary": "纯前端二次降载：本地桌面截屏预览防重入并放宽至 15s/60s 且失焦跳过、收件箱 pureScreen 隔离与零序列化标量比较、BurgerPill 单次 ResizeObserver 挂载消除重复强制回流。",
+      "designIntents": [
+        {
+          "id": "INTENT-052-LOCAL-PREVIEW-INBOX-BURGER-PERF",
+          "patch": "PATCH-052",
+          "title": "本地屏幕预览降频与收件箱/烹饪胶囊零冗余开销",
+          "intent": "同时开启屏幕面板、收件箱与工作态烹饪胶囊时，不再每 3s 全屏截屏拖垮 WindowServer/GPU，不再对收件箱列表做全量 JSON.stringify，也不再每次渲染重建 ResizeObserver 触发同步回流。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        }
+      ]
+    }
+  }
+}

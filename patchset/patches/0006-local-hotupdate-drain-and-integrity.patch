@@ -1,0 +1,1444 @@
+From 23e2e074cf55954e05653d13dc07ad2a08214457 Mon Sep 17 00:00:00 2001
+From: OpenMausBot Patchset Builder <patchset-builder@local>
+Date: Mon, 30 Nov 2026 01:31:45 +0800
+Subject: [PATCH] =?UTF-8?q?TOPIC-06:=20=E6=9C=AC=E5=9C=B0=E9=9B=B6?=
+ =?UTF-8?q?=E9=87=8D=E7=AD=BE=E7=83=AD=E6=9B=B4=E6=96=B0=E3=80=81=E5=8E=9F?=
+ =?UTF-8?q?=E5=AD=90=E5=9B=9E=E5=90=88=E6=8E=92=E7=A9=BA=E5=BC=95=E6=93=8E?=
+ =?UTF-8?q?=E3=80=81Fail-Closed=20=E5=85=A8=E9=87=8F=E8=84=9A=E6=9C=AC?=
+ =?UTF-8?q?=E9=AA=8C=E7=AD=BE=E4=B8=8E=E5=8C=85=E4=BD=93=E7=98=A6=E8=BA=AB?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ scripts/bundle-server.mjs            |   8 +-
+ scripts/desktop-server-entry.mjs     | 249 ++++++++++--
+ scripts/desktop-server-entry.test.ts | 163 ++++++++
+ server/local-update-drain.test.ts    | 329 ++++++++++++++++
+ server/local-update-drain.ts         | 551 +++++++++++++++++++++++++++
+ server/routes/local-update.ts        |  65 ++++
+ 6 files changed, 1327 insertions(+), 38 deletions(-)
+ create mode 100644 scripts/desktop-server-entry.test.ts
+ create mode 100644 server/local-update-drain.test.ts
+ create mode 100644 server/local-update-drain.ts
+ create mode 100644 server/routes/local-update.ts
+
+diff --git a/scripts/bundle-server.mjs b/scripts/bundle-server.mjs
+index bed7850..10bedae 100644
+--- a/scripts/bundle-server.mjs
++++ b/scripts/bundle-server.mjs
+@@ -175,6 +175,8 @@ await build({ entryPoints: [piMcpExtSrc], outfile: piMcpExtDest, bundle: true,
+ const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+ writeFileSync(join(root, "dist-server", "package.json"), `${JSON.stringify({ type: "module", version })}\n`);
+ 
+-// tsc copies the language packs server/server-lines.ts imports (13 MB) beside its own output. The bundles above carry
+-// the server's keys, so nothing reads the copies.
+-rmSync(join(root, "dist-server", "src", "locales"), { recursive: true, force: true });
++// tsc emits intermediate mirrors under dist-server/{server,shared,packages,companion,scripts,src} beside the
++// self-contained esbuild entrypoints above. Nothing in the packaged server imports those copies, so strip them.
++for (const dir of ["src", "server", "shared", "packages", "companion", "scripts"]) {
++  rmSync(join(root, "dist-server", dir), { recursive: true, force: true });
++}
+diff --git a/scripts/desktop-server-entry.mjs b/scripts/desktop-server-entry.mjs
+index 9e76803..634282a 100644
+--- a/scripts/desktop-server-entry.mjs
++++ b/scripts/desktop-server-entry.mjs
+@@ -1,49 +1,228 @@
+ // The packaged desktop and the container launcher run this instead of index.js: it turns on Node's
+-// on-disk compile cache for this process, so a relaunch reuses the compiled
+-// bundle, then runs the server unchanged. Copied, not bundled: bundling would
+-// inline index.js.
++// on-disk compile cache for this process, optionally loads a verified version-matched local update
++// bundle from <OMB_DATA_DIR>/local-updates/ (so future UI/server updates never modify or re-sign
++// the .app bundle), and falls back cleanly to the built-in ./index.js on any error.
++// Copied, not bundled: bundling would inline index.js.
++import { createHash } from "node:crypto";
+ import module from "node:module";
+-import { lstatSync, readdirSync, rmSync, utimesSync } from "node:fs";
+-import { basename, dirname, join, resolve } from "node:path";
++import { lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync } from "node:fs";
++import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
++import { fileURLToPath, pathToFileURL } from "node:url";
+ 
+-const cacheRoot = process.env.OMB_SERVER_COMPILE_CACHE;
+-// Engine CLIs, MCP servers and terminals the server spawns must not inherit
+-// it. enableCompileCache does not set NODE_COMPILE_CACHE, so they inherit
+-// nothing from this.
+-delete process.env.OMB_SERVER_COMPILE_CACHE;
++const SAFE_RELEASE_ID = /^[A-Za-z0-9._-]+$/;
++const SHA256_HEX = /^[a-f0-9]{64}$/i;
+ 
+-let enabled = false;
+-if (cacheRoot) {
++function isContainedIn(rootDir, targetPath) {
++  const rel = relative(rootDir, targetPath);
++  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
++}
++
++function sha256File(filePath) {
++  return createHash("sha256").update(readFileSync(filePath)).digest("hex");
++}
++
++const VERIFIED_SERVER_EXT_RE = /\.(?:js|mjs|ts)$/i;
++
++function listServerScriptFiles(rootDir, currentDir = rootDir, out = []) {
++  for (const entry of readdirSync(currentDir, { withFileTypes: true })) {
++    const abs = join(currentDir, entry.name);
++    if (entry.isDirectory()) {
++      listServerScriptFiles(rootDir, abs, out);
++    } else if (entry.isFile() && VERIFIED_SERVER_EXT_RE.test(entry.name)) {
++      out.push(relative(rootDir, abs).split("\\").join("/"));
++    }
++  }
++  return out;
++}
++
++function verifyServerFilesIntegrity(serverDir, manifestMap) {
++  const actualFiles = listServerScriptFiles(serverDir);
++  const hasExtraScripts = actualFiles.some((rel) => rel !== "index.js");
++  if (!manifestMap && !hasExtraScripts) return true;
++  if (!manifestMap || typeof manifestMap !== "object" || Array.isArray(manifestMap)) return false;
++
++  const expectedKeys = Object.keys(manifestMap);
++  if (expectedKeys.length < actualFiles.length) return false;
++  for (const rel of actualFiles) {
++    const expected = manifestMap[rel];
++    if (typeof expected !== "string" || !SHA256_HEX.test(expected)) return false;
++  }
++  for (const [rel, expected] of Object.entries(manifestMap)) {
++    if (typeof expected !== "string" || !SHA256_HEX.test(expected)) return false;
++    const target = resolve(serverDir, rel);
++    if (!isContainedIn(serverDir, target)) return false;
++    try {
++      if (!statSync(target).isFile()) return false;
++      if (sha256File(target).toLowerCase() !== expected.toLowerCase()) return false;
++    } catch {
++      return false;
++    }
++  }
++  return true;
++}
++
++/**
++ * Resolves a verified local hot-update bundle under <OMB_DATA_DIR>/local-updates/.
++ * Returns null if disabled, absent, mismatched with OMB_APP_VERSION, outside bundles/, or failing integrity checks.
++ */
++export function resolveLocalUpdate(env = process.env) {
++  if (env.OMB_DISABLE_LOCAL_UPDATES === "1") return null;
++  if (env.OMB_HOSTED === "1" || env.OMB_CLOUD_HOME === "1") return null;
++  const dataDir = env.OMB_DATA_DIR?.trim();
++  if (!dataDir) return null;
++
++  const updatesRoot = join(dataDir, "local-updates");
++  const activePath = join(updatesRoot, "active.json");
++  let active;
++  try {
++    active = JSON.parse(readFileSync(activePath, "utf8"));
++  } catch {
++    return null;
++  }
++
++  if (!active || typeof active !== "object" || active.schemaVersion !== 1) return null;
++  if (typeof active.releaseId !== "string" || !SAFE_RELEASE_ID.test(active.releaseId)) return null;
++
++  const appVersion = env.OMB_APP_VERSION?.trim();
++  if (appVersion) {
++    const expectedBase = typeof active.baseVersion === "string" ? active.baseVersion.replace(/^v/i, "") : "";
++    const runningBase = appVersion.replace(/^v/i, "");
++    if (!expectedBase || expectedBase !== runningBase) return null;
++  }
++
++  let bundlesRoot;
++  try {
++    bundlesRoot = realpathSync(join(updatesRoot, "bundles"));
++  } catch {
++    return null;
++  }
++
++  let uiDir;
++  let serverDir;
++  try {
++    if (typeof active.uiDir !== "string" || typeof active.serverDir !== "string") return null;
++    uiDir = realpathSync(active.uiDir);
++    serverDir = realpathSync(active.serverDir);
++  } catch {
++    return null;
++  }
++
++  if (!isContainedIn(bundlesRoot, uiDir) || !isContainedIn(bundlesRoot, serverDir)) return null;
++
++  const uiIndex = join(uiDir, "index.html");
++  const serverEntry = join(serverDir, "index.js");
++  try {
++    if (!statSync(uiIndex).isFile() || !statSync(serverEntry).isFile()) return null;
++  } catch {
++    return null;
++  }
++
++  // Fail-closed: both primary entry hashes are mandatory 64-char SHA-256 digests.
++  if (typeof active.serverEntrySha256 !== "string" || !SHA256_HEX.test(active.serverEntrySha256)) return null;
++  if (typeof active.uiIndexSha256 !== "string" || !SHA256_HEX.test(active.uiIndexSha256)) return null;
++
++  const actualServerSha = sha256File(serverEntry).toLowerCase();
++  const actualUiSha = sha256File(uiIndex).toLowerCase();
++  if (actualServerSha !== active.serverEntrySha256.toLowerCase()) return null;
++  if (actualUiSha !== active.uiIndexSha256.toLowerCase()) return null;
++
++  if (!verifyServerFilesIntegrity(serverDir, active.serverFilesSha256)) return null;
++
++  // Prefer the stable current-ui symlink when it resolves to uiDir so pure UI hot-updates take effect on Cmd+R.
++  let staticDir = uiDir;
++  const currentUiLink = join(updatesRoot, "current-ui");
++  try {
++    if (realpathSync(currentUiLink) === uiDir) staticDir = currentUiLink;
++  } catch {
++  }
++
++  return {
++    releaseId: active.releaseId,
++    baseVersion: active.baseVersion,
++    uiDir,
++    staticDir,
++    serverDir,
++    serverEntry,
++    serverEntrySha256: actualServerSha,
++    uiIndexSha256: actualUiSha,
++  };
++}
++
++function isExecutedDirectly() {
++  const entryArg = process.argv[1];
++  if (!entryArg) return false;
++  const selfPath = fileURLToPath(import.meta.url);
+   try {
+-    enabled = module.enableCompileCache(cacheRoot).status === module.constants.compileCacheStatus.ENABLED;
++    return realpathSync(entryArg) === realpathSync(selfPath);
+   } catch {
++    return resolve(entryArg) === resolve(selfPath);
+   }
+ }
+ 
+-await import("./index.js");
++async function boot() {
++  const cacheRoot = process.env.OMB_SERVER_COMPILE_CACHE;
++  // Engine CLIs, MCP servers and terminals the server spawns must not inherit
++  // it. enableCompileCache does not set NODE_COMPILE_CACHE, so they inherit
++  // nothing from this.
++  delete process.env.OMB_SERVER_COMPILE_CACHE;
+ 
+-// Node writes new entries when the process exits normally; a crash or a
+-// Windows kill skips that, so write them once the server is up. Then drop
+-// caches of other Node versions (one is left behind by each Electron
+-// upgrade) that no launch has used for a day. Only `v<node version>-…`
+-// directories inside the cache root Node reports are ever removed.
+-if (enabled) {
+-  setTimeout(() => {
++  let enabled = false;
++  if (cacheRoot) {
+     try {
+-      module.flushCompileCache();
+-      const current = module.getCompileCacheDir();
+-      if (dirname(current) !== resolve(cacheRoot)) return;
+-      const now = new Date();
+-      utimesSync(current, now, now);
+-      for (const name of readdirSync(cacheRoot)) {
+-        if (name === basename(current) || !/^v\d+\.\d+\.\d+-/.test(name)) continue;
+-        const stale = join(cacheRoot, name);
+-        const stat = lstatSync(stale);
+-        if (stat.isDirectory() && now - stat.mtimeMs > 24 * 60 * 60 * 1000) {
+-          rmSync(stale, { recursive: true, force: true });
+-        }
+-      }
++      enabled = module.enableCompileCache(cacheRoot).status === module.constants.compileCacheStatus.ENABLED;
+     } catch {
+     }
+-  }, 10_000).unref();
++  }
++
++  const update = resolveLocalUpdate(process.env);
++  if (update) {
++    const prevStaticDir = process.env.OMB_STATIC_DIR;
++    process.env.OMB_STATIC_DIR = update.staticDir;
++    process.env.OMB_LOCAL_UPDATE_RELEASE = update.releaseId;
++    process.env.OMB_LOCAL_UPDATE_SERVER_SHA256 = update.serverEntrySha256;
++    process.env.OMB_LOCAL_UPDATE_UI_SHA256 = update.uiIndexSha256;
++    try {
++      await import(pathToFileURL(update.serverEntry).href);
++    } catch (error) {
++      console.error(`[local-update] Failed to boot ${update.releaseId}; falling back to built-in server:`, error);
++      if (prevStaticDir === undefined) delete process.env.OMB_STATIC_DIR;
++      else process.env.OMB_STATIC_DIR = prevStaticDir;
++      delete process.env.OMB_LOCAL_UPDATE_RELEASE;
++      delete process.env.OMB_LOCAL_UPDATE_SERVER_SHA256;
++      delete process.env.OMB_LOCAL_UPDATE_UI_SHA256;
++      await import("./index.js");
++    }
++  } else {
++    await import("./index.js");
++  }
++
++  // Node writes new entries when the process exits normally; a crash or a
++  // Windows kill skips that, so write them once the server is up. Then drop
++  // caches of other Node versions (one is left behind by each Electron
++  // upgrade) that no launch has used for a day. Only `v<node version>-…`
++  // directories inside the cache root Node reports are ever removed.
++  if (enabled) {
++    setTimeout(() => {
++      try {
++        module.flushCompileCache();
++        const current = module.getCompileCacheDir();
++        if (dirname(current) !== resolve(cacheRoot)) return;
++        const now = new Date();
++        utimesSync(current, now, now);
++        for (const name of readdirSync(cacheRoot)) {
++          if (name === basename(current) || !/^v\d+\.\d+\.\d+-/.test(name)) continue;
++          const stale = join(cacheRoot, name);
++          const stat = lstatSync(stale);
++          if (stat.isDirectory() && now - stat.mtimeMs > 24 * 60 * 60 * 1000) {
++            rmSync(stale, { recursive: true, force: true });
++          }
++        }
++      } catch {
++      }
++    }, 10_000).unref();
++  }
++}
++
++if (isExecutedDirectly()) {
++  await boot();
+ }
+diff --git a/scripts/desktop-server-entry.test.ts b/scripts/desktop-server-entry.test.ts
+new file mode 100644
+index 0000000..b47ed5c
+--- /dev/null
++++ b/scripts/desktop-server-entry.test.ts
+@@ -0,0 +1,163 @@
++import { createHash } from "node:crypto";
++import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { afterEach, describe, expect, it } from "vitest";
++import { resolveLocalUpdate } from "./desktop-server-entry.mjs";
++
++const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
++
++describe("resolveLocalUpdate (desktop-server-entry.mjs)", () => {
++  const dirs: string[] = [];
++
++  const makeTempDataDir = () => {
++    const dir = mkdtempSync(join(tmpdir(), "omb-local-update-test-"));
++    dirs.push(dir);
++    return dir;
++  };
++
++  const seedValidUpdate = (dataDir: string, releaseId = "v0.1.181-patchset-001-008") => {
++    const updatesRoot = join(dataDir, "local-updates");
++    const bundleDir = join(updatesRoot, "bundles", releaseId);
++    const uiDir = join(bundleDir, "ui");
++    const serverDir = join(bundleDir, "server");
++    mkdirSync(uiDir, { recursive: true });
++    mkdirSync(serverDir, { recursive: true });
++    const html = "<!doctype html><html><body>ok</body></html>";
++    const entry = "export const ok = true;\n";
++    writeFileSync(join(uiDir, "index.html"), html);
++    writeFileSync(join(serverDir, "index.js"), entry);
++    symlinkSync(uiDir, join(updatesRoot, "current-ui"));
++    writeFileSync(
++      join(updatesRoot, "active.json"),
++      JSON.stringify({
++        schemaVersion: 1,
++        releaseId,
++        baseVersion: "0.1.181",
++        uiDir,
++        serverDir,
++        uiIndexSha256: sha256(html),
++        serverEntrySha256: sha256(entry),
++      }),
++    );
++    return { updatesRoot, bundleDir, uiDir, serverDir };
++  };
++
++  afterEach(() => {
++    while (dirs.length) {
++      const dir = dirs.pop()!;
++      rmSync(dir, { recursive: true, force: true });
++    }
++  });
++
++  it("returns null when no local update is installed or when disabled", () => {
++    const dataDir = makeTempDataDir();
++    expect(resolveLocalUpdate({ OMB_DATA_DIR: dataDir, OMB_APP_VERSION: "0.1.181" })).toBeNull();
++
++    seedValidUpdate(dataDir);
++    expect(resolveLocalUpdate({ OMB_DATA_DIR: dataDir, OMB_APP_VERSION: "0.1.181", OMB_DISABLE_LOCAL_UPDATES: "1" })).toBeNull();
++    expect(resolveLocalUpdate({ OMB_DATA_DIR: dataDir, OMB_APP_VERSION: "0.1.181", OMB_HOSTED: "1" })).toBeNull();
++  });
++
++  it("resolves a valid version-matched update and prefers the current-ui symlink", () => {
++    const dataDir = makeTempDataDir();
++    const { updatesRoot, uiDir, serverDir } = seedValidUpdate(dataDir);
++    const resolved = resolveLocalUpdate({ OMB_DATA_DIR: dataDir, OMB_APP_VERSION: "0.1.181" });
++    expect(resolved).not.toBeNull();
++    expect(resolved!.releaseId).toBe("v0.1.181-patchset-001-008");
++    expect(resolved!.uiDir).toBe(realpathSync(uiDir));
++    expect(resolved!.staticDir).toBe(join(updatesRoot, "current-ui"));
++    expect(resolved!.serverEntry).toBe(join(realpathSync(serverDir), "index.js"));
++  });
++
++  it("ignores updates built for a different official base version", () => {
++    const dataDir = makeTempDataDir();
++    seedValidUpdate(dataDir);
++    expect(resolveLocalUpdate({ OMB_DATA_DIR: dataDir, OMB_APP_VERSION: "0.1.182" })).toBeNull();
++  });
++
++  it("rejects tampered bundles whose SHA-256 does not match active.json", () => {
++    const dataDir = makeTempDataDir();
++    const { serverDir } = seedValidUpdate(dataDir);
++    writeFileSync(join(serverDir, "index.js"), "console.log('tampered');\n");
++    expect(resolveLocalUpdate({ OMB_DATA_DIR: dataDir, OMB_APP_VERSION: "0.1.181" })).toBeNull();
++  });
++
++  it("fails closed when active.json omits hashes or when auxiliary server proxy scripts lack verified hashes", () => {
++    const dataDir = makeTempDataDir();
++    const { updatesRoot, uiDir, serverDir } = seedValidUpdate(dataDir);
++    // Omitting serverEntrySha256 / uiIndexSha256 must fail closed.
++    writeFileSync(
++      join(updatesRoot, "active.json"),
++      JSON.stringify({
++        schemaVersion: 1,
++        releaseId: "v0.1.181-patchset-001-008",
++        baseVersion: "0.1.181",
++        uiDir,
++        serverDir,
++      }),
++    );
++    expect(resolveLocalUpdate({ OMB_DATA_DIR: dataDir, OMB_APP_VERSION: "0.1.181" })).toBeNull();
++
++    // Adding an extra proxy script without a complete serverFilesSha256 manifest must fail closed.
++    const proxyBody = "export const proxy = true;\n";
++    writeFileSync(join(serverDir, "mcp-gate.js"), proxyBody);
++    const html = "<!doctype html><html><body>ok</body></html>";
++    const entry = "export const ok = true;\n";
++    writeFileSync(
++      join(updatesRoot, "active.json"),
++      JSON.stringify({
++        schemaVersion: 1,
++        releaseId: "v0.1.181-patchset-001-008",
++        baseVersion: "0.1.181",
++        uiDir,
++        serverDir,
++        uiIndexSha256: sha256(html),
++        serverEntrySha256: sha256(entry),
++      }),
++    );
++    expect(resolveLocalUpdate({ OMB_DATA_DIR: dataDir, OMB_APP_VERSION: "0.1.181" })).toBeNull();
++
++    // Providing exact serverFilesSha256 allows loading; tampering mcp-gate.js rejects it again.
++    writeFileSync(
++      join(updatesRoot, "active.json"),
++      JSON.stringify({
++        schemaVersion: 1,
++        releaseId: "v0.1.181-patchset-001-008",
++        baseVersion: "0.1.181",
++        uiDir,
++        serverDir,
++        uiIndexSha256: sha256(html),
++        serverEntrySha256: sha256(entry),
++        serverFilesSha256: {
++          "index.js": sha256(entry),
++          "mcp-gate.js": sha256(proxyBody),
++        },
++      }),
++    );
++    expect(resolveLocalUpdate({ OMB_DATA_DIR: dataDir, OMB_APP_VERSION: "0.1.181" })).not.toBeNull();
++    writeFileSync(join(serverDir, "mcp-gate.js"), "export const proxy = 'evil';\n");
++    expect(resolveLocalUpdate({ OMB_DATA_DIR: dataDir, OMB_APP_VERSION: "0.1.181" })).toBeNull();
++  });
++
++  it("rejects paths escaping local-updates/bundles/", () => {
++    const dataDir = makeTempDataDir();
++    const outside = makeTempDataDir();
++    mkdirSync(join(outside, "ui"), { recursive: true });
++    mkdirSync(join(outside, "server"), { recursive: true });
++    writeFileSync(join(outside, "ui", "index.html"), "<html></html>");
++    writeFileSync(join(outside, "server", "index.js"), "export {};");
++    mkdirSync(join(dataDir, "local-updates", "bundles"), { recursive: true });
++    writeFileSync(
++      join(dataDir, "local-updates", "active.json"),
++      JSON.stringify({
++        schemaVersion: 1,
++        releaseId: "escape-attempt",
++        baseVersion: "0.1.181",
++        uiDir: join(outside, "ui"),
++        serverDir: join(outside, "server"),
++      }),
++    );
++    expect(resolveLocalUpdate({ OMB_DATA_DIR: dataDir, OMB_APP_VERSION: "0.1.181" })).toBeNull();
++  });
++});
+diff --git a/server/local-update-drain.test.ts b/server/local-update-drain.test.ts
+new file mode 100644
+index 0000000..18e51be
+--- /dev/null
++++ b/server/local-update-drain.test.ts
+@@ -0,0 +1,329 @@
++import { createHash } from "node:crypto";
++import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
++import type { IncomingMessage, ServerResponse } from "node:http";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { admit } from "./admission.ts";
++import { createLocalUpdateDrain, readVerifiedStagedLocalUpdate, type ActiveAtomicTurn } from "./local-update-drain.ts";
++import { createLocalUpdateRoutes } from "./routes/local-update.ts";
++import { PASS, type RouteContext } from "./routes/table.ts";
++
++const tempDirs: string[] = [];
++
++function makeTempDir(): string {
++  const dir = mkdtempSync(join(tmpdir(), "omb-local-update-drain-"));
++  tempDirs.push(dir);
++  return dir;
++}
++
++function sha256(text: string): string {
++  return createHash("sha256").update(text).digest("hex");
++}
++
++function stageBundle(dataDir: string, releaseId: string, opts: {
++  baseVersion?: string;
++  uiContent?: string;
++  serverContent?: string;
++  patches?: string[];
++  tamperServerHash?: boolean;
++} = {}) {
++  const baseVersion = opts.baseVersion ?? "0.1.181";
++  const uiContent = opts.uiContent ?? `<html>${releaseId}</html>`;
++  const serverContent = opts.serverContent ?? `// server ${releaseId}`;
++  const updatesRoot = join(dataDir, "local-updates");
++  const bundleDir = join(updatesRoot, "bundles", releaseId);
++  const uiDir = join(bundleDir, "ui");
++  const serverDir = join(bundleDir, "server");
++  mkdirSync(uiDir, { recursive: true });
++  mkdirSync(serverDir, { recursive: true });
++  writeFileSync(join(uiDir, "index.html"), uiContent, "utf8");
++  writeFileSync(join(serverDir, "index.js"), serverContent, "utf8");
++  const uiHash = sha256(uiContent);
++  const serverHash = opts.tamperServerHash ? "0".repeat(64) : sha256(serverContent);
++  writeFileSync(
++    join(updatesRoot, "active.json"),
++    JSON.stringify({
++      schemaVersion: 1,
++      releaseId,
++      baseVersion,
++      patches: opts.patches ?? ["PATCH-026"],
++      uiDir,
++      serverDir,
++      uiIndexSha256: uiHash,
++      serverEntrySha256: serverHash,
++      appliedAt: "2026-11-28T00:00:00Z",
++    }),
++    "utf8",
++  );
++  return { uiHash, serverHash, updatesRoot };
++}
++
++afterEach(() => {
++  vi.useRealTimers();
++  for (const dir of tempDirs.splice(0)) {
++    rmSync(dir, { recursive: true, force: true });
++  }
++});
++
++describe("local-update-drain atomic-turn protection (PATCH-026)", () => {
++  it("distinguishes pending server updates from UI-only updates and rejects tampered or mismatched bundles", () => {
++    const dataDir = makeTempDir();
++    const v1 = stageBundle(dataDir, "v0.1.181-hotupdate-026", {
++      uiContent: "<html>ui-v1</html>",
++      serverContent: "// server-v1",
++    });
++
++    const drain = createLocalUpdateDrain({
++      dataDir,
++      env: {
++        OMB_APP_VERSION: "0.1.181",
++        OMB_LOCAL_UPDATE_RELEASE: "v0.1.181-hotupdate-026",
++        OMB_LOCAL_UPDATE_SERVER_SHA256: v1.serverHash,
++        OMB_LOCAL_UPDATE_UI_SHA256: v1.uiHash,
++      },
++      listActiveTurns: () => [],
++      restart: () => {},
++    });
++
++    expect(drain.snapshot().pendingServerReload).toBe(false);
++    expect(drain.snapshot().pendingUiReloadOnly).toBe(false);
++
++    // UI-only change: server hash stays identical, so no server restart is needed.
++    stageBundle(dataDir, "v0.1.181-hotupdate-027", {
++      uiContent: "<html>ui-v2</html>",
++      serverContent: "// server-v1",
++    });
++    expect(drain.snapshot().pendingServerReload).toBe(false);
++    expect(drain.snapshot().pendingUiReloadOnly).toBe(true);
++
++    // Server change: pendingServerReload becomes true.
++    stageBundle(dataDir, "v0.1.181-hotupdate-028", {
++      uiContent: "<html>ui-v2</html>",
++      serverContent: "// server-v2",
++    });
++    expect(drain.snapshot().pendingServerReload).toBe(true);
++    expect(drain.snapshot().pendingUiReloadOnly).toBe(false);
++
++    // Tampered SHA-256 fails verification and never shows as a valid staged release.
++    stageBundle(dataDir, "v0.1.181-hotupdate-029", { tamperServerHash: true });
++    expect(readVerifiedStagedLocalUpdate(dataDir, { OMB_APP_VERSION: "0.1.181" })).toBeNull();
++
++    // Base version mismatch fails verification.
++    stageBundle(dataDir, "v0.1.182-hotupdate-001", { baseVersion: "0.1.182" });
++    expect(readVerifiedStagedLocalUpdate(dataDir, { OMB_APP_VERSION: "0.1.181" })).toBeNull();
++
++    drain.dispose();
++  });
++
++  it("never restarts while any atomic turn is running, then restarts cleanly once all active turns settle", () => {
++    vi.useFakeTimers();
++    const dataDir = makeTempDir();
++    stageBundle(dataDir, "v0.1.181-hotupdate-026", { serverContent: "// server-v2" });
++
++    let activeTurns: ActiveAtomicTurn[] = [
++      { kind: "direct", threadId: "t-nimbus", botId: "b-nimbus", botName: "Nimbus", label: "Nimbus · T1" },
++      { kind: "room", threadId: "t-room", groupId: "g-core", groupName: "核心演进", label: "核心演进 (观象)" },
++    ];
++    const restart = vi.fn();
++
++    const drain = createLocalUpdateDrain({
++      dataDir,
++      env: { OMB_APP_VERSION: "0.1.181" },
++      listActiveTurns: () => activeTurns,
++      restart,
++      settleGraceMs: 300,
++      drainPollMs: 500,
++    });
++
++    const req = drain.requestDrain();
++    expect(req.ok).toBe(true);
++    expect(drain.isDraining()).toBe(true);
++    expect(drain.state()).toBe("draining");
++    expect(drain.snapshot().activeCount).toBe(2);
++
++    // Even after long running turns, never interrupt mid-turn.
++    vi.advanceTimersByTime(60_000);
++    expect(restart).not.toHaveBeenCalled();
++    expect(drain.state()).toBe("draining");
++
++    // Turn 1 finishes; Turn 2 is still running -> still holds.
++    activeTurns = [activeTurns[1]!];
++    drain.noteActivity();
++    vi.advanceTimersByTime(5_000);
++    expect(restart).not.toHaveBeenCalled();
++    expect(drain.snapshot().activeCount).toBe(1);
++
++    // Turn 2 finishes -> enters 300ms settle grace, then restarts exactly once.
++    activeTurns = [];
++    drain.noteActivity();
++    vi.advanceTimersByTime(250);
++    expect(restart).not.toHaveBeenCalled();
++
++    vi.advanceTimersByTime(60);
++    expect(restart).toHaveBeenCalledTimes(1);
++    expect(drain.state()).toBe("restarting");
++
++    // Cannot cancel once restarting has begun.
++    const cancel = drain.cancelDrain();
++    expect(cancel.ok).toBe(false);
++
++    drain.dispose();
++  });
++
++  it("can cancel drain before restart and immediately resumes queued sends", () => {
++    vi.useFakeTimers();
++    const dataDir = makeTempDir();
++    stageBundle(dataDir, "v0.1.181-hotupdate-026", { serverContent: "// server-v2" });
++
++    const activeTurns: ActiveAtomicTurn[] = [
++      { kind: "direct", threadId: "t-1", botId: "b-1", botName: "精简", label: "精简" },
++    ];
++    const restart = vi.fn();
++    const onResumed = vi.fn();
++
++    const drain = createLocalUpdateDrain({
++      dataDir,
++      env: { OMB_APP_VERSION: "0.1.181" },
++      listActiveTurns: () => activeTurns,
++      restart,
++      onResumed,
++    });
++
++    expect(drain.requestDrain().ok).toBe(true);
++    expect(drain.isDraining()).toBe(true);
++
++    const cancelled = drain.cancelDrain();
++    expect(cancelled.ok).toBe(true);
++    expect(drain.isDraining()).toBe(false);
++    expect(drain.state()).toBe("idle");
++    expect(onResumed).toHaveBeenCalledTimes(1);
++
++    vi.advanceTimersByTime(5_000);
++    expect(restart).not.toHaveBeenCalled();
++
++    drain.dispose();
++  });
++
++  it("consumes verified CLI reload-request.json signals newer than boot and ignores stale signals", () => {
++    vi.useFakeTimers();
++    let clock = 10_000;
++    const dataDir = makeTempDir();
++    const staged = stageBundle(dataDir, "v0.1.181-hotupdate-026", { serverContent: "// server-v2" });
++
++    // Stale signal written before boot must be ignored and cleaned.
++    writeFileSync(
++      join(staged.updatesRoot, "reload-request.json"),
++      JSON.stringify({
++        releaseId: "v0.1.181-hotupdate-026",
++        serverEntrySha256: staged.serverHash,
++        requestedAt: 9_000,
++      }),
++      "utf8",
++    );
++
++    const restart = vi.fn();
++    const drain = createLocalUpdateDrain({
++      dataDir,
++      env: { OMB_APP_VERSION: "0.1.181" },
++      watchSignalFile: true,
++      listActiveTurns: () => [],
++      restart,
++      settleGraceMs: 50,
++      now: () => clock,
++    });
++
++    drain.start();
++    drain.pollSignalFile();
++    expect(drain.state()).toBe("idle");
++    expect(restart).not.toHaveBeenCalled();
++
++    // Fresh signal written after boot triggers drain and clean restart.
++    clock = 12_000;
++    writeFileSync(
++      join(staged.updatesRoot, "reload-request.json"),
++      JSON.stringify({
++        releaseId: "v0.1.181-hotupdate-026",
++        serverEntrySha256: staged.serverHash,
++        requestedAt: 11_500,
++      }),
++      "utf8",
++    );
++    drain.pollSignalFile();
++    expect(drain.isDraining()).toBe(true);
++    vi.advanceTimersByTime(60);
++    expect(restart).toHaveBeenCalledTimes(1);
++
++    drain.dispose();
++  });
++
++  it("gates new turns durably in admission.ts while draining", () => {
++    expect(admit("direct", {}, { draining: true })).toEqual({ action: "queue" });
++    expect(admit("room", {}, { draining: true })).toEqual({ action: "queue" });
++    expect(admit("opened-thread", {}, { draining: true })).toEqual({ action: "queue" });
++    expect(admit("incident", {}, { draining: true })).toEqual({ action: "queue" });
++    expect(admit("peer", {}, { draining: true })).toEqual({ action: "refuse", code: "busy" });
++    expect(admit("unattended", {}, { botPresent: true, draining: true })).toEqual({ action: "refuse", code: "busy" });
++    expect(admit("guarded", {}, { draining: true })).toEqual({ action: "refuse", code: "guarded_busy" });
++  });
++
++  it("enforces owner/admin auth and disabled guards on /api/local-update/* routes", async () => {
++    const dataDir = makeTempDir();
++    stageBundle(dataDir, "v0.1.181-hotupdate-026", { serverContent: "// server-v2" });
++    let activeTurns: ActiveAtomicTurn[] = [
++      { kind: "direct", threadId: "t-1", botId: "b-1", botName: "Nimbus", label: "Nimbus" },
++    ];
++    const drain = createLocalUpdateDrain({
++      dataDir,
++      env: { OMB_APP_VERSION: "0.1.181" },
++      listActiveTurns: () => activeTurns,
++      restart: () => {},
++    });
++    const route = createLocalUpdateRoutes({ drain });
++
++    const call = async (method: string, path: string, auth: RouteContext["auth"], body: unknown = {}) => {
++      let status = 0;
++      let payload: unknown = null;
++      const result = await route({
++        req: {} as IncomingMessage,
++        res: {} as ServerResponse,
++        url: new URL(`http://127.0.0.1:18789${path}`),
++        path,
++        method,
++        auth,
++        json: (_res, code, data) => {
++          status = code;
++          payload = data;
++        },
++        readBody: async () => body,
++      });
++      return { result, status, payload };
++    };
++
++    // Unrelated route passes through.
++    const pass = await call("GET", "/api/health", { kind: "loopback", scopes: ["admin", "client"] });
++    expect(pass.result).toBe(PASS);
++
++    // Service-trust loopback is rejected.
++    const denied = await call("GET", "/api/local-update/status", { kind: "loopback", scopes: ["client"], trust: "service" });
++    expect(denied.status).toBe(403);
++
++    // Owner loopback can inspect, drain, and cancel.
++    const ownerAuth: RouteContext["auth"] = { kind: "loopback", scopes: ["admin", "client"] };
++    const statusRes = await call("GET", "/api/local-update/status", ownerAuth);
++    expect(statusRes.status).toBe(200);
++    expect((statusRes.payload as { pendingServerReload: boolean; activeCount: number }).pendingServerReload).toBe(true);
++    expect((statusRes.payload as { activeCount: number }).activeCount).toBe(1);
++
++    const drainRes = await call("POST", "/api/local-update/drain-reload", ownerAuth, {});
++    expect(drainRes.status).toBe(200);
++    expect((drainRes.payload as { state: string }).state).toBe("draining");
++
++    const cancelRes = await call("POST", "/api/local-update/cancel-drain", ownerAuth, {});
++    expect(cancelRes.status).toBe(200);
++    expect((cancelRes.payload as { state: string }).state).toBe("idle");
++
++    activeTurns = [];
++    drain.dispose();
++  });
++});
+diff --git a/server/local-update-drain.ts b/server/local-update-drain.ts
+new file mode 100644
+index 0000000..115f978
+--- /dev/null
++++ b/server/local-update-drain.ts
+@@ -0,0 +1,551 @@
++import { createHash } from "node:crypto";
++import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
++import { isAbsolute, join, relative, resolve } from "node:path";
++
++const SAFE_RELEASE_ID = /^[A-Za-z0-9._-]+$/;
++const SHA256_HEX = /^[a-f0-9]{64}$/i;
++
++export type LocalUpdateDrainState = "idle" | "draining" | "restarting";
++
++export interface ActiveAtomicTurn {
++  kind: "direct" | "room" | "routine";
++  threadId: string;
++  label: string;
++  botId?: string;
++  botName?: string;
++  groupId?: string;
++  groupName?: string;
++  runId?: string;
++}
++
++export interface StagedLocalUpdate {
++  releaseId: string;
++  baseVersion: string;
++  patches: string[];
++  uiDir: string;
++  serverDir: string;
++  uiIndexSha256: string;
++  serverEntrySha256: string;
++  appliedAt: string | null;
++}
++
++export interface BootLocalUpdateIdentity {
++  bootedAt: number;
++  runningReleaseId: string | null;
++  runningServerEntrySha256: string | null;
++  runningUiIndexSha256: string | null;
++}
++
++export interface LocalUpdateDrainSnapshot {
++  enabled: boolean;
++  state: LocalUpdateDrainState;
++  bootedAt: number;
++  runningReleaseId: string | null;
++  runningServerEntrySha256: string | null;
++  stagedReleaseId: string | null;
++  stagedServerEntrySha256: string | null;
++  stagedPatches: string[];
++  stagedAppliedAt: string | null;
++  pendingServerReload: boolean;
++  pendingUiReloadOnly: boolean;
++  activeTurns: ActiveAtomicTurn[];
++  activeCount: number;
++  drainStartedAt: number | null;
++  targetReleaseId: string | null;
++}
++
++export interface LocalUpdateDrainDeps {
++  dataDir: string;
++  env?: NodeJS.ProcessEnv;
++  /** Disabled on hosted/cloud deployments or when OMB_DISABLE_LOCAL_UPDATES=1. */
++  disabled?: () => boolean;
++  /** Whether to watch `<dataDir>/local-updates/reload-request.json` for CLI-initiated drain requests. */
++  watchSignalFile?: boolean;
++  /** Enumerate all in-flight atomic turns that must finish before server reload. */
++  listActiveTurns(): ActiveAtomicTurn[];
++  /** Trigger clean server exit (the desktop supervisor respawns the new bundle automatically). */
++  restart(): void;
++  /** Called if a drain is cancelled so queued work resumes immediately. */
++  onResumed?(): void;
++  /** Optional hook when state transitions. */
++  onStateChanged?(snapshot: LocalUpdateDrainSnapshot): void;
++  /** Grace window (ms) after activeTurns hits 0 before triggering restart, ensuring synchronous flushes settle. */
++  settleGraceMs?: number;
++  /** Fallback poll cadence (ms) while draining. */
++  drainPollMs?: number;
++  /** Poll cadence (ms) for CLI signal file `reload-request.json`. */
++  signalPollMs?: number;
++  now?: () => number;
++  log?: (line: string) => void;
++}
++
++interface ReloadSignalFile {
++  releaseId: string | null;
++  serverEntrySha256: string | null;
++  action?: "reload" | "clear";
++  requestedAt: number;
++}
++
++function isContainedIn(rootDir: string, targetPath: string): boolean {
++  const rel = relative(rootDir, targetPath);
++  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
++}
++
++function sha256File(filePath: string): string {
++  return createHash("sha256").update(readFileSync(filePath)).digest("hex");
++}
++
++function safeSha256File(filePath: string): string | null {
++  try {
++    if (!statSync(filePath).isFile()) return null;
++    return sha256File(filePath);
++  } catch {
++    return null;
++  }
++}
++
++function atomicWriteJson(filePath: string, payload: unknown): void {
++  try {
++    const dir = join(filePath, "..");
++    mkdirSync(dir, { recursive: true, mode: 0o700 });
++    const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`;
++    writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
++    renameSync(tmp, filePath);
++  } catch {
++    // Best-effort status telemetry for local CLI scripts; never crash the server.
++  }
++}
++
++const VERIFIED_SERVER_EXT_RE = /\.(?:js|mjs|ts)$/i;
++
++function listServerScriptFiles(rootDir: string, currentDir = rootDir, out: string[] = []): string[] {
++  for (const entry of readdirSync(currentDir, { withFileTypes: true })) {
++    const abs = join(currentDir, entry.name);
++    if (entry.isDirectory()) {
++      listServerScriptFiles(rootDir, abs, out);
++    } else if (entry.isFile() && VERIFIED_SERVER_EXT_RE.test(entry.name)) {
++      out.push(relative(rootDir, abs).split("\\").join("/"));
++    }
++  }
++  return out;
++}
++
++function verifyServerFilesIntegrity(serverDir: string, manifestMap: unknown): boolean {
++  const actualFiles = listServerScriptFiles(serverDir);
++  const hasExtraScripts = actualFiles.some((rel) => rel !== "index.js");
++  if (!manifestMap && !hasExtraScripts) return true;
++  if (!manifestMap || typeof manifestMap !== "object" || Array.isArray(manifestMap)) return false;
++
++  const record = manifestMap as Record<string, unknown>;
++  if (Object.keys(record).length < actualFiles.length) return false;
++  for (const rel of actualFiles) {
++    const expected = record[rel];
++    if (typeof expected !== "string" || !SHA256_HEX.test(expected)) return false;
++  }
++  for (const [rel, expected] of Object.entries(record)) {
++    if (typeof expected !== "string" || !SHA256_HEX.test(expected)) return false;
++    const target = resolve(serverDir, rel);
++    if (!isContainedIn(serverDir, target)) return false;
++    const actual = safeSha256File(target);
++    if (!actual || actual.toLowerCase() !== expected.toLowerCase()) return false;
++  }
++  return true;
++}
++
++/**
++ * Inspects and cryptographically verifies `<dataDir>/local-updates/active.json` using the same containment
++ * and SHA-256 rules as `scripts/desktop-server-entry.mjs`. Returns null when absent, mismatched, or invalid.
++ */
++export function readVerifiedStagedLocalUpdate(
++  dataDir: string,
++  env: NodeJS.ProcessEnv = process.env,
++): StagedLocalUpdate | null {
++  if (env.OMB_DISABLE_LOCAL_UPDATES === "1") return null;
++  if (env.OMB_HOSTED === "1" || env.OMB_CLOUD_HOME === "1") return null;
++
++  const updatesRoot = join(dataDir, "local-updates");
++  const activePath = join(updatesRoot, "active.json");
++  let active: Record<string, unknown>;
++  try {
++    const parsed = JSON.parse(readFileSync(activePath, "utf8"));
++    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
++    active = parsed as Record<string, unknown>;
++  } catch {
++    return null;
++  }
++
++  if (active.schemaVersion !== 1) return null;
++  if (typeof active.releaseId !== "string" || !SAFE_RELEASE_ID.test(active.releaseId)) return null;
++
++  const appVersion = env.OMB_APP_VERSION?.trim();
++  const rawBase = typeof active.baseVersion === "string" ? active.baseVersion.trim() : "";
++  const normalizedBase = rawBase.replace(/^v/i, "");
++  if (appVersion) {
++    const runningBase = appVersion.replace(/^v/i, "");
++    if (!normalizedBase || normalizedBase !== runningBase) return null;
++  }
++
++  let bundlesRoot: string;
++  let uiDir: string;
++  let serverDir: string;
++  try {
++    bundlesRoot = realpathSync(join(updatesRoot, "bundles"));
++    if (typeof active.uiDir !== "string" || typeof active.serverDir !== "string") return null;
++    uiDir = realpathSync(active.uiDir);
++    serverDir = realpathSync(active.serverDir);
++  } catch {
++    return null;
++  }
++
++  if (!isContainedIn(bundlesRoot, uiDir) || !isContainedIn(bundlesRoot, serverDir)) return null;
++
++  const uiIndex = join(uiDir, "index.html");
++  const serverEntry = join(serverDir, "index.js");
++  const actualUiSha = safeSha256File(uiIndex);
++  const actualServerSha = safeSha256File(serverEntry);
++  if (!actualUiSha || !actualServerSha) return null;
++
++  // Fail-closed: both primary entry hashes are mandatory 64-char SHA-256 digests.
++  if (typeof active.serverEntrySha256 !== "string" || !SHA256_HEX.test(active.serverEntrySha256)) return null;
++  if (typeof active.uiIndexSha256 !== "string" || !SHA256_HEX.test(active.uiIndexSha256)) return null;
++  if (actualServerSha.toLowerCase() !== active.serverEntrySha256.toLowerCase()) return null;
++  if (actualUiSha.toLowerCase() !== active.uiIndexSha256.toLowerCase()) return null;
++  if (!verifyServerFilesIntegrity(serverDir, active.serverFilesSha256)) return null;
++
++  const patches = Array.isArray(active.patches)
++    ? active.patches.filter((item): item is string => typeof item === "string")
++    : [];
++
++  return {
++    releaseId: active.releaseId,
++    baseVersion: normalizedBase || rawBase,
++    patches,
++    uiDir,
++    serverDir,
++    uiIndexSha256: actualUiSha,
++    serverEntrySha256: actualServerSha,
++    appliedAt: typeof active.appliedAt === "string" ? active.appliedAt : null,
++  };
++}
++
++/** Captures the running server's hot-update identity once at process startup. */
++export function captureBootLocalUpdateIdentity(
++  dataDir: string,
++  env: NodeJS.ProcessEnv = process.env,
++  now: () => number = Date.now,
++): BootLocalUpdateIdentity {
++  const runningReleaseId = env.OMB_LOCAL_UPDATE_RELEASE?.trim() || null;
++  let runningServerEntrySha256 = env.OMB_LOCAL_UPDATE_SERVER_SHA256?.trim() || null;
++  let runningUiIndexSha256 = env.OMB_LOCAL_UPDATE_UI_SHA256?.trim() || null;
++
++  if (runningReleaseId && SAFE_RELEASE_ID.test(runningReleaseId)) {
++    const bundleDir = join(dataDir, "local-updates", "bundles", runningReleaseId);
++    if (!runningServerEntrySha256) {
++      runningServerEntrySha256 = safeSha256File(join(bundleDir, "server", "index.js"));
++    }
++    if (!runningUiIndexSha256) {
++      runningUiIndexSha256 = safeSha256File(join(bundleDir, "ui", "index.html"));
++    }
++  }
++
++  return {
++    bootedAt: now(),
++    runningReleaseId,
++    runningServerEntrySha256,
++    runningUiIndexSha256,
++  };
++}
++
++export function createLocalUpdateDrain(deps: LocalUpdateDrainDeps) {
++  const env = deps.env ?? process.env;
++  const now = deps.now ?? Date.now;
++  const settleGraceMs = deps.settleGraceMs ?? 300;
++  const drainPollMs = deps.drainPollMs ?? 500;
++  const signalPollMs = deps.signalPollMs ?? 1_500;
++  const updatesRoot = join(deps.dataDir, "local-updates");
++  const signalFilePath = join(updatesRoot, "reload-request.json");
++  const statusFilePath = join(updatesRoot, "reload-status.json");
++
++  const boot = captureBootLocalUpdateIdentity(deps.dataDir, env, now);
++  let state: LocalUpdateDrainState = "idle";
++  let drainStartedAt: number | null = null;
++  let targetReleaseId: string | null = null;
++  let settleTimer: ReturnType<typeof setTimeout> | null = null;
++  let drainPollTimer: ReturnType<typeof setInterval> | null = null;
++  let signalPollTimer: ReturnType<typeof setInterval> | null = null;
++  let disposed = false;
++
++  const isEnabled = (): boolean => {
++    if (deps.disabled?.()) return false;
++    if (env.OMB_DISABLE_LOCAL_UPDATES === "1") return false;
++    if (env.OMB_HOSTED === "1" || env.OMB_CLOUD_HOME === "1") return false;
++    return true;
++  };
++
++  const clearDrainTimers = () => {
++    if (settleTimer) {
++      clearTimeout(settleTimer);
++      settleTimer = null;
++    }
++    if (drainPollTimer) {
++      clearInterval(drainPollTimer);
++      drainPollTimer = null;
++    }
++  };
++
++  const dedupeTurns = (turns: ActiveAtomicTurn[]): ActiveAtomicTurn[] => {
++    const seen = new Set<string>();
++    const out: ActiveAtomicTurn[] = [];
++    for (const turn of turns) {
++      const key = `${turn.kind}:${turn.threadId}`;
++      if (seen.has(key)) continue;
++      seen.add(key);
++      out.push(turn);
++    }
++    return out;
++  };
++
++  const snapshot = (): LocalUpdateDrainSnapshot => {
++    const enabled = isEnabled();
++    const staged = enabled ? readVerifiedStagedLocalUpdate(deps.dataDir, env) : null;
++    const stagedReleaseId = staged?.releaseId ?? null;
++    const stagedServerEntrySha256 = staged?.serverEntrySha256 ?? null;
++    const stagedUiIndexSha256 = staged?.uiIndexSha256 ?? null;
++
++    const pendingServerReload = enabled && (
++      staged !== null
++        ? boot.runningServerEntrySha256 !== stagedServerEntrySha256
++        : boot.runningReleaseId !== null
++    );
++    const pendingUiReloadOnly = enabled && !pendingServerReload && staged !== null && (
++      boot.runningReleaseId !== stagedReleaseId ||
++      (boot.runningUiIndexSha256 !== null && boot.runningUiIndexSha256 !== stagedUiIndexSha256)
++    );
++    const activeTurns = dedupeTurns(deps.listActiveTurns());
++
++    return {
++      enabled,
++      state,
++      bootedAt: boot.bootedAt,
++      runningReleaseId: boot.runningReleaseId,
++      runningServerEntrySha256: boot.runningServerEntrySha256,
++      stagedReleaseId,
++      stagedServerEntrySha256,
++      stagedPatches: staged?.patches ?? [],
++      stagedAppliedAt: staged?.appliedAt ?? null,
++      pendingServerReload,
++      pendingUiReloadOnly,
++      activeTurns,
++      activeCount: activeTurns.length,
++      drainStartedAt,
++      targetReleaseId,
++    };
++  };
++
++  const writeStatusFile = (snap: LocalUpdateDrainSnapshot) => {
++    if (!deps.watchSignalFile || !snap.enabled) return;
++    atomicWriteJson(statusFilePath, {
++      schemaVersion: 1,
++      state: snap.state,
++      bootedAt: snap.bootedAt,
++      runningReleaseId: snap.runningReleaseId,
++      runningServerEntrySha256: snap.runningServerEntrySha256,
++      stagedReleaseId: snap.stagedReleaseId,
++      targetReleaseId: snap.targetReleaseId,
++      activeCount: snap.activeCount,
++      activeTurns: snap.activeTurns,
++      drainStartedAt: snap.drainStartedAt,
++      updatedAt: now(),
++    });
++  };
++
++  const finishDrainAndRestart = () => {
++    if (disposed || state !== "draining") return;
++    const remaining = dedupeTurns(deps.listActiveTurns());
++    if (remaining.length > 0) {
++      // A turn was still settling when grace elapsed; keep waiting until it finishes cleanly.
++      writeStatusFile(snapshot());
++      return;
++    }
++    clearDrainTimers();
++    state = "restarting";
++    const snap = snapshot();
++    writeStatusFile(snap);
++    deps.onStateChanged?.(snap);
++    deps.log?.(`[local-update-drain] all atomic turns settled; restarting server to activate ${targetReleaseId ?? "built-in"}`);
++    deps.restart();
++  };
++
++  const evaluateBarrier = () => {
++    if (disposed || state !== "draining") return;
++    const snap = snapshot();
++    writeStatusFile(snap);
++    if (snap.activeCount > 0) {
++      if (settleTimer) {
++        clearTimeout(settleTimer);
++        settleTimer = null;
++      }
++      return;
++    }
++    if (settleTimer) return;
++    if (settleGraceMs <= 0) {
++      finishDrainAndRestart();
++      return;
++    }
++    settleTimer = setTimeout(() => {
++      settleTimer = null;
++      finishDrainAndRestart();
++    }, settleGraceMs);
++    settleTimer.unref?.();
++  };
++
++  const requestDrain = (opts?: { force?: boolean }): { ok: true; snapshot: LocalUpdateDrainSnapshot } | { ok: false; status: 403 | 409; error: string } => {
++    if (!isEnabled()) {
++      return { ok: false, status: 403, error: "Local hot-update reload is disabled on this server." };
++    }
++    if (state === "restarting") {
++      return { ok: false, status: 409, error: "Server reload is already in progress." };
++    }
++    const current = snapshot();
++    if (!opts?.force && !current.pendingServerReload) {
++      return { ok: false, status: 409, error: "No pending local server hot-update is staged." };
++    }
++    if (state === "draining") {
++      evaluateBarrier();
++      return { ok: true, snapshot: snapshot() };
++    }
++
++    state = "draining";
++    drainStartedAt = now();
++    targetReleaseId = current.stagedReleaseId;
++    const next = snapshot();
++    writeStatusFile(next);
++    deps.onStateChanged?.(next);
++    deps.log?.(
++      `[local-update-drain] entered atomic-turn drain for ${targetReleaseId ?? "built-in"} (${next.activeCount} active turn(s))`,
++    );
++
++    if (!drainPollTimer) {
++      drainPollTimer = setInterval(() => evaluateBarrier(), drainPollMs);
++      drainPollTimer.unref?.();
++    }
++    evaluateBarrier();
++    return { ok: true, snapshot: snapshot() };
++  };
++
++  const cancelDrain = (): { ok: true; snapshot: LocalUpdateDrainSnapshot } | { ok: false; status: 403 | 409; error: string } => {
++    if (!isEnabled()) {
++      return { ok: false, status: 403, error: "Local hot-update reload is disabled on this server." };
++    }
++    if (state === "restarting") {
++      return { ok: false, status: 409, error: "Server has already started restarting and can no longer cancel." };
++    }
++    if (state === "idle") {
++      return { ok: true, snapshot: snapshot() };
++    }
++    clearDrainTimers();
++    state = "idle";
++    drainStartedAt = null;
++    targetReleaseId = null;
++    const next = snapshot();
++    writeStatusFile(next);
++    deps.onStateChanged?.(next);
++    deps.log?.("[local-update-drain] drain cancelled; resuming queued turns");
++    deps.onResumed?.();
++    return { ok: true, snapshot: next };
++  };
++
++  const pollSignalFile = () => {
++    if (disposed || !deps.watchSignalFile || !isEnabled() || state !== "idle") return;
++    let raw: string;
++    try {
++      raw = readFileSync(signalFilePath, "utf8");
++    } catch {
++      return;
++    }
++    let parsed: ReloadSignalFile | null = null;
++    try {
++      const candidate = JSON.parse(raw);
++      if (candidate && typeof candidate === "object" && typeof candidate.requestedAt === "number") {
++        parsed = candidate as ReloadSignalFile;
++      }
++    } catch {
++      parsed = null;
++    }
++
++    // Consume the signal file once observed so a corrupt or stale file never loops.
++    try {
++      unlinkSync(signalFilePath);
++    } catch {
++      // Ignore if already removed.
++    }
++    if (!parsed || parsed.requestedAt <= boot.bootedAt) return;
++
++    const current = snapshot();
++    if (parsed.action === "clear") {
++      if (current.stagedReleaseId === null && boot.runningReleaseId !== null) {
++        requestDrain();
++      }
++      return;
++    }
++
++    if (
++      current.pendingServerReload &&
++      current.stagedReleaseId !== null &&
++      parsed.releaseId === current.stagedReleaseId &&
++      typeof parsed.serverEntrySha256 === "string" &&
++      current.stagedServerEntrySha256 !== null &&
++      parsed.serverEntrySha256.toLowerCase() === current.stagedServerEntrySha256.toLowerCase()
++    ) {
++      requestDrain();
++    }
++  };
++
++  const start = () => {
++    if (disposed || !isEnabled()) return;
++    if (deps.watchSignalFile) {
++      // Clean stale reload signals written before this server booted so restarts never loop.
++      try {
++        const parsed = JSON.parse(readFileSync(signalFilePath, "utf8"));
++        if (!parsed || typeof parsed.requestedAt !== "number" || parsed.requestedAt <= boot.bootedAt) {
++          rmSync(signalFilePath, { force: true });
++        }
++      } catch {
++        // Absent or unreadable.
++      }
++      writeStatusFile(snapshot());
++      if (!signalPollTimer) {
++        signalPollTimer = setInterval(() => pollSignalFile(), signalPollMs);
++        signalPollTimer.unref?.();
++      }
++    }
++  };
++
++  const noteActivity = () => {
++    if (state === "draining") evaluateBarrier();
++  };
++
++  const dispose = () => {
++    disposed = true;
++    clearDrainTimers();
++    if (signalPollTimer) {
++      clearInterval(signalPollTimer);
++      signalPollTimer = null;
++    }
++  };
++
++  return {
++    boot,
++    isDraining: (): boolean => state !== "idle",
++    state: (): LocalUpdateDrainState => state,
++    snapshot,
++    requestDrain,
++    cancelDrain,
++    noteActivity,
++    pollSignalFile,
++    start,
++    dispose,
++  };
++}
++
++export type LocalUpdateDrain = ReturnType<typeof createLocalUpdateDrain>;
+diff --git a/server/routes/local-update.ts b/server/routes/local-update.ts
+new file mode 100644
+index 0000000..5cbe2c3
+--- /dev/null
++++ b/server/routes/local-update.ts
+@@ -0,0 +1,65 @@
++import { z } from "zod";
++import { ownerOrAdmin } from "../request-auth.ts";
++import type { LocalUpdateDrain } from "../local-update-drain.ts";
++import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
++
++export interface LocalUpdateRouteDeps {
++  drain: LocalUpdateDrain;
++}
++
++const PREFIX = "/api/local-update/";
++const drainBodySchema = z.object({ force: z.boolean().optional() }).optional();
++
++export function createLocalUpdateRoutes(deps: LocalUpdateRouteDeps): RouteHandler {
++  return async (ctx: RouteContext): Promise<typeof PASS | void> => {
++    if (!ctx.path.startsWith(PREFIX)) return PASS;
++
++    if (!ownerOrAdmin(ctx.auth)) {
++      return void ctx.json(ctx.res, 403, {
++        error: "Only the local owner or an admin can inspect or reload local updates.",
++        code: "forbidden",
++      });
++    }
++
++    if (ctx.path === `${PREFIX}status`) {
++      if (ctx.method !== "GET") return void ctx.json(ctx.res, 405, { error: "method not allowed" });
++      const snap = deps.drain.snapshot();
++      if (!snap.enabled) {
++        return void ctx.json(ctx.res, 403, {
++          error: "Local hot-update reload is only available on a local desktop OpenMausBot.",
++          code: "local_update_disabled",
++        });
++      }
++      return void ctx.json(ctx.res, 200, snap);
++    }
++
++    if (ctx.path === `${PREFIX}drain-reload`) {
++      if (ctx.method !== "POST") return void ctx.json(ctx.res, 405, { error: "method not allowed" });
++      let force = false;
++      try {
++        const raw = await ctx.readBody(ctx.req, 4096);
++        const parsed = drainBodySchema.safeParse(raw ?? undefined);
++        if (!parsed.success) return void ctx.json(ctx.res, 400, { error: "invalid body" });
++        force = parsed.data?.force === true;
++      } catch {
++        return void ctx.json(ctx.res, 400, { error: "invalid body" });
++      }
++      const outcome = deps.drain.requestDrain({ force });
++      if (!outcome.ok) {
++        return void ctx.json(ctx.res, outcome.status, { error: outcome.error });
++      }
++      return void ctx.json(ctx.res, 200, outcome.snapshot);
++    }
++
++    if (ctx.path === `${PREFIX}cancel-drain`) {
++      if (ctx.method !== "POST") return void ctx.json(ctx.res, 405, { error: "method not allowed" });
++      const outcome = deps.drain.cancelDrain();
++      if (!outcome.ok) {
++        return void ctx.json(ctx.res, outcome.status, { error: outcome.error });
++      }
++      return void ctx.json(ctx.res, 200, outcome.snapshot);
++    }
++
++    return PASS;
++  };
++}
+-- 
+2.50.1 (Apple Git-155)
+

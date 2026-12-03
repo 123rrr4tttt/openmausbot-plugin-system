@@ -1,0 +1,8 @@
+{
+  "version": "0.1.181",
+  "upstream": "09a4d73cb8f659c0fb9fd4d9b9a9ff2f6df9636a",
+  "cdhash": "5be3023ba12183a63a65885d0b856e551c946d53",
+  "targeted_tests_passed": 115,
+  "bundled_server_smoke": "passed",
+  "isolated_app_swap_and_restore": "passed"
+}
