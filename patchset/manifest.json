@@ -145,17 +145,18 @@
         "patches/0001-ui-theme-typography-and-katex.patch"
       ],
       "sha256": {
-        "patches/0001-ui-theme-typography-and-katex.patch": "3f12166f92931a90b514735c761699b2d472ec9ca641ef871524da01504b1085"
+        "patches/0001-ui-theme-typography-and-katex.patch": "026ce132d5defcd724d328165861a940700bffa40b691e8d8f535cf150a88dc4"
       },
       "fileCount": 11,
-      "bytes": 117339,
+      "bytes": 117272,
       "coversLinearPatches": [
         "PATCH-001",
         "PATCH-032",
         "PATCH-033",
         "PATCH-034",
         "PATCH-035",
-        "PATCH-054"
+        "PATCH-054",
+        "PATCH-055"
       ],
       "dependsOn": []
     },
@@ -212,10 +213,10 @@
         "patches/0003-split-tabs-and-navigation.patch"
       ],
       "sha256": {
-        "patches/0003-split-tabs-and-navigation.patch": "b08c340ed361d2904a2243354231dc6802142327e2c7a4f34dac0b78d5c811f6"
+        "patches/0003-split-tabs-and-navigation.patch": "9eb382a2f3cdf4e0169cc6545cc336853ae7dc267d650463e6190a5ae6d443b1"
       },
       "fileCount": 49,
-      "bytes": 382149,
+      "bytes": 381861,
       "coversLinearPatches": [
         "PATCH-011",
         "PATCH-013",
@@ -231,7 +232,8 @@
         "PATCH-051",
         "PATCH-052",
         "PATCH-053",
-        "PATCH-054"
+        "PATCH-054",
+        "PATCH-055"
       ],
       "dependsOn": [
         "TOPIC-02"
@@ -250,10 +252,10 @@
         "patches/0004-conversation-kernel-and-quotient-viewport.patch"
       ],
       "sha256": {
-        "patches/0004-conversation-kernel-and-quotient-viewport.patch": "e6b6a9767be7e2c0b913749d6bf389390c8b41ef72f07e62e1b90dd849036e50"
+        "patches/0004-conversation-kernel-and-quotient-viewport.patch": "f58aae230504270e58b00e83ac6a2ec04c85ba87126cb60fa4302b9f72e6abeb"
       },
       "fileCount": 70,
-      "bytes": 547435,
+      "bytes": 547388,
       "coversLinearPatches": [
         "PATCH-009",
         "PATCH-012",
@@ -271,7 +273,8 @@
         "PATCH-051",
         "PATCH-052",
         "PATCH-053",
-        "PATCH-054"
+        "PATCH-054",
+        "PATCH-055"
       ],
       "dependsOn": [
         "TOPIC-03"

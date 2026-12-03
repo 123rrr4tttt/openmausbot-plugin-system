@@ -4531,7 +4531,7 @@ index 0000000..a0f424f
 +  });
 +});
 diff --git a/src/components/room-feed/RoomFeedView.tsx b/src/components/room-feed/RoomFeedView.tsx
-index 927a6f5..0184c4c 100644
+index 927a6f5..1f0d33a 100644
 --- a/src/components/room-feed/RoomFeedView.tsx
 +++ b/src/components/room-feed/RoomFeedView.tsx
 @@ -1,14 +1,19 @@
@@ -4679,12 +4679,7 @@ index 927a6f5..0184c4c 100644
            {folderOpen && <div className="w-full px-5"><div className="mb-1"><RoomWorkingFolder group={group} /></div></div>}
          </GlassBar>
          <div ref={scrollRef} data-feed-fade="" className="glass-scroller h-full overflow-x-hidden overflow-y-auto px-4 [overflow-anchor:none]"
-@@ -162,10 +225,10 @@ export function RoomFeedView({ group }: { group: Group }) {
-             )}
-           </div>
-         </div>
--        <div ref={composerDockRef} className="absolute inset-x-0 bottom-0 z-[2] chat-column-dock">
-+        <div ref={composerDockRef} style={{ contain: "layout style" }} className="absolute inset-x-0 bottom-0 z-[2] chat-column-dock">
+@@ -166,6 +229,6 @@ export function RoomFeedView({ group }: { group: Group }) {
            <FeedComposer group={group} members={members} onPending={waiting} onStarted={started} />
          </div>
        </GlassScrollFrame>

@@ -1075,3 +1075,8 @@
   - 构建指纹：`uiIndexSha256 = 8735535825d662b922a4455a3d71dcb7e03c998ccc9a2b01a0147d880058620a`，`serverEntrySha256 = b453d0a749993034177dd6d14d9ce06924f6ebe6c9ef70cfce1792ebd31cd6d1`；`/Applications/OpenMausBot.app` 原签名未触碰；修改前备份位于 `patch-054-previous/`
   - 生效方式：因含服务端视图作用域 SSE 升级，已交付至 `openmausbot-patches/updates/v0.1.181-hotupdate-054/`，由 `auto-update-watcher.py` 在全线程空闲时自动安全排空并重载生效（不打断运行中线程）
   - 架构设计文档：[architecture-perf-overhaul.md](file:///Users/wangyiliang/.openmausbot/task-workspaces/536d3607-1320-48ee-8b94-92bd0b69a61b/57a86698-f430-494d-813d-a95a6675fec4/architecture-perf-overhaul.md)、[phase4-server-view-scoped-sse.md](file:///Users/wangyiliang/.openmausbot/task-workspaces/536d3607-1320-48ee-8b94-92bd0b69a61b/57a86698-f430-494d-813d-a95a6675fec4/phase4-server-view-scoped-sse.md)
+
+### PATCH-055（2026-12-03 · `v0.1.181-hotupdate-055` · 纯前端无重启热更新 · 修复对话右键菜单被层叠上下文遮挡）
+- **归属正交专题**：`TOPIC-01`（`src/styles.css`）、`TOPIC-03`（`src/components/room-feed/RoomFeedView.tsx`）、`TOPIC-04`（`src/components/ConversationShell.tsx`）。
+- **根因**：`PATCH-054` 在 `.transcript-row` 引入 `content-visibility: auto`（隐式启用 `contain: layout style paint` 造成溢出裁剪与独立层叠上下文），并在 `ConversationShell.tsx` / `RoomFeedView.tsx` 的 `composerDockRef` 引入 `contain: "layout style"`（成为后代 `position: fixed` 菜单包含块并锁在 `z-[2]`），导致对话区右键菜单被遮挡/裁切；因 Phase 3 动态高度虚拟化与 CSS 变量隔离已生效，移除这 3 处属性无性能回退且恢复菜单正常层叠。
+- **验证与构建**：隔离仓提交 `3f0354d`（0 服务端改动）；`typecheck`、`oxlint`、`chat-width.test.ts`（15/15）、`composer-dock.test.ts`（6/6）及干净基线 `v0.1.181-hotupdate-055` 全量构建与打包自检全绿。

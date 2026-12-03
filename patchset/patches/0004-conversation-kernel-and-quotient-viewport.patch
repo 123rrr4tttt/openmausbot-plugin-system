@@ -1291,10 +1291,10 @@ index 27ae7d0..4f51eaa 100644
 +});
 diff --git a/src/components/ConversationShell.tsx b/src/components/ConversationShell.tsx
 new file mode 100644
-index 0000000..a1abcf2
+index 0000000..5f29e5d
 --- /dev/null
 +++ b/src/components/ConversationShell.tsx
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,184 @@
 +import { type CSSProperties, type ReactNode, type RefObject } from "react";
 +import { cn } from "@/lib/cn";
 +import type { CitationAttachment } from "@/lib/citations";
@@ -1454,7 +1454,6 @@ index 0000000..a1abcf2
 +
 +        <div
 +          ref={composerDockRef}
-+          style={{ contain: "layout style" }}
 +          className={cn(
 +            "absolute inset-x-0 bottom-0 z-[2] chat-column-dock",
 +            dockPointerEventsNone && "pointer-events-none",

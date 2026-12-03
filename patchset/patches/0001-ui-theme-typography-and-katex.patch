@@ -2452,10 +2452,10 @@ index 594ed52..e024ca6 100644
  
  /** A line whose only math delimiters are `\(…\)` pairs that open and close on it. */
 diff --git a/src/styles.css b/src/styles.css
-index 81fdb75..cc6ea81 100644
+index 81fdb75..abc48ba 100644
 --- a/src/styles.css
 +++ b/src/styles.css
-@@ -1328,6 +1328,20 @@
+@@ -1328,6 +1328,18 @@
  [data-reply-bubble] > [data-reply-table] + * .chat-md > .md-heading:first-child {
    margin-top: 6px;
  }
@@ -2467,8 +2467,6 @@ index 81fdb75..cc6ea81 100644
 +  width: 100%;
 +  min-width: 0;
 +  gap: var(--transcript-gap, 0.75rem);
-+  content-visibility: auto;
-+  contain-intrinsic-size: auto 88px;
 +}
 +[data-simple-rows] {
 +  --transcript-gap: 1rem;
@@ -2476,7 +2474,7 @@ index 81fdb75..cc6ea81 100644
  /* A card under its own bot's bubble (and a bubble under its card) sits 12px below it, not the 16px between senders. */
  [data-simple-rows] > [data-tuck] > :first-child {
    margin-top: -4px;
-@@ -3939,6 +3953,12 @@ button:disabled.bg-danger {
+@@ -3939,6 +3951,12 @@ button:disabled.bg-danger {
    [data-chathead-tabs]::before { left: 0; background: radial-gradient(circle at 100% 100%, transparent calc(var(--chat-card-radius) - 0.5px), var(--color-edge) calc(var(--chat-card-radius) - 0.5px), var(--color-edge) var(--chat-card-radius), var(--color-panel) calc(var(--chat-card-radius) + 0.5px)); }
    [data-chathead-tabs]::after { right: 0; background: radial-gradient(circle at 0 100%, transparent calc(var(--chat-card-radius) - 0.5px), var(--color-edge) calc(var(--chat-card-radius) - 0.5px), var(--color-edge) var(--chat-card-radius), var(--color-panel) calc(var(--chat-card-radius) + 0.5px)); }
    [data-chathead-tabs]:has([data-panel-beside])::after { display: none; }
@@ -2489,7 +2487,7 @@ index 81fdb75..cc6ea81 100644
    :root:has([data-chathead-tabs="simple"]) [data-sidebar] { border-image: linear-gradient(to bottom, transparent 60px, var(--color-edge) 60px) 1; }
    :root:has([data-chathead-tabs="advanced"]) [data-sidebar] { border-image: linear-gradient(to bottom, transparent 54px, var(--color-edge) 54px) 1; }
    :root[data-skin="midnight"]:has([data-chathead-tabs]) { --color-frame: #0a0a0a; }
-@@ -3947,6 +3967,9 @@ button:disabled.bg-danger {
+@@ -3947,6 +3965,9 @@ button:disabled.bg-danger {
    :root:has([data-chathead-tabs="simple"]) [data-sidebar-top-row="simple"] :is([data-rail-toggle], [data-sidebar-top-buttons] button.size-9) { width: 32px; height: 32px; }
    [data-chathead-tabs] [data-chathead-row] { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; height: 100%; }
    [data-chathead-tabs] [data-chathead-identity] { grid-column: 2; justify-self: stretch; align-self: stretch; -webkit-app-region: drag !important; }
@@ -2499,7 +2497,7 @@ index 81fdb75..cc6ea81 100644
    [data-chathead-tabs] [data-chathead-identity] > :not([data-thread-tabs], [data-chathead-status]) { display: none; }
    [data-chathead-tabs="advanced"] [data-chathead-identity] { margin-inline-start: 8px; }
    [data-chathead-tabs] [data-chathead-controls] { grid-column: 3; margin-inline-start: 8px; gap: 10px; }
-@@ -3971,6 +3994,8 @@ button:disabled.bg-danger {
+@@ -3971,6 +3992,8 @@ button:disabled.bg-danger {
  }
  .thread-tab[aria-selected="true"]::before,
  .thread-tab[aria-selected="true"] + .thread-tab::before,
@@ -2508,7 +2506,7 @@ index 81fdb75..cc6ea81 100644
  .thread-tab:hover::before,
  .thread-tab:hover + .thread-tab::before { opacity: 0; }
  .thread-tab[data-entering] { animation: thread-tab-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both; }
-@@ -3983,3 +4008,157 @@ button:disabled.bg-danger {
+@@ -3983,3 +4006,157 @@ button:disabled.bg-danger {
  :root[data-reduced-motion="true"] .thread-tab,
  :root[data-reduced-motion="true"] .thread-tab::before,
  :root[data-reduced-motion="true"] .thread-tab-indicator { animation: none !important; transition: none !important; }
