@@ -1,5 +1,5 @@
 diff --git a/server/admission.ts b/server/admission.ts
-index 15a25a1..545ea82 100644
+index 15a25a11f523ff34f5a59aa0ae9a49281f4ec05c..545ea8275442f98c6911e9821e2549c7ee6f4fdf 100644
 --- a/server/admission.ts
 +++ b/server/admission.ts
 @@ -73,6 +73,8 @@ export interface AdmissionState {
@@ -64,7 +64,7 @@ index 15a25a1..545ea82 100644
        }
 diff --git a/server/advertised-schema.test.ts b/server/advertised-schema.test.ts
 new file mode 100644
-index 0000000..70d3f25
+index 0000000000000000000000000000000000000000..70d3f25a210f52fc2c27ba828caf35beeb7d1502
 --- /dev/null
 +++ b/server/advertised-schema.test.ts
 @@ -0,0 +1,62 @@
@@ -132,7 +132,7 @@ index 0000000..70d3f25
 +});
 diff --git a/server/advertised-schema.ts b/server/advertised-schema.ts
 new file mode 100644
-index 0000000..cc115e7
+index 0000000000000000000000000000000000000000..cc115e7d62e8f3072567a971783e4f4b87ec9d9e
 --- /dev/null
 +++ b/server/advertised-schema.ts
 @@ -0,0 +1,90 @@
@@ -227,7 +227,7 @@ index 0000000..cc115e7
 +  return compact(schema, false) as Json;
 +}
 diff --git a/server/bot-attachment.ts b/server/bot-attachment.ts
-index ab30df0..3fd1bf9 100644
+index ab30df0e6256d25151f5c0030fcdc8fb8fce9568..3fd1bf904ce7f23fbc40bf147479271d7c88c3f5 100644
 --- a/server/bot-attachment.ts
 +++ b/server/bot-attachment.ts
 @@ -64,7 +64,7 @@ export interface SaveBotAttachmentInput {
@@ -240,7 +240,7 @@ index ab30df0..3fd1bf9 100644
    byContent?: boolean;
    /** The conversation's inbox of files other bots passed it: a place the bot may also send from, read without
 diff --git a/server/bot-folder.ts b/server/bot-folder.ts
-index 92a4227..6a88a24 100644
+index 92a4227abdcee84bfa0bb49909d13cbecf659c6c..6a88a24cb073a8af3936bd8a43f7d2d326bb2d3f 100644
 --- a/server/bot-folder.ts
 +++ b/server/bot-folder.ts
 @@ -1,11 +1,12 @@
@@ -290,7 +290,7 @@ index 92a4227..6a88a24 100644
 +  }
 +}
 diff --git a/server/browser-engine.ts b/server/browser-engine.ts
-index be955aa..c00c978 100644
+index be955aa021bba1e6d9602b4fc21b5ca51d9833d2..c00c978ce8c5261abfc87f6be62b951c0c45925d 100644
 --- a/server/browser-engine.ts
 +++ b/server/browser-engine.ts
 @@ -705,8 +705,14 @@ export function agentBrowserBinaryExists(dataDir = DATA_DIR): boolean {
@@ -311,7 +311,7 @@ index be955aa..c00c978 100644
  export async function clearBrowserSessionState(
    binaryPath: string,
 diff --git a/server/composio.ts b/server/composio.ts
-index 4b4310f..5d54a3d 100644
+index 4b4310f50fbb687852f74e8e4bc8aec36060e61b..5d54a3d42d66e1fd0302596862d006a27fcc98a6 100644
 --- a/server/composio.ts
 +++ b/server/composio.ts
 @@ -33,6 +33,7 @@ import {
@@ -627,7 +627,7 @@ index 4b4310f..5d54a3d 100644
    if (connectorServiceSlugsRequest?.identity === identity) connectorServiceSlugsRequest = null;
  }
 diff --git a/server/connector-proxy.test.ts b/server/connector-proxy.test.ts
-index 8ca3bde..140189e 100644
+index 8ca3bde3277eac9f1e8fb8a9eb983ef24c24575d..140189e9c2140ef3ebea49636faff64cbaa22ddc 100644
 --- a/server/connector-proxy.test.ts
 +++ b/server/connector-proxy.test.ts
 @@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
@@ -687,7 +687,7 @@ index 8ca3bde..140189e 100644
      const answers = [
        {
 diff --git a/server/connector-proxy.ts b/server/connector-proxy.ts
-index d82d9e6..8b20a21 100644
+index d82d9e6ac5669c3678d9b1b532647fc5210983d4..8b20a2190e5143d0a7710328638c2659b391dba3 100644
 --- a/server/connector-proxy.ts
 +++ b/server/connector-proxy.ts
 @@ -2,7 +2,6 @@
@@ -1372,7 +1372,7 @@ index d82d9e6..8b20a21 100644
 +}
 diff --git a/server/connector-swr.test.ts b/server/connector-swr.test.ts
 new file mode 100644
-index 0000000..58686b7
+index 0000000000000000000000000000000000000000..58686b75df3d66481d0a0fec1ee73039081f28e3
 --- /dev/null
 +++ b/server/connector-swr.test.ts
 @@ -0,0 +1,211 @@
@@ -1588,7 +1588,7 @@ index 0000000..58686b7
 +  });
 +});
 diff --git a/server/coordinator.ts b/server/coordinator.ts
-index 5425be5..1c88862 100644
+index 5425be54cd1dc8a3eeda19b88bd406f3f69688b8..1c88862fb86242c8d2ac51da0db8bba99b3336ed 100644
 --- a/server/coordinator.ts
 +++ b/server/coordinator.ts
 @@ -193,6 +193,8 @@ export interface Coordinator {
@@ -1601,7 +1601,7 @@ index 5425be5..1c88862 100644
    children(id: string): HandoffView[];
    /** A generation with no root is refused; throws an Error whose message is the typed refusal shown to the model. */
 diff --git a/server/drivers/agents-blank-arguments.ts b/server/drivers/agents-blank-arguments.ts
-index 88ecf33..32cf6c0 100644
+index 88ecf3383708f476b004f09b362f5c62641cecae..32cf6c0590a5bff43301bd2b53f1a2eb3c238f1a 100644
 --- a/server/drivers/agents-blank-arguments.ts
 +++ b/server/drivers/agents-blank-arguments.ts
 @@ -11,11 +11,17 @@ const BLANK_MEANS_LEFT_OUT: Readonly<Record<string, readonly string[]>> = {
@@ -1646,7 +1646,7 @@ index 88ecf33..32cf6c0 100644
 +  return name === "memory_update" && (given.action === "append" || given.action === "prefer") ? withoutBlank(given, ["old_text"]) : given;
  }
 diff --git a/server/drivers/agents-proxy.test.ts b/server/drivers/agents-proxy.test.ts
-index 1f8f0b0..0b7792e 100644
+index 1f8f0b00e346969aa5ef964d047129daca92d8f6..0b7792eea0b1dc61bced3a26181829127d5b6366 100644
 --- a/server/drivers/agents-proxy.test.ts
 +++ b/server/drivers/agents-proxy.test.ts
 @@ -2512,7 +2512,7 @@ describe("coordinate_bots arguments", () => {
@@ -1659,7 +1659,7 @@ index 1f8f0b0..0b7792e 100644
      }
    });
 diff --git a/server/drivers/agents-result.test.ts b/server/drivers/agents-result.test.ts
-index 12670ad..44e541a 100644
+index 12670adf5bcd3c60c6312afd0128a098b36c0dbf..44e541a796c89422946861e7a22b0a381304c7cf 100644
 --- a/server/drivers/agents-result.test.ts
 +++ b/server/drivers/agents-result.test.ts
 @@ -1,5 +1,5 @@
@@ -1705,7 +1705,7 @@ index 12670ad..44e541a 100644
    expect(reply).toContain("The original operation was not retried");
    expect(reply).not.toContain(id);
 diff --git a/server/drivers/agents-result.ts b/server/drivers/agents-result.ts
-index 5dde393..54fdcfd 100644
+index 5dde393afd093decd11524bb03e9758671afd1a0..54fdcfdc29c5b2c2824377495f69afa19125c60f 100644
 --- a/server/drivers/agents-result.ts
 +++ b/server/drivers/agents-result.ts
 @@ -1,8 +1,27 @@
@@ -1771,7 +1771,7 @@ index 5dde393..54fdcfd 100644
    }
  }
 diff --git a/server/harness-mcp-proxy.test.ts b/server/harness-mcp-proxy.test.ts
-index d4dda53..cee7afa 100644
+index d4dda53d466442ba31e3b2492a050f68edd279d7..cee7afad9547b023c1ed0e18dc1b6eb158b26531 100644
 --- a/server/harness-mcp-proxy.test.ts
 +++ b/server/harness-mcp-proxy.test.ts
 @@ -48,6 +48,18 @@ describe("harness MCP capability proxy", () => {
@@ -1794,7 +1794,7 @@ index d4dda53..cee7afa 100644
      status = 200;
      payload = { result: { tools: [{ name: "EMAIL_READ_MESSAGE" }], instructions: "mail" } };
 diff --git a/server/harness-mcp-proxy.ts b/server/harness-mcp-proxy.ts
-index 31b34a6..15902fc 100644
+index 31b34a6bb93fbf0d543daafaf11ac5385d61d8be..15902fc8df9ed929b02a92d638813b38304d66b5 100644
 --- a/server/harness-mcp-proxy.ts
 +++ b/server/harness-mcp-proxy.ts
 @@ -4,13 +4,15 @@ import { pathToFileURL } from "node:url";
@@ -1815,7 +1815,7 @@ index 31b34a6..15902fc 100644
    let pending = 0;
    const output = (message: unknown) => {
 diff --git a/server/harness-mcp-request.ts b/server/harness-mcp-request.ts
-index 3de4e89..c1902d7 100644
+index 3de4e89fd403136120bacb72918ad21050899a4c..c1902d78baf602ea76bbead434cf8902fd5d0a58 100644
 --- a/server/harness-mcp-request.ts
 +++ b/server/harness-mcp-request.ts
 @@ -5,6 +5,7 @@ import { EMAIL_INSTRUCTIONS } from "./email/instructions.ts";
@@ -1847,7 +1847,7 @@ index 3de4e89..c1902d7 100644
    } catch (error) {
      return failure(id, message.method, unansweredText(error, name, HARNESS_PROXY_TIMEOUTS_MS[connection.kind] ?? HARNESS_PROXY_TIMEOUT_MS) + RECOVERY[connection.kind]);
 diff --git a/server/host-file-tools.ts b/server/host-file-tools.ts
-index 5827c27..ba95f87 100644
+index 5827c27110ecfeff67a24c5b849f4723a787b1cd..ba95f87d9e78c16e2a16715b31fffd2578429185 100644
 --- a/server/host-file-tools.ts
 +++ b/server/host-file-tools.ts
 @@ -9,6 +9,10 @@ import type { ToolCall } from "./mcp-bridge.ts";
@@ -1932,7 +1932,7 @@ index 5827c27..ba95f87 100644
  }
  
 diff --git a/server/host-files.test.ts b/server/host-files.test.ts
-index 5b9c7d5..4cf70ca 100644
+index 5b9c7d5a40863b13cae1aafd95bb8d37c371c441..4cf70cad92f92e271cc721eb6cf18298427efee0 100644
 --- a/server/host-files.test.ts
 +++ b/server/host-files.test.ts
 @@ -121,6 +121,27 @@ describe("file tools on disk", () => {
@@ -1964,7 +1964,7 @@ index 5b9c7d5..4cf70ca 100644
      const { home } = fixture();
      const temp = join(home, "Documents", ".a.txt.tmp");
 diff --git a/server/host/handoff-files.ts b/server/host/handoff-files.ts
-index 95b3122..77e9e7c 100644
+index 95b312268cbf687beed267fd74509a9b820fbc4b..77e9e7c765aaed0c1dac4aa9d41013b156307f53 100644
 --- a/server/host/handoff-files.ts
 +++ b/server/host/handoff-files.ts
 @@ -27,7 +27,7 @@ import { ensureTaskWorkspace, TASK_WORKSPACES_DIR } from "../workspace.ts";
@@ -1977,7 +1977,7 @@ index 95b3122..77e9e7c 100644
  /** Files and bytes one assignment may carry in all, the ones sent with it and the ones returned with its result. */
  export const HANDOFF_FILES_PER_ASSIGNMENT = 20;
 diff --git a/server/host/loop-guard.test.ts b/server/host/loop-guard.test.ts
-index 3040a0c..01e1725 100644
+index 3040a0cf8331050845e9c30d298c3059829e8c22..01e17254aeb5ef3d962c6797d1a176e8b73f8aa1 100644
 --- a/server/host/loop-guard.test.ts
 +++ b/server/host/loop-guard.test.ts
 @@ -152,6 +152,13 @@ describe("loop guard, setting off", () => {
@@ -1995,7 +1995,7 @@ index 3040a0c..01e1725 100644
      const r = rig({ settings: { enabled: false, stopAt: 10 } });
      r.loop(30);
 diff --git a/server/host/loop-guard.ts b/server/host/loop-guard.ts
-index afd4ec5..442531d 100644
+index afd4ec5d9be7ba6333ee0ae4405506a79f359a2c..442531d267cc5ddf2b4d1b3995646aa4845f63ba 100644
 --- a/server/host/loop-guard.ts
 +++ b/server/host/loop-guard.ts
 @@ -117,8 +117,24 @@ function shown(key: string | null): CountedCall | null {
@@ -2025,57 +2025,267 @@ index afd4ec5..442531d 100644
    const key = toolItemKey(event.title, event.input);
    // The chip quotes the title only, never the input the key counts on.
 diff --git a/server/host/room-jobs.test.ts b/server/host/room-jobs.test.ts
-index 8f6103f..3f7cb1c 100644
+index 8f6103f6c9c72fd25d77c10b391b7734ed3ec1fb..02f7a31f547b2c0026b16736c7b4e7da04bbc24a 100644
 --- a/server/host/room-jobs.test.ts
 +++ b/server/host/room-jobs.test.ts
-@@ -90,4 +90,14 @@ describe("a room's queue names where a waiting member is busy", () => {
+@@ -90,4 +90,158 @@ describe("a room's queue names where a waiting member is busy", () => {
      expect(setup({ rooms, busyThreads: { coder: ["own-chat"] }, operations: queuedInRoom1, jobs: [handedIn2] }).roomLineOf(rooms[1] as never)[0]?.busyIn)
        .toEqual({ threadId: "own-chat" });
    });
 +
-+  it("opens parallel lanes for multi-bot room fan-out and free single-target in-room delegation, while keeping busy-elsewhere single-target queued on the room line", () => {
++  it("opens parallel lanes for all non-notify room dispatches when enabled (including outside here=false and busy targets)", () => {
 +    const freeJobs = setup({ rooms, jobs: [] });
 +    expect(freeJobs.useLanes(rooms[1] as never, "g2", 3, "work", { targetIds: ["a", "b", "c"], here: false })).toBe(true);
 +    expect(freeJobs.useLanes(rooms[1] as never, "g2", 1, "work", { targetIds: ["coder"], here: true })).toBe(true);
++    expect(freeJobs.useLanes(rooms[1] as never, "g2", 1, "work", { targetIds: ["coder"], here: false })).toBe(true);
++    expect(freeJobs.useLanes(rooms[1] as never, "g2", 1, "consult")).toBe(true);
 +    expect(freeJobs.useLanes(rooms[1] as never, "g2", 1, "notify", { targetIds: ["coder"], here: true })).toBe(false);
 +
 +    const busyJobs = setup({ rooms, running: ["coder"], jobs: [] });
-+    expect(busyJobs.useLanes(rooms[1] as never, "g2", 1, "work", { targetIds: ["coder"], here: true })).toBe(false);
++    expect(busyJobs.useLanes(rooms[1] as never, "g2", 1, "work", { targetIds: ["coder"], here: true })).toBe(true);
++    expect(busyJobs.useLanes(rooms[1] as never, "g2", 1, "work", { targetIds: ["coder"], here: false })).toBe(true);
++
++    const disabledJobs = createRoomJobs({
++      store: { groups: rooms } as unknown as Store,
++      coordinator: { active: () => [] },
++      cfg: { features: { parallelRoomJobs: false } } as AppConfig,
++      operations: () => [],
++      speakerOf: () => undefined,
++      laneRoomThread: () => undefined,
++    });
++    expect(disabledJobs.useLanes(rooms[1] as never, "g2", 3, "work", { targetIds: ["a", "b", "c"], here: true })).toBe(false);
++  });
++});
++
++describe("openLane busy-lane forking", () => {
++  type FakeTask = {
++    threadId: string;
++    title: string;
++    busy?: boolean;
++    cwd?: string;
++    archivedAt?: number;
++    openedBy?: { botId: string; name: string; threadId?: string; kind?: "work" | "pair"; roomLane?: true; at: number };
++  };
++
++  function setupLanes(opts?: {
++    initial?: Record<string, FakeTask[]>;
++    active?: Partial<HandoffView>[];
++    isLaneBusy?: (botId: string, threadId: string) => boolean;
++    pinnedCwd?: string;
++  }) {
++    const tasksByBot = new Map<string, FakeTask[]>(Object.entries(opts?.initial ?? {}).map(([botId, list]) => [botId, [...list]]));
++    let seq = 0;
++    const activeNodes: HandoffView[] = (opts?.active ?? []).map((node, index) => ({
++      id: `node-${index}`,
++      parentId: "lead-turn",
++      status: "running",
++      createdAt: index,
++      ...node,
++    }) as HandoffView);
++
++    const store = {
++      taskByThread: (botId: string, threadId: string) => tasksByBot.get(botId)?.find((t) => t.threadId === threadId),
++      workThread: (botId: string, fromBotId: string, fromThreadId: string, roomLane = false, also: (task: FakeTask) => boolean = () => true) =>
++        (tasksByBot.get(botId) ?? []).find(
++          (t) =>
++            t.openedBy?.kind === "work" &&
++            t.openedBy.botId === fromBotId &&
++            t.openedBy.threadId === fromThreadId &&
++            Boolean(t.openedBy.roomLane) === roomLane &&
++            t.archivedAt === undefined &&
++            also(t),
++        ),
++      pinGroupCwd: () => opts?.pinnedCwd ?? null,
++      createTask: (botId: string, title: string, _activate: boolean, _projectId: unknown, openedBy: FakeTask["openedBy"], _approval: unknown, _model: unknown, cwd?: string) => {
++        const created: FakeTask = { threadId: `lane-${++seq}`, title, openedBy, cwd };
++        const existing = tasksByBot.get(botId) ?? [];
++        tasksByBot.set(botId, [created, ...existing]);
++        return created;
++      },
++    } as unknown as Store;
++
++    const jobs = createRoomJobs({
++      store,
++      coordinator: { active: () => activeNodes },
++      cfg: {} as AppConfig,
++      operations: () => [],
++      speakerOf: () => undefined,
++      laneRoomThread: () => undefined,
++      isLaneBusy: opts?.isLaneBusy,
++    });
++
++    return { jobs, tasksByBot, activeNodes };
++  }
++
++  const room = { id: "room-1", name: "Studio", threadId: "room-main", bulletin: "" };
++  const sender = { id: "lead", name: "Lead" };
++
++  it("creates a roomLane when none exists and reuses an idle lane on subsequent dispatch", () => {
++    const { jobs, tasksByBot } = setupLanes({ pinnedCwd: "/repo/studio" });
++    const first = jobs.openLane(room as never, "room-topic-1", "coder", sender, "Implement Slice B");
++    expect(first).toEqual({ threadId: "lane-1", title: "Studio · Implement Slice B", created: true });
++    expect(tasksByBot.get("coder")?.[0]).toMatchObject({
++      threadId: "lane-1",
++      cwd: "/repo/studio",
++      openedBy: { botId: "lead", name: "Lead", threadId: "room-topic-1", kind: "work", roomLane: true },
++    });
++
++    const second = jobs.openLane(room as never, "room-topic-1", "coder", sender, "Follow up");
++    expect(second).toEqual({ threadId: "lane-1", title: "Studio · Implement Slice B", created: false });
++  });
++
++  it("forks a new sibling roomLane when the existing lane is busy via isLaneBusy, task.busy, or a live coordinator handoff", () => {
++    const existingIdle: FakeTask = {
++      threadId: "lane-a",
++      title: "Studio · Lane A",
++      openedBy: { botId: "lead", name: "Lead", threadId: "room-topic-1", kind: "work", roomLane: true, at: 1 },
++    };
++
++    // 1. External isLaneBusy callback marks lane-a busy
++    const byCallback = setupLanes({
++      initial: { coder: [{ ...existingIdle }] },
++      isLaneBusy: (botId, threadId) => botId === "coder" && threadId === "lane-a",
++    });
++    const forkedByCallback = byCallback.jobs.openLane(room as never, "room-topic-1", "coder", sender, "Parallel task 2");
++    expect(forkedByCallback).toEqual({ threadId: "lane-1", title: "Studio · Parallel task 2", created: true });
++
++    // 2. store.taskByThread(...).busy is true
++    const byTaskBusy = setupLanes({
++      initial: { coder: [{ ...existingIdle, busy: true }] },
++    });
++    const forkedByTaskBusy = byTaskBusy.jobs.openLane(room as never, "room-topic-1", "coder", sender, "Parallel task 3");
++    expect(forkedByTaskBusy).toEqual({ threadId: "lane-1", title: "Studio · Parallel task 3", created: true });
++
++    // 3. coordinator.active() holds a live queued/running handoff on lane-a
++    const byLiveNode = setupLanes({
++      initial: { coder: [{ ...existingIdle }] },
++      active: [{ botId: "coder", threadId: "lane-a", status: "queued", parentId: "lead-turn" }],
++    });
++    const forkedByLiveNode = byLiveNode.jobs.openLane(room as never, "room-topic-1", "coder", sender, "Parallel task 4");
++    expect(forkedByLiveNode).toEqual({ threadId: "lane-1", title: "Studio · Parallel task 4", created: true });
++  });
++
++  it("skips busy sibling lanes to reuse another idle sibling, and ignores non-live coordinator nodes", () => {
++    const laneBusy: FakeTask = {
++      threadId: "lane-busy",
++      title: "Studio · Busy Lane",
++      busy: true,
++      openedBy: { botId: "lead", name: "Lead", threadId: "room-topic-1", kind: "work", roomLane: true, at: 1 },
++    };
++    const laneFree: FakeTask = {
++      threadId: "lane-free",
++      title: "Studio · Free Lane",
++      busy: false,
++      openedBy: { botId: "lead", name: "Lead", threadId: "room-topic-1", kind: "work", roomLane: true, at: 2 },
++    };
++
++    const { jobs } = setupLanes({
++      initial: { coder: [laneBusy, laneFree] },
++      active: [{ botId: "coder", threadId: "lane-free", status: "completed", parentId: "lead-turn" }],
++    });
++    const picked = jobs.openLane(room as never, "room-topic-1", "coder", sender, "Reuse free sibling");
++    expect(picked).toEqual({ threadId: "lane-free", title: "Studio · Free Lane", created: false });
 +  });
  });
 diff --git a/server/host/room-jobs.ts b/server/host/room-jobs.ts
-index 2e788fb..3a63895 100644
+index 2e788fbf9b5c871dc8e18f6bd19e1619982064b1..49eee0ca24f11c13585b089e419050425e2ead9e 100644
 --- a/server/host/room-jobs.ts
 +++ b/server/host/room-jobs.ts
-@@ -67,9 +67,24 @@ export function createRoomJobs({ store, coordinator, cfg, operations, speakerOf,
+@@ -16,6 +16,8 @@ export interface RoomJobsDeps {
+   operations: (groupId: string) => Iterable<{ threadId: string; cancelled: boolean; botIds: ReadonlySet<string>; line?: RoomRoundLine }>;
+   speakerOf: (threadId: string) => string | undefined;
+   laneRoomThread: (n: Pick<HandoffView, "botId" | "threadId" | "groupId">) => string | undefined;
++  isLaneBusy?: (botId: string, threadId: string) => boolean;
++  isBotAtCapacity?: (botId: string) => boolean;
+ }
+ 
+ export function parallelRoomJobsEnabled(cfg: AppConfig): boolean {
+@@ -24,7 +26,7 @@ export function parallelRoomJobsEnabled(cfg: AppConfig): boolean {
+ 
+ const live = (n: HandoffView) => n.parentId !== undefined && (n.status === "queued" || n.status === "running");
+ 
+-export function createRoomJobs({ store, coordinator, cfg, operations, speakerOf, laneRoomThread }: RoomJobsDeps) {
++export function createRoomJobs({ store, coordinator, cfg, operations, speakerOf, laneRoomThread, isLaneBusy, isBotAtCapacity }: RoomJobsDeps) {
+   /** Where a member runs now outside this room, if anywhere: a turn in another room, else a busy thread of its own.
+    *  The host holds a room hand-off while the member runs (bot.busy), so a turn in another room that has not reached it yet is not busy. */
+   function busyElsewhere(botId: string, roomId: string): RoomQueueEntry["busyIn"] {
+@@ -34,6 +36,9 @@ export function createRoomJobs({ store, coordinator, cfg, operations, speakerOf,
+       const turn = [...operations(other.id)].find(operation => !operation.cancelled && operation.botIds.has(botId)
+         && (operation.line?.current === botId || speakerOf(operation.threadId) === botId));
+       if (turn) return { groupId: other.id, threadId: turn.threadId };
++      for (const task of other.tasks ?? []) {
++        if (speakerOf(task.threadId) === botId) return { groupId: other.id, threadId: task.threadId };
++      }
+       if (other.busyBotId === botId || speakerOf(other.threadId) === botId) return { groupId: other.id, threadId: other.threadId };
+     }
+     const task = store.tasks(botId).find(candidate => candidate.busy);
+@@ -48,8 +53,19 @@ export function createRoomJobs({ store, coordinator, cfg, operations, speakerOf,
+       if (current) items.push({ botId: current, threadId: operation.threadId, state: "running" });
+       for (const botId of pending) items.push({ botId, threadId: operation.threadId, state: "queued" });
+     }
+-    const jobs = coordinator.active().filter(n => n.groupId === record.id && live(n)).sort((a, b) => a.createdAt - b.createdAt);
+-    for (const n of jobs) items.push({ botId: n.botId, threadId: n.threadId, state: n.status === "running" ? "running" : "queued", assignmentId: n.id });
++    const jobs = coordinator.active().filter(n => live(n)).sort((a, b) => a.createdAt - b.createdAt);
++    for (const n of jobs) {
++      if (n.groupId === record.id) {
++        items.push({ botId: n.botId, threadId: n.threadId, state: n.status === "running" ? "running" : "queued", assignmentId: n.id });
++        continue;
++      }
++      if (n.groupId === undefined && n.status === "queued" && isBotAtCapacity?.(n.botId)) {
++        const parentRoomThread = laneRoomThread(n);
++        if (parentRoomThread && store.groupByThread(parentRoomThread)?.id === record.id) {
++          items.push({ botId: n.botId, threadId: parentRoomThread, state: "queued", assignmentId: n.id });
++        }
++      }
++    }
+     const speakers = new Map<string, string>();
+     for (const threadId of new Set(items.map(item => item.threadId))) {
+       const speaker = speakerOf(threadId);
+@@ -67,9 +83,15 @@ export function createRoomJobs({ store, coordinator, cfg, operations, speakerOf,
      return true;
    }
  
 -  function useLanes(room: GroupRecord, roomThreadId: string, jobs: number, mode: string): boolean {
 +  function useLanes(
-+    room: GroupRecord,
-+    roomThreadId: string,
-+    jobs: number,
++    _room: GroupRecord,
++    _roomThreadId: string,
++    _jobs: number,
 +    mode: string,
-+    options?: { targetIds?: readonly string[]; here?: boolean },
++    _options?: { targetIds?: readonly string[]; here?: boolean },
 +  ): boolean {
      if (mode === "notify" || !parallelRoomJobsEnabled(cfg)) return false;
 -    return jobs > 1 || coordinator.active().some(n => live(n) && (n.groupId === room.id ? n.threadId === roomThreadId : laneRoomThread(n) === roomThreadId));
-+    if (jobs > 1) return true;
-+    if (coordinator.active().some(n => live(n) && (n.groupId === room.id ? n.threadId === roomThreadId : laneRoomThread(n) === roomThreadId))) {
-+      return true;
-+    }
-+    // Single-target work delegated from inside a room opens a parallel lane when the member is free, so sequential
-+    // per-teammate fan-out calls never trap the 1st teammate in the serial room thread while calls 2..N run in lanes.
-+    if (options?.here && jobs === 1 && options.targetIds?.length && !options.targetIds.some(id => Boolean(store.bot(id)?.busy))) {
-+      return true;
-+    }
-+    return false;
++    return true;
    }
  
    // A job running beside its room still follows the room's shared instructions.
+@@ -79,8 +101,22 @@ export function createRoomJobs({ store, coordinator, cfg, operations, speakerOf,
+     return room && bulletin ? `Room bulletin of "${room.name}" (shared instructions for everyone):\n${bulletin}` : "";
+   }
+ 
+-  function openLane(room: GroupRecord, roomThreadId: string, botId: string, sender: { id: string; name: string }, brief: string) {
+-    const existing = store.workThread(botId, sender.id, roomThreadId, true);
++  function openLane(
++    room: GroupRecord,
++    roomThreadId: string,
++    botId: string,
++    sender: { id: string; name: string },
++    brief: string,
++    options?: { fresh?: boolean; sentThisTurn?: ReadonlySet<string> },
++  ) {
++    const laneIsBusy = (threadId: string) => Boolean(
++      isLaneBusy?.(botId, threadId)
++      || store.taskByThread(botId, threadId)?.busy
++      || coordinator.active().some(n => live(n) && n.botId === botId && n.threadId === threadId && !options?.sentThisTurn?.has(n.id)),
++    );
++    const existing = options?.fresh
++      ? undefined
++      : store.workThread(botId, sender.id, roomThreadId, true, (task) => !laneIsBusy(task.threadId));
+     const snippet = brief.replace(/\s+/g, " ").trim().slice(0, 48);
+     const task = existing ?? store.createTask(botId, `${room.name} · ${snippet || "room job"}`, false, undefined,
+       { botId: sender.id, name: sender.name, threadId: roomThreadId, kind: "work", roomLane: true, at: Date.now() },
 diff --git a/server/local-computer-proxy.test.ts b/server/local-computer-proxy.test.ts
-index 8f8a87d..fbfe4ab 100644
+index 8f8a87db2f255044c6cba8491bbcccbeed448fce..fbfe4ab6de022d8469b4207c846ba41e024dc273 100644
 --- a/server/local-computer-proxy.test.ts
 +++ b/server/local-computer-proxy.test.ts
 @@ -17,6 +17,7 @@ import { CLICK_SENT_UNCONFIRMED } from "./unconfirmed-click.ts";
@@ -2134,7 +2344,7 @@ index 8f8a87d..fbfe4ab 100644
      const refusal = {
        content: [{ type: "text", text: "refused (browser_consent_required): existing-profile attachment in standard mode requires --grant existing-profile or an embedding authorization host; bounded mode requires a matching manifest" }],
 diff --git a/server/mcp-bridge.ts b/server/mcp-bridge.ts
-index d3deee9..4c1d5ca 100644
+index d3deee91ea6d2277b5a8ed3b12818bcf49b363bb..4c1d5caa1df409e37c2aab9cd629e7576ec9bece 100644
 --- a/server/mcp-bridge.ts
 +++ b/server/mcp-bridge.ts
 @@ -6,7 +6,7 @@ import { augmentedPath, resolveCliSpawn } from "./env-path.ts";
@@ -2161,7 +2371,7 @@ index d3deee9..4c1d5ca 100644
    const rewrite = options.rewriteResponse ?? ((line: string) => line);
    const respond = (line: string) => reply(line, textOnlyErrorResultLine(rewrite(toolLists.rewriteResponse(line))));
 diff --git a/server/mcp-gate.test.ts b/server/mcp-gate.test.ts
-index 5184a57..d43a7ad 100644
+index 5184a572845ec0632316dc5d60cedbc0c50ff226..d43a7ad2cf00b45c3e4d7076963235d6b5ebdb49 100644
 --- a/server/mcp-gate.test.ts
 +++ b/server/mcp-gate.test.ts
 @@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -2219,7 +2429,7 @@ index 5184a57..d43a7ad 100644
      const read = { name: "read", inputSchema: { type: "object" }, _meta: { "anthropic/alwaysLoad": false } };
      start({ tools: [read, { name: "write", inputSchema: { type: "object" } }] }, selected, LISTING_UPSTREAM);
 diff --git a/server/mcp-gate.ts b/server/mcp-gate.ts
-index abde8ae..dd35ca7 100644
+index abde8aedaa5531cdf63e2214c782a3b5ca5db7f1..dd35ca79d72ab0839609aed88d4dc916e0e3b58a 100644
 --- a/server/mcp-gate.ts
 +++ b/server/mcp-gate.ts
 @@ -14,8 +14,9 @@ import { fitToolList } from "./mcp-tool-schema.ts";
@@ -2264,7 +2474,7 @@ index abde8ae..dd35ca7 100644
    if (request?.kind === "call" && request.trim && isRecord(result)) {
      try {
 diff --git a/server/mcp-remote-proxy.test.ts b/server/mcp-remote-proxy.test.ts
-index 77693c6..0e360e3 100644
+index 77693c673750260e0007bae0c3c4059e71d1e65c..0e360e368ff634ffc8741fca124e7157ff86546a 100644
 --- a/server/mcp-remote-proxy.test.ts
 +++ b/server/mcp-remote-proxy.test.ts
 @@ -18,6 +18,7 @@ import { makeTestTls, TEST_TLS_HOST } from "./testing/test-tls.ts";
@@ -2303,7 +2513,7 @@ index 77693c6..0e360e3 100644
      fake = await startFakeHttpMcp({ tools: catalog, pageSize: 40 });
      start(mcpStdioServer(spec(fake.url), { directory: { name: "whop" } })!);
 diff --git a/server/mcp-remote-proxy.ts b/server/mcp-remote-proxy.ts
-index cfef61d..da96f26 100644
+index cfef61df33a769ea05474b7e16b3ecc1eac9bd16..da96f26508e355e8f07761cd9f201a2de65db5f8 100644
 --- a/server/mcp-remote-proxy.ts
 +++ b/server/mcp-remote-proxy.ts
 @@ -29,8 +29,9 @@ import {
@@ -2338,7 +2548,7 @@ index cfef61d..da96f26 100644
      // Transport failures may carry URLs or header values: never relayed.
      let code = -32603;
 diff --git a/server/mcp-tool-schema.ts b/server/mcp-tool-schema.ts
-index ad168ba..b99532d 100644
+index ad168bac6e25b31015ba9aa80db0cbfdcb814803..b99532d2f12863615dcd6a7def6f442209b9d5e3 100644
 --- a/server/mcp-tool-schema.ts
 +++ b/server/mcp-tool-schema.ts
 @@ -1,6 +1,7 @@
@@ -2386,7 +2596,7 @@ index ad168ba..b99532d 100644
        return changed ? JSON.stringify({ ...frame, result: { ...frame.result, tools } }) : line;
      },
 diff --git a/server/message-file.test.ts b/server/message-file.test.ts
-index 6dd57fc..04c9151 100644
+index 6dd57fcc227088affaf1bf3f09ee9a8282426009..04c9151536cc8c16d920ea547203afdca9f9f52b 100644
 --- a/server/message-file.test.ts
 +++ b/server/message-file.test.ts
 @@ -17,6 +17,7 @@ import {
@@ -2441,7 +2651,7 @@ index 6dd57fc..04c9151 100644
 +  });
  });
 diff --git a/server/message-file.ts b/server/message-file.ts
-index cf81999..84ed6cc 100644
+index cf81999e50e5458b45f76d1357841b12d1fcc292..84ed6cc559a9e3700c049e77e8ed0cffd0725cf0 100644
 --- a/server/message-file.ts
 +++ b/server/message-file.ts
 @@ -335,7 +335,34 @@ function containedBy(root: string, candidate: string): boolean {
@@ -2498,8 +2708,55 @@ index cf81999..84ed6cc 100644
      await file.handle.close().catch(() => undefined);
      throw statusError(403, "that file is outside your working folder and was not saved during this turn, so it can't be attached", "outside_workspace");
    }
+diff --git a/server/outbound-hold.ts b/server/outbound-hold.ts
+index 26ec888b3b6ce814ded11ef099f0c3f18d19a3c6..ebd2d80b6e2ef34c3810b7e498fd3cc8afd85d77 100644
+--- a/server/outbound-hold.ts
++++ b/server/outbound-hold.ts
+@@ -16,13 +16,13 @@ export const OUTBOUND_HOLD_MS = 9 * 60_000;
+ export type OutboundHoldBot = Pick<BotRecord, "id" | "name" | "color" | "outbound" | "avatarUrl" | "notifications">;
+ 
+ export interface OutboundHoldDeps {
+-  store: Pick<Store, "appendMessage" | "bot" | "messagesFor" | "patchMessage" | "setActivity" | "setTaskActivity" | "taskByThread">;
++  store: Pick<Store, "appendMessage" | "bot" | "messagesFor" | "patchMessage" | "setActivity" | "setTaskActivity" | "taskByThread"> & Partial<Pick<Store, "setRoomThreadActivity" | "roomThreadActivity">>;
+   dataDir: string;
+   outboundRequests: OutboundRequestService;
+   /** How long a "Send on your behalf?" card waits before it times out. */
+   holdMs: number;
+   connectorThread: (botId: string, threadId: string) => { group?: GroupRecord } | null;
+-  activeGroupTurnForBot: (botId: string) => { threadId: string } | null;
++  activeGroupTurnForBot: (botId: string, threadId?: string) => { threadId: string } | null;
+   notify: (notification: Notification | null) => void;
+ }
+ 
+@@ -75,7 +75,10 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
+           tool: outboundTool, summary, decision: "card-shown", source: "outbound",
+         });
+         if (owner?.group) {
+-          if (activeGroupTurnForBot(currentSender.id)?.threadId === threadId) store.setActivity(currentSender.id, "waiting-on-you");
++          if (activeGroupTurnForBot(currentSender.id, threadId)?.threadId === threadId) {
++            if (store.setRoomThreadActivity) store.setRoomThreadActivity(currentSender.id, threadId, "waiting-on-you");
++            else store.setActivity(currentSender.id, "waiting-on-you");
++          }
+         } else if (store.taskByThread(currentSender.id, threadId)?.busy) {
+           store.setTaskActivity(currentSender.id, threadId, "waiting-on-you");
+         }
+@@ -85,7 +88,13 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
+         if (active()) {
+           const waiting = store.bot(currentSender.id);
+           if (owner?.group) {
+-            if (activeGroupTurnForBot(currentSender.id)?.threadId === threadId && turnWaitedOnPerson(waiting)) store.setActivity(waiting.id, "working");
++            const roomWaited = store.roomThreadActivity
++              ? store.roomThreadActivity(currentSender.id, threadId) === "waiting-on-you"
++              : turnWaitedOnPerson(waiting);
++            if (activeGroupTurnForBot(currentSender.id, threadId)?.threadId === threadId && waiting && roomWaited) {
++              if (store.setRoomThreadActivity) store.setRoomThreadActivity(waiting.id, threadId, "working");
++              else store.setActivity(waiting.id, "working");
++            }
+           } else if (turnWaitedOnPerson(store.taskByThread(currentSender.id, threadId))) {
+             store.setTaskActivity(currentSender.id, threadId, "working");
+           }
 diff --git a/server/peer-delivery.ts b/server/peer-delivery.ts
-index 0b2a097..61b67d4 100644
+index 0b2a097c2ce74f93e09e80d8f9d71bff98cc9e14..61b67d429ba0287d7128e924815839b6dc27a0eb 100644
 --- a/server/peer-delivery.ts
 +++ b/server/peer-delivery.ts
 @@ -22,12 +22,59 @@ export interface PeerDeliveryReceipt {
@@ -2564,7 +2821,7 @@ index 0b2a097..61b67d4 100644
      ...(receipt.taskId ? { taskId: receipt.taskId } : {}),
      ...(receipt.requestId ? { requestId: receipt.requestId } : {}),
 diff --git a/server/perf/turn-timings.ts b/server/perf/turn-timings.ts
-index 2d953cd..4d40e3c 100644
+index 2d953cdb47c39d8dc4504394dba99fdcd2ca0d67..4d40e3cad1fafa473c8f42f38fafc54b38919980 100644
 --- a/server/perf/turn-timings.ts
 +++ b/server/perf/turn-timings.ts
 @@ -97,7 +97,7 @@ export function createTurnTimings(options: TurnTimingsOptions = {}) {
@@ -2649,7 +2906,7 @@ index 2d953cd..4d40e3c 100644
      noteFailover(threadId: string, why: FailoverWhy) {
        const turn = live.get(threadId);
 diff --git a/server/request-auth.ts b/server/request-auth.ts
-index 0aed1cd..bf8341b 100644
+index 0aed1cd8075ec1653b73f094c546b857526206f5..bf8341b01a7f27f38f4839e71b6b18f182a59e62 100644
 --- a/server/request-auth.ts
 +++ b/server/request-auth.ts
 @@ -645,6 +645,10 @@ function mutatingPublicRoute(method: string, path: string): boolean {
@@ -2664,7 +2921,7 @@ index 0aed1cd..bf8341b 100644
    if (upper === "GET" && (/^\/api\/webhooks\/[\w-]+\/address$/.test(path) || /^\/api\/(?:bots\/[\w-]+\/)?local-computer$/.test(path))) return true;
    // Hands out what a Grok Bot wrote about the person, from their Downloads folder.
 diff --git a/server/room-context.ts b/server/room-context.ts
-index d17ec1c..529d996 100644
+index d17ec1cd34b6ece298a5d0c4c329e9175a11886f..529d996cafbe3afecb61bca7b58c8ad605db0bb4 100644
 --- a/server/room-context.ts
 +++ b/server/room-context.ts
 @@ -80,11 +80,13 @@ export class RoomContextTracker {
@@ -2684,10 +2941,10 @@ index d17ec1c..529d996 100644
      if (!members) return false;
      let dropped = false;
 diff --git a/server/room-member-lock.ts b/server/room-member-lock.ts
-index a989bdb..52396ea 100644
+index a989bdbb998aeab514b9c54aaefbe0f239f3236a..812e7079fb1af47a05df4e91e1639cc8801c1383 100644
 --- a/server/room-member-lock.ts
 +++ b/server/room-member-lock.ts
-@@ -1,9 +1,14 @@
+@@ -1,41 +1,119 @@
  // Covers the gap before a member turn marks the bot busy: woken waiters must claim in the same synchronous step, or all read the bot as free.
 +// Also provides bounded concurrent read-only consult slots beside the exclusive primary write slot, and event-driven release waiting.
  
@@ -2696,16 +2953,66 @@ index a989bdb..52396ea 100644
 +/** Default bounded concurrent read-only consult slots a busy bot may serve alongside its primary write slot. */
 +export const DEFAULT_CONSULT_SLOTS = 2;
 +
++const EMPTY_THREADS: ReadonlySet<string> = new Set();
++
  export class RoomMemberLock {
-   private readonly holders = new Map<string, string>();
+-  private readonly holders = new Map<string, string>();
++  private readonly holders = new Map<string, Set<string>>();
 +  private readonly consultHolders = new Map<string, Set<string>>();
    private readonly listeners = new Set<RoomMemberReleaseListener>();
  
    holder(botId: string): string | undefined {
-@@ -28,14 +33,63 @@ export class RoomMemberLock {
+-    return this.holders.get(botId);
++    return this.holders.get(botId)?.values().next().value;
++  }
++
++  holdersOf(botId: string): ReadonlySet<string> {
++    return this.holders.get(botId) ?? EMPTY_THREADS;
+   }
+ 
+-  heldElsewhere(botId: string, threadId: string): boolean {
+-    const holder = this.holders.get(botId);
+-    return holder !== undefined && holder !== threadId;
++  writeCount(botId: string, excludeThreadId?: string): number {
++    const held = this.holders.get(botId);
++    if (!held || !held.size) return 0;
++    return excludeThreadId !== undefined && held.has(excludeThreadId) ? held.size - 1 : held.size;
+   }
+ 
+-  claim(botId: string, threadId: string): boolean {
+-    if (this.heldElsewhere(botId, threadId)) return false;
+-    this.holders.set(botId, threadId);
++  heldIn(botId: string, threadId: string): boolean {
++    return Boolean(this.holders.get(botId)?.has(threadId));
++  }
++
++  heldElsewhere(botId: string, threadId: string, maxWriteSlots: number = 1): boolean {
++    const limit = Math.max(0, Math.trunc(maxWriteSlots));
++    if (limit <= 0) return true;
++    const held = this.holders.get(botId);
++    if (!held || !held.size) return false;
++    if (held.has(threadId)) return false;
++    return held.size >= limit;
++  }
++
++  claim(botId: string, threadId: string, maxWriteSlots: number = 1): boolean {
++    if (this.heldElsewhere(botId, threadId, maxWriteSlots)) return false;
++    let held = this.holders.get(botId);
++    if (!held) this.holders.set(botId, held = new Set());
++    held.add(threadId);
      return true;
    }
  
+   release(botId: string, threadId: string): boolean {
+-    if (this.holders.get(botId) !== threadId) return false;
+-    this.holders.delete(botId);
++    const held = this.holders.get(botId);
++    if (!held?.delete(threadId)) return false;
++    if (!held.size) this.holders.delete(botId);
++    this.notify(botId);
++    return true;
++  }
++
 +  /** Number of active read-only consult leases currently running on `botId`. */
 +  consultCount(botId: string): number {
 +    return this.consultHolders.get(botId)?.size ?? 0;
@@ -2739,20 +3046,20 @@ index a989bdb..52396ea 100644
 +    const leases = this.consultHolders.get(botId);
 +    if (!leases?.delete(leaseId)) return false;
 +    if (!leases.size) this.consultHolders.delete(botId);
-+    this.notify(botId);
-+    return true;
-+  }
-+
+     this.notify(botId);
+     return true;
+   }
+ 
    releaseThread(threadId: string): string[] {
 -    const released: string[] = [];
-+    const released = new Set<string>();
-     for (const [botId, holder] of this.holders) {
+-    for (const [botId, holder] of this.holders) {
 -      if (holder === threadId) released.push(botId);
-+      if (holder === threadId) released.add(botId);
-     }
-     for (const botId of released) this.holders.delete(botId);
--    for (const botId of released) this.notify(botId);
--    return released;
++    const released = new Set<string>();
++    for (const [botId, held] of this.holders) {
++      if (!held.delete(threadId)) continue;
++      if (!held.size) this.holders.delete(botId);
++      released.add(botId);
++    }
 +    for (const [botId, leases] of this.consultHolders) {
 +      let removed = false;
 +      for (const lease of Array.from(leases)) {
@@ -2763,14 +3070,17 @@ index a989bdb..52396ea 100644
 +      }
 +      if (!leases.size) this.consultHolders.delete(botId);
 +      if (removed) released.add(botId);
-+    }
+     }
+-    for (const botId of released) this.holders.delete(botId);
+-    for (const botId of released) this.notify(botId);
+-    return released;
 +    const list = [...released];
 +    for (const botId of list) this.notify(botId);
 +    return list;
    }
  
    onRelease(listener: RoomMemberReleaseListener): () => void {
-@@ -45,6 +99,29 @@ export class RoomMemberLock {
+@@ -45,6 +123,29 @@ export class RoomMemberLock {
      };
    }
  
@@ -2802,7 +3112,7 @@ index a989bdb..52396ea 100644
      // oxlint-disable-next-line unicorn/no-useless-spread
 diff --git a/server/room-parallel-lanes.test.ts b/server/room-parallel-lanes.test.ts
 new file mode 100644
-index 0000000..e9bd71b
+index 0000000000000000000000000000000000000000..e9bd71b6f1e4e79253deb26637fbd86d1dc536bb
 --- /dev/null
 +++ b/server/room-parallel-lanes.test.ts
 @@ -0,0 +1,331 @@
@@ -3137,8 +3447,50 @@ index 0000000..e9bd71b
 +    expect(rec?.ms.queue).toBe(4_500);
 +  });
 +});
+diff --git a/server/room-queue.e2e.test.ts b/server/room-queue.e2e.test.ts
+index 2709fd622d4c5534e9ff736227259092e904c853..3c01e9d32585099065d36ca5419f9356883c9c9c 100644
+--- a/server/room-queue.e2e.test.ts
++++ b/server/room-queue.e2e.test.ts
+@@ -165,13 +165,15 @@ it("by default, runs each member's job in its own thread at once and posts the r
+   }
+ }, 120_000);
+ 
+-it("names the other room a queued member is busy in", async () => {
++it("names the other room a queued member is busy in when at concurrency capacity", async () => {
+   const session = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, { scripted: true });
+   const env = { OPENMAUSBOT_URL: session.info.url };
+   const cli = (...args: string[]) => runControlOmb(args, { env }) as Promise<any>;
++  const api = (path: string, body?: unknown, method = "POST") => request(path, body === undefined ? {} : { method, headers: { Origin: session.info.url }, body: JSON.stringify(body) }, session.info.url) as Promise<any>;
+   const tool = (name: string, args: Record<string, unknown>) => handleToolCall(name, args, (path, options) => request(path, options, session.info.url)) as Promise<any>;
+   let events: SseRecorder | undefined;
+   try {
++    expect((await api("/api/config", { threads: { maxConcurrentPerBot: 1 } }, "PATCH")).threads.maxConcurrentPerBot).toBe(1);
+     events = await openSse(`${session.info.url}/api/events`, { Origin: session.info.url });
+     const lead = (await cli("new-bot", "--name", "Lead", "--section", "A")).bot;
+     const worker = (await cli("new-bot", "--name", "Worker", "--section", "A")).bot;
+diff --git a/server/room-queue.test.ts b/server/room-queue.test.ts
+index 0955729d9a1946fd1f2cc75716b29d53b41e245d..d424690c936c44d9a64cc7e734244b02edc0197c 100644
+--- a/server/room-queue.test.ts
++++ b/server/room-queue.test.ts
+@@ -44,7 +44,15 @@ describe("room queue", () => {
+     // Nothing this call sent waits: no notice.
+     expect(sequentialRoomNotice(line, new Set(["a-scout"]), nameOf)).toBeUndefined();
+     // One job queued behind the requester's own turn is the ordinary case.
+-    expect(sequentialRoomNotice(roomQueue([job("e1", "queued")], new Map([["room", "lead"]])), new Set(["a-e1"]), nameOf)).toBeUndefined();
++    const behindSpeaker = roomQueue([job("e1", "queued")], new Map([["room", "lead"]]));
++    expect(sequentialRoomNotice(behindSpeaker, new Set(["a-e1"]), nameOf)).toBeUndefined();
++    expect(queuedJobDetail(behindSpeaker[0]!, nameOf))
++      .toBe("queued 1 of 1 in this room: room jobs run one at a time, so it starts in turn, after Lead");
++  });
++
++  it("does not emit a misleading one-at-a-time notice for a lone queued job with no blocker", () => {
++    const [solo] = roomQueue([job("e1", "queued")]);
++    expect(queuedJobDetail(solo!, nameOf)).toBe("queued in this room: starting shortly");
+   });
+ });
+ 
 diff --git a/server/room-queue.ts b/server/room-queue.ts
-index 3a75d45..dc56fa3 100644
+index 3a75d45a60279da9efc171ca505502fc70cfedb1..3d07fef6b9852c96af9a4079e4330937d5d821fe 100644
 --- a/server/room-queue.ts
 +++ b/server/room-queue.ts
 @@ -5,6 +5,9 @@ export interface RoomLineItem {
@@ -3182,7 +3534,7 @@ index 3a75d45..dc56fa3 100644
        entries.push({
          botId: item.botId, threadId, state: item.state, position: index + 1, of: line.length,
          ...(waitingFor ? { waitingForBotId: waitingFor } : {}),
-@@ -38,6 +47,13 @@ export function roomQueue(items: readonly RoomLineItem[], speakers: ReadonlyMap<
+@@ -38,12 +47,22 @@ export function roomQueue(items: readonly RoomLineItem[], speakers: ReadonlyMap<
    return entries;
  }
  
@@ -3196,8 +3548,17 @@ index 3a75d45..dc56fa3 100644
  export function queuedJobDetail(entry: RoomQueueEntry, nameOf: (botId: string) => string): string {
    if (entry.busyIn) {
      const where = entry.busyIn.groupId ? "another room" : "another thread of its own";
+     const after = entry.waitingForBotId ? ` and after ${nameOf(entry.waitingForBotId)}` : "";
+     return `queued ${entry.position} of ${entry.of} in this room: ${nameOf(entry.botId)} is busy in ${where} now, so it starts here when that finishes${after}`;
+   }
++  if (entry.of <= 1 && !entry.waitingForBotId) {
++    return "queued in this room: starting shortly";
++  }
+   const after = entry.waitingForBotId ? `, after ${nameOf(entry.waitingForBotId)}` : "";
+   return `queued ${entry.position} of ${entry.of} in this room: room jobs run one at a time, so it starts in turn${after}`;
+ }
 diff --git a/server/routes/bot-messages.ts b/server/routes/bot-messages.ts
-index 69a2e54..efec70d 100644
+index 69a2e54eff2cb680788030087dd51347f00023e1..91413656afb0e7b23be2ab569d94f6ec0b4b95f7 100644
 --- a/server/routes/bot-messages.ts
 +++ b/server/routes/bot-messages.ts
 @@ -40,6 +40,7 @@ import { ownWindowSendStarting } from "../own-window-sends.ts";
@@ -3208,6 +3569,15 @@ index 69a2e54..efec70d 100644
  import { pinnedClientThreadGuard } from "./pinned-client-thread.ts";
  import { refusalBody, refusalText, userError } from "../user-errors.ts";
  import { PASS, type RouteHandler } from "./table.ts";
+@@ -92,7 +93,7 @@ export interface BotMessageRouteDeps {
+   threadBusy(botId: string, threadId: string): boolean;
+   botAtThreadCapacity(botId: string): boolean;
+   parksBehindCoordination(botId: string, threadId: string): boolean;
+-  activeGroupTurnForBot(botId: string): { group: GroupRecord; threadId: string } | null;
++  activeGroupTurnForBot(botId: string, preferredThreadId?: string): { group: GroupRecord; threadId: string } | null;
+   runningTurnInstance(bot: BotRecord | null | undefined, threadId: string): RunningInstance;
+   engineSteersImages(instance: RunningInstance | undefined): boolean;
+   resolveReplyTarget(threadId: string, value: unknown): Message | undefined;
 @@ -236,10 +237,9 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler
        const bot = store.bot(m[1]);
        if (!bot) return json(res, 404, { error: "no such bot" });
@@ -3222,8 +3592,17 @@ index 69a2e54..efec70d 100644
        if ((pressed || fromAnApp) && store.groupByThread(threadId)) return json(res, 409, { error: ROOM_VIEW_ONLY });
        const notYours = cloudGuestSendRefusal(auth, threadId);
        if (notYours) return json(res, 403, { error: notYours });
+@@ -844,7 +844,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler
+         return json(res, 200, { ok: true });
+       }
+       const instance = registry.get((botForThread(bot.id, expectedThreadId ?? bot.threadId) ?? bot).modelSelection.instanceId);
+-      const busyGroup = activeGroupTurnForBot(bot.id);
++      const busyGroup = (expectedThreadId !== undefined ? activeGroupTurnForBot(bot.id, expectedThreadId) : null) ?? activeGroupTurnForBot(bot.id);
+       if (busyGroup) {
+         if (expectedThreadId !== undefined && busyGroup.threadId !== expectedThreadId) {
+           return json(res, 409, userError("serverError.chat.busyInRoom", { room: busyGroup.group.name }));
 diff --git a/server/routes/bot-settings.ts b/server/routes/bot-settings.ts
-index 60a13ae..94e5920 100644
+index 60a13ae3e8f8f7321e1182a9f04c1d26157cd308..94e5920841583f898a96c0267f66d1fb413459ba 100644
 --- a/server/routes/bot-settings.ts
 +++ b/server/routes/bot-settings.ts
 @@ -133,14 +133,15 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
@@ -3246,7 +3625,7 @@ index 60a13ae..94e5920 100644
          return json(res, 409, { error: "wait for the approval-level change to finish before changing models" });
        }
 diff --git a/server/routes/channels.ts b/server/routes/channels.ts
-index 99ad98c..0012821 100644
+index 99ad98cf86183f283e5b6d5e7a7ce0e78a02dbf3..0012821172abc4cbbebcef95328e9b1f93fb2307 100644
 --- a/server/routes/channels.ts
 +++ b/server/routes/channels.ts
 @@ -18,7 +18,6 @@ import type { ProviderInstance, SteerOutcome } from "../contracts.ts";
@@ -3415,7 +3794,7 @@ index 99ad98c..0012821 100644
      m = path.match(/^\/api\/groups\/([\w-]+)\/interrupt$/);
      if (m && method === "POST") {
 diff --git a/server/routes/own-mcp-http-path.ts b/server/routes/own-mcp-http-path.ts
-index 5b4b7bc..076fdef 100644
+index 5b4b7bcd4cb471e5d0afb4c204efe516a0a59637..076fdefcc0613029cbb90d317b96458775a3d803 100644
 --- a/server/routes/own-mcp-http-path.ts
 +++ b/server/routes/own-mcp-http-path.ts
 @@ -1,3 +1,5 @@
@@ -3425,7 +3804,7 @@ index 5b4b7bc..076fdef 100644
 +/** A harness server's share of the session's tool budget, as OMB_TOOL_SCHEMA_PROFILE carries it. */
 +export const TOOL_SHARE_HEADER = "x-omb-tool-share";
 diff --git a/server/routes/own-mcp-http.test.ts b/server/routes/own-mcp-http.test.ts
-index bc9acec..0e3f53f 100644
+index bc9acec462556b6451b3876e92e9be66d82a9df4..0e3f53fa6cc5a52e53487380cd41b49faec6548e 100644
 --- a/server/routes/own-mcp-http.test.ts
 +++ b/server/routes/own-mcp-http.test.ts
 @@ -11,7 +11,9 @@ import { json, readBody } from "../harness/http.ts";
@@ -3459,7 +3838,7 @@ index bc9acec..0e3f53f 100644
  
  describe("a long tool call, and the stdio proxy's limits", () => {
 diff --git a/server/routes/own-mcp-http.ts b/server/routes/own-mcp-http.ts
-index 80ac6cd..160e922 100644
+index 80ac6cd6d25af34737ae995b973f7a70fa6513e1..160e9224b636e7d60c17e29c803236f640d61a58 100644
 --- a/server/routes/own-mcp-http.ts
 +++ b/server/routes/own-mcp-http.ts
 @@ -1,8 +1,9 @@
@@ -3736,7 +4115,7 @@ index 80ac6cd..160e922 100644
        const id = isRequest(frame) ? frame!.id ?? null : null;
 diff --git a/server/routes/thread-snapshot.test.ts b/server/routes/thread-snapshot.test.ts
 new file mode 100644
-index 0000000..dec3fda
+index 0000000000000000000000000000000000000000..dec3fdaca51b9dca62348c5107927713895057ef
 --- /dev/null
 +++ b/server/routes/thread-snapshot.test.ts
 @@ -0,0 +1,288 @@
@@ -4029,7 +4408,7 @@ index 0000000..dec3fda
 +  });
 +});
 diff --git a/server/runtime-coordinator.ts b/server/runtime-coordinator.ts
-index 8047714..cdf9313 100644
+index 80477147aaab446f997e9a1e458f26380bfce543..cdf9313406e870d56a51bce7ceebf12a7d62c592 100644
 --- a/server/runtime-coordinator.ts
 +++ b/server/runtime-coordinator.ts
 @@ -248,6 +248,15 @@ export class RuntimeCoordinator implements Coordinator {
@@ -4049,7 +4428,7 @@ index 8047714..cdf9313 100644
      this.ready();
      return this.live().map(row => this.project(row));
 diff --git a/server/runtime/runtime.ts b/server/runtime/runtime.ts
-index 17a5f38..7729a84 100644
+index 17a5f3827aebdaa862ef92c7a885e8051a563bf2..7729a84e0c1cb24303b0f368cea6176c91591e15 100644
 --- a/server/runtime/runtime.ts
 +++ b/server/runtime/runtime.ts
 @@ -23,8 +23,12 @@ export interface RuntimeOptions {
@@ -4212,7 +4591,7 @@ index 17a5f38..7729a84 100644
      if (failed >= this.limits.failedInARow) {
 diff --git a/server/side-jobs-guard.test.ts b/server/side-jobs-guard.test.ts
 new file mode 100644
-index 0000000..a52ed71
+index 0000000000000000000000000000000000000000..a52ed71ea93d28d1106b879ee317fa14037305fc
 --- /dev/null
 +++ b/server/side-jobs-guard.test.ts
 @@ -0,0 +1,232 @@
@@ -4449,7 +4828,7 @@ index 0000000..a52ed71
 +  });
 +});
 diff --git a/server/side-jobs.ts b/server/side-jobs.ts
-index b45b9b3..58851b6 100644
+index b45b9b3eed3cda4eca928850dea22cb741a8ea2e..58851b64d5645edfe76b861ac5f7c9ec5a1b0ae6 100644
 --- a/server/side-jobs.ts
 +++ b/server/side-jobs.ts
 @@ -1,18 +1,48 @@
@@ -4562,7 +4941,7 @@ index b45b9b3..58851b6 100644
        // The summary belongs to a turn that already passed the spend limit and is not booked on its own.
        if (job === "compaction") return { via: "engine", generateText: call };
 diff --git a/server/store.ts b/server/store.ts
-index 4e839d6..e917614 100644
+index 4e839d68c993456a428ec92618548b3d46488e40..6d376c6066fe287845eb820d998eb617cf11871c 100644
 --- a/server/store.ts
 +++ b/server/store.ts
 @@ -118,7 +118,12 @@ const TASK_PATCH_FIELDS = [
@@ -4579,7 +4958,28 @@ index 4e839d6..e917614 100644
  
  
  export const ACTIVITY_BUSY: ReadonlySet<BotActivity> = new Set(["working", "waiting-on-you", "no-signal"]);
-@@ -997,6 +1002,15 @@ export class Store {
+@@ -277,6 +282,7 @@ export class Store {
+   private readonly registry: RegistryStore = new JsonRegistry();
+   /** Clearing this slot must not clear a concurrently running task's activity. */
+   private legacyActivities = new Map<string, BotActivity>();
++  private roomThreadActivities = new Map<string, Map<string, BotActivity>>();
+ 
+   constructor(
+     defaultSelection: () => ModelSelection,
+@@ -861,6 +867,12 @@ export class Store {
+   }
+ 
+   private deleteThreadRecord(threadId: string, dbAlreadyDeleted = false) {
++    for (const [botId, byThread] of this.roomThreadActivities) {
++      if (!byThread.delete(threadId)) continue;
++      if (!byThread.size) this.roomThreadActivities.delete(botId);
++      const owner = this.own(botId);
++      if (owner) this.refreshBotActivity(owner);
++    }
+     this.threads.delete(threadId); discardNativeLog(threadId);
+     if (!dbAlreadyDeleted) mdb.deleteThread(threadId);
+     for (const file of [
+@@ -997,6 +1009,15 @@ export class Store {
        if (patch.pinned) task.pinned = true; else if (patch.pinned === false) delete task.pinned;
        if (patch.activity) task.activity = patch.activity; else if (patch.activity === null) delete task.activity;
        for (const key of ["turnTimeoutMinutes", "archivedAt"] as const) if (patch[key] === null) delete task[key]; else if (patch[key] !== undefined) task[key] = patch[key];
@@ -4595,9 +4995,89 @@ index 4e839d6..e917614 100644
      });
      this.emit({ type: "group", groupId });
      return task;
+@@ -1060,11 +1081,12 @@ export class Store {
+   private busyThreadIds(): Set<string> {
+     const busy = new Set<string>();
+     for (const bot of this.bots) {
+-      if (bot.busy) busy.add(bot.threadId);
++      if (ACTIVITY_BUSY.has(this.legacyActivities.get(bot.id) ?? "idle")) busy.add(bot.threadId);
++      for (const threadId of this.activeRoomThreads(bot.id)) busy.add(threadId);
+       for (const task of bot.tasks ?? []) if (task.busy) busy.add(task.threadId);
+     }
+     for (const group of this.groups) {
+-      if (group.busyBotId) for (const threadId of [group.threadId, ...(group.tasks ?? []).map((task) => task.threadId)]) busy.add(threadId);
++      if (group.busyBotId) busy.add(group.threadId);
+     }
+     return busy;
+   }
+@@ -1432,6 +1454,7 @@ export class Store {
+     this.registry.deleteOwner({ kind: "bot", id }, () => this.saveBots(nextBots));
+     this.bots = nextBots;
+     this.legacyActivities.delete(id);
++    this.roomThreadActivities.delete(id);
+     const rooms = this.groups.filter((g) => !g.dm && g.memberIds.includes(id));
+     for (const g of rooms) {
+       g.memberIds = g.memberIds.filter((member) => member !== id);
+@@ -1628,11 +1651,54 @@ export class Store {
+     return bot;
+   }
+ 
++  setRoomThreadActivity(botId: string, threadId: string, activity: BotActivity): BotRecord | null {
++    const bot = this.own(botId);
++    if (!bot) return null;
++    let byThread = this.roomThreadActivities.get(botId);
++    const previous = byThread?.get(threadId) ?? "idle";
++    if (previous === activity) return bot;
++    if (activity === "idle") {
++      byThread?.delete(threadId);
++      if (byThread && !byThread.size) this.roomThreadActivities.delete(botId);
++    } else {
++      if (!byThread) this.roomThreadActivities.set(botId, byThread = new Map());
++      byThread.set(threadId, activity);
++    }
++    this.refreshBotActivity(bot);
++    this.emit({ type: "bot", botId, threadId });
++    if (previous === "waiting-on-you" || activity === "waiting-on-you") {
++      const group = this.groupByThread(threadId);
++      if (group) this.emit({ type: "group", groupId: group.id });
++    }
++    return bot;
++  }
++
++  roomThreadActivity(botId: string, threadId: string): BotActivity {
++    return this.roomThreadActivities.get(botId)?.get(threadId) ?? "idle";
++  }
++
++  roomThreadBusy(botId: string, threadId: string): boolean {
++    return ACTIVITY_BUSY.has(this.roomThreadActivity(botId, threadId));
++  }
++
++  activeRoomThreads(botId: string): string[] {
++    const byThread = this.roomThreadActivities.get(botId);
++    if (!byThread) return [];
++    const active: string[] = [];
++    for (const [threadId, activity] of byThread) {
++      if (ACTIVITY_BUSY.has(activity)) active.push(threadId);
++    }
++    return active;
++  }
++
+   private refreshBotActivity(bot: BotRecord) {
+-    const activities = [this.legacyActivities.get(bot.id), ...(bot.tasks ?? []).map((task) => task.activity)];
++    const roomActivities = [...(this.roomThreadActivities.get(bot.id)?.values() ?? [])];
++    const activities = [this.legacyActivities.get(bot.id), ...roomActivities, ...(bot.tasks ?? []).map((task) => task.activity)];
+     bot.activity = (["waiting-on-you", "no-signal", "working", "dead"] as const)
+       .find((activity) => activities.includes(activity)) ?? "idle";
+-    bot.busy = ACTIVITY_BUSY.has(this.legacyActivities.get(bot.id) ?? "idle") || (bot.tasks ?? []).some((task) => task.busy);
++    bot.busy = ACTIVITY_BUSY.has(this.legacyActivities.get(bot.id) ?? "idle")
++      || roomActivities.some((activity) => ACTIVITY_BUSY.has(activity))
++      || (bot.tasks ?? []).some((task) => task.busy);
+   }
+ 
+   /** Makes `id` its scope's one Chief (its owner's on a Team Cloud, else its department's), or with no `id` leaves
 diff --git a/server/testing/cli-tool-drop.ts b/server/testing/cli-tool-drop.ts
 new file mode 100644
-index 0000000..aa466df
+index 0000000000000000000000000000000000000000..aa466dff9f6d35d56126cd2808ec694d49dd5d59
 --- /dev/null
 +++ b/server/testing/cli-tool-drop.ts
 @@ -0,0 +1,15 @@
@@ -4616,9 +5096,181 @@ index 0000000..aa466df
 +  }
 +  return dropped;
 +}
+diff --git a/server/testing/room-handoff-agent.ts b/server/testing/room-handoff-agent.ts
+index 3deb7012bb8c0cf7005e67673f2e8e860a4a8b87..8e3d4be9e301c4668a2ed9b0bb973c26456a6a41 100644
+--- a/server/testing/room-handoff-agent.ts
++++ b/server/testing/room-handoff-agent.ts
+@@ -6,7 +6,14 @@ import { join } from "node:path";
+ import { createInterface } from "node:readline";
+ import { waitForExit } from "./cleanup.ts";
+ 
+-type AgentsIntegration = { command: string; args: string[]; env: Record<string, string> };
++type AgentsIntegration = {
++  command?: string;
++  args?: string[];
++  env?: Record<string, string>;
++  type?: string;
++  url?: string;
++  headers?: Record<string, string>;
++};
+ 
+ /** A `script` entry runs on the turn whose own text holds every `match` string, once or, with `repeat`, every time. */
+ type ScriptEntry = { key: string; match: string[]; repeat?: boolean; [field: string]: unknown };
+@@ -32,8 +39,33 @@ export function ownTurnText(prompt: unknown): string {
+     .replace(/Recalled for this message[\s\S]*?\[end of recalled passages[^\]]*\]/g, "");
+ }
+ 
++async function httpMcpCall(
++  url: string,
++  headers: Record<string, string>,
++  id: number,
++  method: string,
++  params: unknown,
++  signal?: AbortSignal,
++): Promise<any> {
++  const response = await fetch(url, {
++    method: "POST",
++    headers: { "content-type": "application/json", accept: "application/json", ...headers },
++    body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
++    signal,
++  });
++  if (!response.ok) throw new Error(`Fixture HTTP MCP answered ${response.status}`);
++  const text = await response.text();
++  if (!text.trim()) return null;
++  if (!(response.headers.get("content-type") ?? "").includes("text/event-stream")) return JSON.parse(text);
++  return text
++    .split("\n")
++    .filter((line) => line.startsWith("data:"))
++    .map((line) => JSON.parse(line.slice(5)))
++    .find((frame) => frame.id === id);
++}
++
+ async function askPermission(server: AgentsIntegration, ask: { tool_name: string; input: Record<string, unknown> }): Promise<{ behavior: string; message?: string }> {
+-  const child = spawn(server.command, server.args, { env: { ...process.env, ...server.env }, stdio: ["pipe", "pipe", "pipe"] });
++  const child = spawn(server.command!, server.args ?? [], { env: { ...process.env, ...server.env }, stdio: ["pipe", "pipe", "pipe"] });
+   child.stderr.resume();
+   try {
+     return await new Promise((resolve, reject) => {
+@@ -66,7 +98,15 @@ function withCaptured(value: unknown, captured: Record<string, string>): unknown
+ }
+ 
+ async function serverToolCall(server: AgentsIntegration, name: string, args: unknown): Promise<any> {
+-  const child = spawn(server.command, server.args, { env: { ...process.env, ...server.env }, stdio: ["pipe", "pipe", "pipe"] });
++  if (server.url) {
++    await httpMcpCall(server.url, server.headers ?? {}, 1, "initialize", {
++      protocolVersion: "2024-11-05",
++      capabilities: {},
++      clientInfo: { name: "claude-code", version: "fixture" },
++    });
++    return await httpMcpCall(server.url, server.headers ?? {}, 2, "tools/call", { name, arguments: args });
++  }
++  const child = spawn(server.command!, server.args ?? [], { env: { ...process.env, ...server.env }, stdio: ["pipe", "pipe", "pipe"] });
+   child.stderr.resume();
+   try {
+     return await new Promise((resolve, reject) => {
+@@ -92,7 +132,7 @@ async function screenCalls(server: AgentsIntegration, count: number): Promise<Ar
+   const calls: Array<{ ms: number; state: unknown }> = [];
+   for (let call = 0; call < count; call += 1) {
+     const at = Date.now();
+-    const response = await fetch(server.env.OMB_CONTROL_URL!, { headers: { authorization: `Bearer ${server.env.OMB_CONTROL_TOKEN}` } });
++    const response = await fetch(server.env!.OMB_CONTROL_URL!, { headers: { authorization: `Bearer ${server.env!.OMB_CONTROL_TOKEN}` } });
+     calls.push({ ms: Date.now() - at, state: response.ok ? await response.json() : { status: response.status } });
+   }
+   return calls;
+@@ -110,6 +150,20 @@ export async function runRoomHandoffAgent(argv: string[], planPath: string, prom
+   // With a tool selection every server sits behind the gate, which names its upstream in OMB_GATE_UPSTREAM.
+   const agentEnv = (server: AgentsIntegration): Record<string, string> => {
+     if (server.env?.OMB_COMMS_TOKEN || server.env?.OMB_BOT_ID) return server.env;
++    if (server.headers) {
++      const lower = Object.fromEntries(Object.entries(server.headers).map(([k, v]) => [k.toLowerCase(), v]));
++      const token = /^Bearer (\S+)$/i.exec(lower.authorization ?? "")?.[1];
++      let settings: Record<string, string> = {};
++      if (lower["x-omb-agents-env"]) {
++        try {
++          const parsed = JSON.parse(Buffer.from(lower["x-omb-agents-env"], "base64url").toString("utf8"));
++          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) settings = parsed as Record<string, string>;
++        } catch {}
++      }
++      if (token || settings.OMB_BOT_ID) {
++        return { ...settings, ...(token ? { OMB_COMMS_TOKEN: token } : {}) };
++      }
++    }
+     try { return (JSON.parse(server.env?.OMB_GATE_UPSTREAM ?? "") as AgentsIntegration).env ?? {}; } catch { return {}; }
+   };
+   const integration = launch?.integration ?? mounted.find(s => agentEnv(s).OMB_COMMS_TOKEN) ?? mounted.find(s => agentEnv(s).OMB_BOT_ID);
+@@ -162,7 +216,10 @@ export async function runRoomHandoffAgent(argv: string[], planPath: string, prom
+   for (const expected of plan.expectContextIncludes ?? []) if (!turnContext.includes(expected)) throw new Error(`Missing conversation context: ${expected}`);
+   const indexed = Boolean(entry || basePlan.turns);
+   const steps = indexed ? plan.steps ?? [] : resumed ? plan.resumeSteps ?? [] : plan.steps ?? [];
+-  const child = spawn(integration.command, integration.args, { env: { ...process.env, ...integration.env }, stdio: ["pipe", "pipe", "pipe"] });
++  const httpController = integration.url ? new AbortController() : undefined;
++  const child = integration.url
++    ? undefined
++    : spawn(integration.command!, integration.args ?? [], { env: { ...process.env, ...integration.env }, stdio: ["pipe", "pipe", "pipe"] });
+   const pending = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>();
+   let serial = 0;
+   let closing = false;
+@@ -172,27 +229,34 @@ export async function runRoomHandoffAgent(argv: string[], planPath: string, prom
+   const fail = (error: Error) => {
+     if (closing || failure) return;
+     failure = error;
++    httpController?.abort();
+     for (const p of pending.values()) p.reject(error);
+     pending.clear();
+     rejectRun(error);
+   };
+-  const lines = createInterface({ input: child.stdout });
+-  lines.on("line", line => {
++  const lines = child ? createInterface({ input: child.stdout }) : undefined;
++  lines?.on("line", line => {
+     try {
+       const data = JSON.parse(line);
+       const waiter = pending.get(data.id);
+       if (waiter) { pending.delete(data.id); waiter.resolve(data); }
+     } catch { fail(new Error("Fixture MCP returned malformed JSON")); }
+   });
+-  child.on("error", fail);
+-  child.on("exit", (code, signal) => fail(new Error(`Fixture MCP exited unexpectedly: ${signal ?? code}`)));
+-  child.stdin.on("error", fail);
+-  child.stderr.resume();
+-  const call = (method: string, params: unknown = {}) => new Promise<any>((resolve, reject) => {
+-    if (failure) { reject(failure); return; }
+-    const id = ++serial; pending.set(id, { resolve, reject });
+-    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+-  });
++  child?.on("error", fail);
++  child?.on("exit", (code, signal) => fail(new Error(`Fixture MCP exited unexpectedly: ${signal ?? code}`)));
++  child?.stdin.on("error", fail);
++  child?.stderr.resume();
++  const call = (method: string, params: unknown = {}) => {
++    if (failure) return Promise.reject(failure);
++    const id = ++serial;
++    if (integration.url) {
++      return httpMcpCall(integration.url, integration.headers ?? {}, id, method, params, httpController?.signal);
++    }
++    return new Promise<any>((resolve, reject) => {
++      pending.set(id, { resolve, reject });
++      child!.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
++    });
++  };
+   const timer = setTimeout(() => fail(new Error("Fixture MCP run timed out")), typeof plan.timeoutMs === "number" ? plan.timeoutMs : 20_000);
+   let delayTimer: ReturnType<typeof setTimeout> | undefined;
+   let gateTimer: ReturnType<typeof setInterval> | undefined;
+@@ -257,8 +321,9 @@ export async function runRoomHandoffAgent(argv: string[], planPath: string, prom
+     })()]);
+   } finally {
+     closing = true;
+-    clearTimeout(timer); clearTimeout(delayTimer); clearInterval(gateTimer); lines.close(); child.stdin.destroy();
+-    await waitForExit(child, { signal: "SIGTERM", graceMs: 500 });
++    httpController?.abort();
++    clearTimeout(timer); clearTimeout(delayTimer); clearInterval(gateTimer); lines?.close(); child?.stdin.destroy();
++    if (child) await waitForExit(child, { signal: "SIGTERM", graceMs: 500 });
+     appendFileSync(`${planPath}.evidence.jsonl`, JSON.stringify({ botId, turnIndex, threadId: agent.OMB_THREAD_ID, pid: process.pid,
+       model: argv.includes("--model") ? arg("--model") : undefined,
+       permissionMode: argv.includes("--permission-mode") ? arg("--permission-mode") : undefined,
 diff --git a/server/tool-list-budget.test.ts b/server/tool-list-budget.test.ts
 new file mode 100644
-index 0000000..310ed4e
+index 0000000000000000000000000000000000000000..310ed4e6bac975790ab020a73c362ca3011436f9
 --- /dev/null
 +++ b/server/tool-list-budget.test.ts
 @@ -0,0 +1,234 @@
@@ -4858,7 +5510,7 @@ index 0000000..310ed4e
 +});
 diff --git a/server/tool-list-budget.ts b/server/tool-list-budget.ts
 new file mode 100644
-index 0000000..881b130
+index 0000000000000000000000000000000000000000..881b130ddca96d96d0ec60b524111b4dcf0d2da3
 --- /dev/null
 +++ b/server/tool-list-budget.ts
 @@ -0,0 +1,383 @@
@@ -5246,7 +5898,7 @@ index 0000000..881b130
 +  return tools.length === result.tools.length ? { ...result, tools: toolsForShareProfile(tools, profile, log) } : result;
 +}
 diff --git a/server/turn-route.test.ts b/server/turn-route.test.ts
-index af917d8..c9f5ce2 100644
+index af917d8ba67ad8198371a49f5ec5fd6c6fb0c9ef..c9f5ce23cb2b5546419f0043e2c606f14ccc2c66 100644
 --- a/server/turn-route.test.ts
 +++ b/server/turn-route.test.ts
 @@ -151,6 +151,52 @@ describe("routeTurn", () => {
@@ -5303,7 +5955,7 @@ index af917d8..c9f5ce2 100644
  
  describe("long conversations", () => {
 diff --git a/server/turn-route.ts b/server/turn-route.ts
-index 501c738..5f20fec 100644
+index 501c73815d688d3f8914b255d534f836bddb682b..5f20fec4e2141b2d859be18323495554fd2865f8 100644
 --- a/server/turn-route.ts
 +++ b/server/turn-route.ts
 @@ -15,11 +15,29 @@ export interface TurnSignals {

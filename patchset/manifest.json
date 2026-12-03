@@ -6,7 +6,7 @@
   "maintainedBy": "拓维 (OpenMausBot 拓展开发专员 · 后勤部门)",
   "ledger": "../PATCHSET_LEDGER.md",
   "intentsRegistry": "patch-intents.json",
-  "updatedAt": "2026-12-01T17:27:14.625104+00:00",
+  "updatedAt": "2026-12-03T15:29:17.259403+00:00",
   "desktopActiveCdhash": "fa07c35e7ff4a7b57b3df5225360e3e97508568e",
   "releasePromotion": {
     "sopDoc": "docs/RELEASE_PROMOTION_SOP.md",
@@ -15,8 +15,8 @@
     "hotUpdateBuilderScript": "scripts/build-local-update.sh",
     "hotUpdateApplierScript": "scripts/apply-local-update.py",
     "latestHotUpdate": {
-      "releaseId": "v0.1.181-hotupdate-053",
-      "patchLevel": 53,
+      "releaseId": "v0.1.181-hotupdate-056",
+      "patchLevel": 56,
       "patches": [
         "TOPIC-01",
         "TOPIC-02",
@@ -30,17 +30,16 @@
         "TOPIC-10",
         "TOPIC-11"
       ],
-      "uiIndexSha256": "17ccae849422791955a1e71e390cfe4751a30bf6b3085b1deb563fdd26654949",
-      "serverEntrySha256": "75c2f5dac143d207fef6d0c57e46bf99d9d2e633ad69c22a8696d6aa50c658ac",
-      "builtAt": "2026-12-01T17:26:39.087119+00:00",
-      "dir": "updates/v0.1.181-hotupdate-053",
+      "uiIndexSha256": "885ed11c685a8798bcf631eb0987b618068132459e1a67f4daacaafa12c7b9e8",
+      "serverEntrySha256": "fe9231bf9110342e6de176e67cc0f9f921a47ad460e85fca970221d35b3bf6f7",
+      "builtAt": "2026-12-03T15:28:39.808Z",
+      "dir": "updates/v0.1.181-hotupdate-056",
       "serverFileCount": 35,
-      "installCommand": "updates/v0.1.181-hotupdate-053/安装热更新.command",
-      "drainReloadCommand": "updates/v0.1.181-hotupdate-053/安全排空并重载热更新.command",
-      "rollbackCommand": "updates/v0.1.181-hotupdate-053/回退上一更新.command",
-      "clearCommand": "updates/v0.1.181-hotupdate-053/清除热更新回内置版.command",
-      "sourceCommit": "f97313fca6b776b6114d2f3b0225a1e126431bb4",
-      "sourceDir": "/Users/wangyiliang/.openmausbot/task-workspaces/536d3607-1320-48ee-8b94-92bd0b69a61b/57a86698-f430-494d-813d-a95a6675fec4/perf-051-src"
+      "installCommand": "updates/v0.1.181-hotupdate-056/安装热更新.command",
+      "drainReloadCommand": "updates/v0.1.181-hotupdate-056/安全排空并重载热更新.command",
+      "rollbackCommand": "updates/v0.1.181-hotupdate-056/回退上一更新.command",
+      "clearCommand": "updates/v0.1.181-hotupdate-056/清除热更新回内置版.command",
+      "sourceCommit": "44fb9ccb9d6bd144d01926d2df7f9b6eac2262fc"
     },
     "latestCandidate": {
       "releaseId": "v0.1.181-patchset-001-032",
@@ -252,10 +251,10 @@
         "patches/0004-conversation-kernel-and-quotient-viewport.patch"
       ],
       "sha256": {
-        "patches/0004-conversation-kernel-and-quotient-viewport.patch": "f58aae230504270e58b00e83ac6a2ec04c85ba87126cb60fa4302b9f72e6abeb"
+        "patches/0004-conversation-kernel-and-quotient-viewport.patch": "d93d4f3305f1a5ea0a97cdd76750c28d34361a4c7d9e2a82dd20cfa0d1dd2c44"
       },
-      "fileCount": 70,
-      "bytes": 547388,
+      "fileCount": 72,
+      "bytes": 562465,
       "coversLinearPatches": [
         "PATCH-009",
         "PATCH-012",
@@ -274,7 +273,8 @@
         "PATCH-052",
         "PATCH-053",
         "PATCH-054",
-        "PATCH-055"
+        "PATCH-055",
+        "PATCH-056"
       ],
       "dependsOn": [
         "TOPIC-03"
@@ -293,16 +293,17 @@
         "patches/0005-agent-runtime-resilience-and-tool-budget.patch"
       ],
       "sha256": {
-        "patches/0005-agent-runtime-resilience-and-tool-budget.patch": "2dcae095868af3dbedebe78637347806463d46fb64f8cd51609d9826ea90bfc6"
+        "patches/0005-agent-runtime-resilience-and-tool-budget.patch": "4f66c4e23fb51eaa3d04b5b87324708f304f56cc61b81dfd8c5b4886b6f63543"
       },
-      "fileCount": 58,
-      "bytes": 291209,
+      "fileCount": 62,
+      "bytes": 330435,
       "coversLinearPatches": [
         "PATCH-001",
         "PATCH-003",
         "PATCH-038",
         "PATCH-045",
-        "PATCH-046"
+        "PATCH-046",
+        "PATCH-056"
       ],
       "dependsOn": [
         "TOPIC-04"
@@ -349,8 +350,8 @@
       "sha256": {
         "patches/0007-prompt-prefix-split-and-session-pool.patch": "c51d0a9dac70eab6e99ce0856eba8e5fd0f21220ea11792b2d244ca4c720d8ff"
       },
-      "fileCount": 42,
-      "bytes": 419823,
+      "fileCount": 43,
+      "bytes": 430237,
       "coversLinearPatches": [
         "PATCH-038",
         "PATCH-042",
@@ -401,13 +402,14 @@
         "patches/0009-context-domain-sheaf-and-scoped-recall.patch"
       ],
       "sha256": {
-        "patches/0009-context-domain-sheaf-and-scoped-recall.patch": "c5d1168c449b907ae3864b156175ffb50f303ae08eaaf4fc820ec9f7b78ce35d"
+        "patches/0009-context-domain-sheaf-and-scoped-recall.patch": "1646db92b44f0094e1de9aa4a94bcfcbb3a83a2b73068d02424fb799e37e674f"
       },
-      "fileCount": 4,
-      "bytes": 40205,
+      "fileCount": 5,
+      "bytes": 46433,
       "coversLinearPatches": [
         "PATCH-042",
-        "PATCH-044"
+        "PATCH-044",
+        "PATCH-056"
       ],
       "dependsOn": [
         "TOPIC-08"
@@ -452,10 +454,10 @@
         "patches/0011-desktop-packaging-and-wiring-integration.patch"
       ],
       "sha256": {
-        "patches/0011-desktop-packaging-and-wiring-integration.patch": "bbb396d218213940e6b451742d003000daf9ae1cdeba5f819a9f61af3e255128"
+        "patches/0011-desktop-packaging-and-wiring-integration.patch": "9cee7024fd430c614fff41568fe3afe2432074fdd0fc513d75dce138f13987f6"
       },
-      "fileCount": 9,
-      "bytes": 99674,
+      "fileCount": 10,
+      "bytes": 143890,
       "coversLinearPatches": [
         "PATCH-001",
         "PATCH-008",
@@ -468,15 +470,16 @@
         "PATCH-045",
         "PATCH-046",
         "PATCH-048",
-        "PATCH-054"
+        "PATCH-054",
+        "PATCH-056"
       ],
       "dependsOn": [
         "TOPIC-10"
       ]
     }
   ],
-  "patchLevel": 54,
+  "patchLevel": 56,
   "patchsetLayout": "orthogonal-topics-v1",
   "linearArchiveDir": "archive/linear-0001-0044",
-  "verifiedTreeSha": "582341461597e337f0e6bfa8b4ddd90935acd223"
+  "verifiedTreeSha": "494794d324a2d66926f2b0a9b3373cdbc1c92596"
 }

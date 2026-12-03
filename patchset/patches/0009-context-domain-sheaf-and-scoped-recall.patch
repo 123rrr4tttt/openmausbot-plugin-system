@@ -1,30 +1,176 @@
-From cf5bbac344408b837cffad1a86f70382d9ace32c Mon Sep 17 00:00:00 2001
-From: OpenMausBot Patchset Builder <patchset-builder@local>
-Date: Mon, 30 Nov 2026 01:31:46 +0800
-Subject: [PATCH] =?UTF-8?q?TOPIC-09:=20L0=E2=80=93L3=20=E5=87=A0=E4=BD=95?=
- =?UTF-8?q?=E6=94=AF=E6=92=91=E5=9F=9F=E3=80=81=E4=BC=9E=E4=BB=93=E9=9A=94?=
- =?UTF-8?q?=E7=A6=BB=E3=80=81=E5=8F=8C=E9=80=9A=E9=81=93=E8=AF=9D=E9=A2=98?=
- =?UTF-8?q?=E9=97=A8=E7=A6=81=E4=B8=8E=E8=B7=A8=E5=9F=9F=E5=9D=90=E6=A0=87?=
- =?UTF-8?q?=E9=80=80=E5=8C=96?=
-MIME-Version: 1.0
-Content-Type: text/plain; charset=UTF-8
-Content-Transfer-Encoding: 8bit
-
----
- server/context-domain.ts     | 245 +++++++++++++++++++++++++++
- server/context-scope.test.ts | 313 +++++++++++++++++++++++++++++++++++
- server/recall.ts             | 101 ++++++++++-
- server/recent-work.ts        |  44 ++++-
- 4 files changed, 691 insertions(+), 12 deletions(-)
- create mode 100644 server/context-domain.ts
- create mode 100644 server/context-scope.test.ts
-
+diff --git a/server/context-domain.test.ts b/server/context-domain.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..651bf34f474658694d80f74bb83993e6abe83efe
+--- /dev/null
++++ b/server/context-domain.test.ts
+@@ -0,0 +1,161 @@
++import { describe, expect, it } from "vitest";
++
++import { domainsIntersect, resolveContextDomain, type ContextDomainStore } from "./context-domain.ts";
++
++describe("ContextDomain roomLane L2 provenance", () => {
++  type FakeTask = {
++    threadId: string;
++    title: string;
++    cwd?: string;
++    projectId?: string;
++    origin?: { threadId: string; messageId: string };
++    openedBy?: { threadId?: string; roomLane?: boolean };
++  };
++  type FakeGroup = {
++    id: string;
++    name: string;
++    cwd?: string;
++    threadId: string;
++    tasks?: Array<{ threadId: string; title: string; pinnedCwd?: string }>;
++  };
++
++  function makeStore(opts: {
++    bots?: Record<string, { id: string; threadId: string; cwd?: string; tasks?: FakeTask[] }>;
++    groups?: FakeGroup[];
++  }): ContextDomainStore {
++    return {
++      bot: (id) => opts.bots?.[id] as ReturnType<ContextDomainStore["bot"]>,
++      groupByThread: (threadId) =>
++        (opts.groups ?? []).find((g) => g.threadId === threadId || (g.tasks ?? []).some((t) => t.threadId === threadId)) as ReturnType<
++          ContextDomainStore["groupByThread"]
++        >,
++      taskByThread: (botId, threadId) => opts.bots?.[botId]?.tasks?.find((t) => t.threadId === threadId) as ReturnType<ContextDomainStore["taskByThread"]>,
++    };
++  }
++
++  it("traces roomLane threads back to their parent room so they intersect with all room topics and sibling lanes", () => {
++    const store = makeStore({
++      bots: {
++        worker: {
++          id: "worker",
++          threadId: "worker-main",
++          cwd: "/workspace/worker-default",
++          tasks: [
++            {
++              threadId: "lane-from-main",
++              title: "Core Room · Task A",
++              openedBy: { threadId: "room-a-main", roomLane: true },
++            },
++            {
++              threadId: "lane-from-sub",
++              title: "Core Room · Task B",
++              cwd: "/projects/custom-lane-dir",
++              openedBy: { threadId: "room-a-sub-1", roomLane: true },
++            },
++            {
++              threadId: "direct-from-room",
++              title: "@Lead · work",
++              openedBy: { threadId: "room-a-main" },
++            },
++            {
++              threadId: "orphan-lane",
++              title: "Deleted Room · Task C",
++              openedBy: { threadId: "missing-room-thread", roomLane: true },
++            },
++          ],
++        },
++      },
++      groups: [
++        {
++          id: "group-a",
++          name: "Core Room",
++          cwd: "/projects/core-room",
++          threadId: "room-a-main",
++          tasks: [
++            { threadId: "room-a-main", title: "Main" },
++            { threadId: "room-a-sub-1", title: "Topic 1" },
++            { threadId: "room-a-sub-2", title: "Topic 2" },
++          ],
++        },
++        {
++          id: "group-b",
++          name: "Other Room",
++          cwd: "/projects/other-room",
++          threadId: "room-b-main",
++          tasks: [{ threadId: "room-b-main", title: "Main" }],
++        },
++      ],
++    });
++
++    const ctx = { store };
++    const laneFromMain = resolveContextDomain("worker", "lane-from-main", ctx);
++    const laneFromSub = resolveContextDomain("worker", "lane-from-sub", ctx);
++    const roomMain = resolveContextDomain("worker", "room-a-main", ctx);
++    const roomSub2 = resolveContextDomain("worker", "room-a-sub-2", ctx);
++    const otherRoom = resolveContextDomain("worker", "room-b-main", ctx);
++    const directWork = resolveContextDomain("worker", "direct-from-room", ctx);
++    const orphanLane = resolveContextDomain("worker", "orphan-lane", ctx);
++
++    expect(laneFromMain.groupId).toBe("group-a");
++    expect(laneFromMain.roomName).toBe("Core Room");
++    expect(laneFromMain.threadTitle).toBe("Core Room · Task A");
++    expect(laneFromMain.effectiveCwd).toBe("/projects/core-room");
++
++    expect(laneFromSub.groupId).toBe("group-a");
++    expect(laneFromSub.roomName).toBe("Core Room");
++    // Preserves explicit task.cwd when present instead of overwriting with laneGroup.cwd
++    expect(laneFromSub.effectiveCwd).toBe("/projects/custom-lane-dir");
++
++    // roomLane intersects with parent room main thread, unrelated sibling topic in same room, and sibling roomLane
++    expect(domainsIntersect(laneFromMain, roomMain)).toBe(true);
++    expect(domainsIntersect(laneFromMain, roomSub2)).toBe(true);
++    expect(domainsIntersect(laneFromSub, roomSub2)).toBe(true);
++    expect(domainsIntersect(laneFromMain, laneFromSub)).toBe(true);
++
++    // Strictly isolated from other rooms
++    expect(domainsIntersect(laneFromMain, otherRoom)).toBe(false);
++
++    // Non-roomLane work thread does not inherit room groupId/roomName
++    expect(directWork.groupId).toBeNull();
++    expect(directWork.roomName).toBeNull();
++    expect(directWork.effectiveCwd).toBe("/workspace/worker-default");
++    expect(domainsIntersect(directWork, roomMain)).toBe(false);
++
++    // Orphan roomLane whose source room no longer exists falls back cleanly to bot.cwd
++    expect(orphanLane.groupId).toBeNull();
++    expect(orphanLane.roomName).toBeNull();
++    expect(orphanLane.effectiveCwd).toBe("/workspace/worker-default");
++  });
++
++  it("falls back to bot.cwd when neither the roomLane task nor its parent room defines a cwd", () => {
++    const store = makeStore({
++      bots: {
++        worker: {
++          id: "worker",
++          threadId: "worker-main",
++          cwd: "/projects/bot-fallback",
++          tasks: [
++            {
++              threadId: "lane-no-cwd",
++              title: "No-Cwd Room · Task",
++              openedBy: { threadId: "room-nocwd-main", roomLane: true },
++            },
++          ],
++        },
++      },
++      groups: [
++        {
++          id: "group-nocwd",
++          name: "No-Cwd Room",
++          threadId: "room-nocwd-main",
++          tasks: [{ threadId: "room-nocwd-main", title: "Main" }],
++        },
++      ],
++    });
++
++    const domain = resolveContextDomain("worker", "lane-no-cwd", { store });
++    expect(domain.groupId).toBe("group-nocwd");
++    expect(domain.roomName).toBe("No-Cwd Room");
++    expect(domain.effectiveCwd).toBe("/projects/bot-fallback");
++  });
++});
 diff --git a/server/context-domain.ts b/server/context-domain.ts
 new file mode 100644
-index 0000000..3753e7e
+index 0000000000000000000000000000000000000000..886e72a311b15c2a12f200e8feaed8b71aee6ac6
 --- /dev/null
 +++ b/server/context-domain.ts
-@@ -0,0 +1,245 @@
+@@ -0,0 +1,254 @@
 +// Geometric support (ContextDomain) for L0–L3 context-sheaf restriction maps:
 +// two threads share L1/L2 context only when their supports intersect (same room,
 +// overlapping project root without conflicting BotProject, or shared fork/assignment lineage).
@@ -48,7 +194,9 @@ index 0000000..3753e7e
 +export interface ContextDomainStore {
 +  bot(id: string): Pick<BotRecord, "id" | "threadId" | "cwd" | "tasks"> | null | undefined;
 +  groupByThread(threadId: string): Pick<GroupRecord, "id" | "name" | "cwd" | "threadId" | "tasks"> | null | undefined;
-+  taskByThread(botId: string, threadId: string): Pick<TaskRecord, "threadId" | "title" | "cwd" | "projectId" | "origin"> | null | undefined;
++  taskByThread(botId: string, threadId: string): (Pick<TaskRecord, "threadId" | "title" | "cwd" | "projectId" | "origin"> & {
++    openedBy?: { threadId?: string; roomLane?: boolean };
++  }) | null | undefined;
 +}
 +
 +export interface ContextDomainContext {
@@ -210,11 +358,18 @@ index 0000000..3753e7e
 +  const group = ctx.store.groupByThread(threadId);
 +  const bot = ctx.store.bot(botId);
 +  const task = ctx.store.taskByThread(botId, threadId);
++  const laneGroup = !group && task?.openedBy?.roomLane && task.openedBy.threadId
++    ? ctx.store.groupByThread(task.openedBy.threadId)
++    : undefined;
++  const resolvedGroup = group ?? laneGroup;
 +  const groupTask = group?.tasks?.find((item) => item.threadId === threadId);
++  const laneGroupTask = !group && task?.openedBy?.threadId
++    ? laneGroup?.tasks?.find((item) => item.threadId === task.openedBy?.threadId)
++    : undefined;
 +
-+  const groupId = group?.id ?? null;
-+  const botProjectKey = !group && task?.projectId ? `${botId}:${task.projectId}` : null;
-+  const effectiveCwd = group?.cwd ?? groupTask?.pinnedCwd ?? task?.cwd ?? bot?.cwd ?? null;
++  const groupId = resolvedGroup?.id ?? null;
++  const botProjectKey = !resolvedGroup && task?.projectId ? `${botId}:${task.projectId}` : null;
++  const effectiveCwd = group?.cwd ?? groupTask?.pinnedCwd ?? task?.cwd ?? laneGroup?.cwd ?? laneGroupTask?.pinnedCwd ?? bot?.cwd ?? null;
 +  const projectRoot = normalizeProjectRoot(effectiveCwd, {
 +    dataDir: ctx.dataDir,
 +    homeDir: ctx.homeDir,
@@ -235,7 +390,7 @@ index 0000000..3753e7e
 +    botProjectKey,
 +    lineageRoots,
 +    effectiveCwd,
-+    roomName: group?.name ?? null,
++    roomName: resolvedGroup?.name ?? null,
 +    threadTitle: groupTask?.title ?? task?.title ?? null,
 +  };
 +}
@@ -272,7 +427,7 @@ index 0000000..3753e7e
 +}
 diff --git a/server/context-scope.test.ts b/server/context-scope.test.ts
 new file mode 100644
-index 0000000..7bf1b11
+index 0000000000000000000000000000000000000000..7bf1b11c21dca6a369d35a7319646e9934030eb2
 --- /dev/null
 +++ b/server/context-scope.test.ts
 @@ -0,0 +1,313 @@
@@ -590,7 +745,7 @@ index 0000000..7bf1b11
 +  });
 +});
 diff --git a/server/recall.ts b/server/recall.ts
-index e529332..b9f4d2d 100644
+index e529332453cdc8bc6890e3d647758041034ca08d..b9f4d2d29afc9509ec2a9a67b33e982b030e98e9 100644
 --- a/server/recall.ts
 +++ b/server/recall.ts
 @@ -1,6 +1,7 @@
@@ -750,7 +905,7 @@ index e529332..b9f4d2d 100644
  }
  
 diff --git a/server/recent-work.ts b/server/recent-work.ts
-index d72dae7..ac3a484 100644
+index d72dae77667caeab3565d43b96a330a7f22dd87b..ac3a48448dbe711f8b5719342d725381cba911ba 100644
 --- a/server/recent-work.ts
 +++ b/server/recent-work.ts
 @@ -48,6 +48,8 @@ export interface RecentWorkLine {
@@ -826,6 +981,3 @@ index d72dae7..ac3a484 100644
      if (used + entry.length > RECENT_WORK_MAX_CHARS) break;
      used += entry.length;
      text += entry;
--- 
-2.50.1 (Apple Git-155)
-

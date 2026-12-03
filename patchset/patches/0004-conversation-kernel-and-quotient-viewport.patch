@@ -1,6 +1,19 @@
+diff --git a/packages/phone-protocol/src/wire.ts b/packages/phone-protocol/src/wire.ts
+index 3f46f1eeef214838a9a674c3e4ad159e6e774359..054df4c6574ebc1bf77c532f3b36987ee76dab73 100644
+--- a/packages/phone-protocol/src/wire.ts
++++ b/packages/phone-protocol/src/wire.ts
+@@ -831,6 +831,8 @@ export interface GroupTask {
+   working?: boolean;
+   /** The member bot currently speaking or generating in this thread, if any. */
+   busyBotId?: string | null;
++  /** Epoch ms when the current turn in this thread started, if any. */
++  turnStartedAt?: number | null;
+ }
+ 
+ /** A room as a client may see it: the record plus the computed working flag. */
 diff --git a/server/conversation-kernel.test.ts b/server/conversation-kernel.test.ts
 new file mode 100644
-index 0000000..439b219
+index 0000000000000000000000000000000000000000..439b2194de20aed1d8f24a5f3082ac43d679d74f
 --- /dev/null
 +++ b/server/conversation-kernel.test.ts
 @@ -0,0 +1,82 @@
@@ -88,7 +101,7 @@ index 0000000..439b219
 +});
 diff --git a/server/conversation-kernel.ts b/server/conversation-kernel.ts
 new file mode 100644
-index 0000000..c669cb7
+index 0000000000000000000000000000000000000000..c669cb76f9d3a3d86eb010606909152bd96dbb42
 --- /dev/null
 +++ b/server/conversation-kernel.ts
 @@ -0,0 +1,146 @@
@@ -239,7 +252,7 @@ index 0000000..c669cb7
 +  };
 +}
 diff --git a/server/routes/threads.ts b/server/routes/threads.ts
-index 354c85f..855deab 100644
+index 354c85f13175e5aa9317887d89acd9625330156f..855deabc2b2f707c335c9383fd431e5fb2edcbe7 100644
 --- a/server/routes/threads.ts
 +++ b/server/routes/threads.ts
 @@ -28,6 +28,7 @@ import { resolveRequestAuth, type RequestAuth, type ResolveOptions } from "../re
@@ -346,7 +359,7 @@ index 354c85f..855deab 100644
        }
        const limit = pageSize(url.searchParams.get("limit"));
 diff --git a/src/components/ActivityRun.tsx b/src/components/ActivityRun.tsx
-index b9ef04e..8a73a3a 100644
+index b9ef04e9637563cea8707b553c9b15e176e26151..8a73a3a60f2f7c37f5178a505201eb1b19d7bb83 100644
 --- a/src/components/ActivityRun.tsx
 +++ b/src/components/ActivityRun.tsx
 @@ -1,57 +1,55 @@
@@ -439,7 +452,7 @@ index b9ef04e..8a73a3a 100644
    );
  }
 diff --git a/src/components/AttachmentGallery.tsx b/src/components/AttachmentGallery.tsx
-index 7368a70..8abb97b 100644
+index 7368a704c9e958976b05e081014e5d84e82af125..8abb97baa48d7f61bf86db1fd5a245a3dc840f75 100644
 --- a/src/components/AttachmentGallery.tsx
 +++ b/src/components/AttachmentGallery.tsx
 @@ -21,6 +21,7 @@ import {
@@ -481,7 +494,7 @@ index 7368a70..8abb97b 100644
        )}
        {items.length > limit && (
 diff --git a/src/components/AttachmentPreview.tsx b/src/components/AttachmentPreview.tsx
-index a47336a..e2ee9cb 100644
+index a47336a2c1535193fea4c7c564a90623fa8d6f68..e2ee9cbdc102c1296799289795a2396591d36bca 100644
 --- a/src/components/AttachmentPreview.tsx
 +++ b/src/components/AttachmentPreview.tsx
 @@ -882,15 +882,16 @@ export function MarkdownImagePreview({
@@ -504,7 +517,7 @@ index a47336a..e2ee9cb 100644
    if (compact) return <CompactFileChip file={file} message={message} linked={linked} save={save} preview={preview} className={className} />;
    if (!message || (!file.private && !linked)) {
 diff --git a/src/components/ChatMoreMenu.tsx b/src/components/ChatMoreMenu.tsx
-index daed1e5..55df840 100644
+index daed1e51cae19aa77a4178ca3f6adf89538c0505..55df84004a77d54bd0ecadb288704fe29e2f9f66 100644
 --- a/src/components/ChatMoreMenu.tsx
 +++ b/src/components/ChatMoreMenu.tsx
 @@ -32,7 +32,7 @@ import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-se
@@ -556,7 +569,7 @@ index daed1e5..55df840 100644
        )}
      />
 diff --git a/src/components/ChatView.tsx b/src/components/ChatView.tsx
-index fa668b8..cb8d113 100644
+index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787bcf47e338 100644
 --- a/src/components/ChatView.tsx
 +++ b/src/components/ChatView.tsx
 @@ -1,4 +1,5 @@
@@ -1222,7 +1235,7 @@ index fa668b8..cb8d113 100644
    );
  });
 diff --git a/src/components/Composer.tsx b/src/components/Composer.tsx
-index 27ae7d0..4f51eaa 100644
+index 27ae7d0a24859a8dce2a2985a7a465f7af56b951..30fb0af196e56d0ab6b709441a3be5f595c52ced 100644
 --- a/src/components/Composer.tsx
 +++ b/src/components/Composer.tsx
 @@ -2,7 +2,7 @@ import { directMessageSent, roomMessageSent } from "@/lib/product-events";
@@ -1251,7 +1264,19 @@ index 27ae7d0..4f51eaa 100644
    bot: profile,
    group,
    members,
-@@ -159,7 +160,10 @@ export function Composer({
+@@ -149,7 +150,10 @@ export function Composer({
+   const remoteClient = window.ogb?.remoteClient?.active === true;
+   const threadId = group?.threadId ?? bot?.threadId ?? "";
+   const currentGroupTask = group?.tasks?.find((task) => task.threadId === threadId);
+-  const groupBusyBotId = currentGroupTask?.busyBotId ?? (currentGroupTask?.working ? group?.busyBotId : (group?.threadId === threadId ? group?.busyBotId : null));
++  const groupBusyBotId =
++    currentGroupTask && currentGroupTask.busyBotId !== undefined
++      ? currentGroupTask.busyBotId
++      : (currentGroupTask?.working ? group?.busyBotId : (group?.threadId === threadId ? group?.busyBotId : null));
+   const groupWorking = group ? openTaskWorking(group) : false;
+   const busy = group ? Boolean(groupWorking || groupBusyBotId) : Boolean(bot?.busy);
+   const steerInstanceId = group
+@@ -159,7 +163,10 @@ export function Composer({
      state.instances.find((i) => i.instanceId === steerInstanceId)?.capabilities?.queueing === true;
    const composerTask = profile?.tasks?.find((task) => task.threadId === threadId);
    // Visible branch only: an approval left on an abandoned branch must not block the composer.
@@ -1263,7 +1288,7 @@ index 27ae7d0..4f51eaa 100644
    const approval = approvals[0];
    // A Turn on card can wait while the person walks to their computer: they can still write meanwhile.
    const blocking = Boolean(approval && !approval.message.card?.computerAsk);
-@@ -285,6 +289,19 @@ export function Composer({
+@@ -285,6 +292,19 @@ export function Composer({
      });
      return () => cancelAnimationFrame(frame);
    }, [replyToId]);
@@ -1283,7 +1308,7 @@ index 27ae7d0..4f51eaa 100644
    const mentionListRef = useRef<HTMLDivElement>(null);
    const commandListRef = useRef<HTMLDivElement>(null);
  
-@@ -980,4 +997,4 @@ export function Composer({
+@@ -980,4 +1000,4 @@ export function Composer({
        </div>
      </div>
    );
@@ -1291,7 +1316,7 @@ index 27ae7d0..4f51eaa 100644
 +});
 diff --git a/src/components/ConversationShell.tsx b/src/components/ConversationShell.tsx
 new file mode 100644
-index 0000000..5f29e5d
+index 0000000000000000000000000000000000000000..5f29e5d87fcaf6c22d7e8db7c5d9ed67224fb6af
 --- /dev/null
 +++ b/src/components/ConversationShell.tsx
 @@ -0,0 +1,184 @@
@@ -1480,7 +1505,7 @@ index 0000000..5f29e5d
 +  );
 +}
 diff --git a/src/components/CursorAvatar.tsx b/src/components/CursorAvatar.tsx
-index df4a138..3c932b5 100644
+index df4a138c3e31b1059cfca3327d95d7698e3c40ae..3c932b5f7a99e817483a4e4080e1cc1175a68c1a 100644
 --- a/src/components/CursorAvatar.tsx
 +++ b/src/components/CursorAvatar.tsx
 @@ -19,7 +19,7 @@ import {
@@ -1562,7 +1587,7 @@ index df4a138..3c932b5 100644
        ticket.current = added
        return () => {
 diff --git a/src/components/DigestChip.tsx b/src/components/DigestChip.tsx
-index f63f429..033fcd3 100644
+index f63f42962913d2122e09a3efc276f7f04c66e5a0..033fcd36bde0892cb89466d8efe4fe44f674c2a4 100644
 --- a/src/components/DigestChip.tsx
 +++ b/src/components/DigestChip.tsx
 @@ -5,6 +5,7 @@ import { t } from "@/lib/i18n";
@@ -1615,7 +1640,7 @@ index f63f429..033fcd3 100644
    ) : message.engineCompaction ? (
      <div className={COMPACTION_CHIP} data-testid="engine-compaction-chip">
 diff --git a/src/components/ForkMessage.tsx b/src/components/ForkMessage.tsx
-index 977e50e..ae15832 100644
+index 977e50e3301695741b435c40ff7cf83e1bb5d55d..ae1583223685e2954c9071057130c2606fde2549 100644
 --- a/src/components/ForkMessage.tsx
 +++ b/src/components/ForkMessage.tsx
 @@ -42,7 +42,11 @@ export function ForkLinks(owner: Owner & { phone: boolean }) {
@@ -1631,8 +1656,55 @@ index 977e50e..ae15832 100644
            <GitFork size={12} className="mr-1 inline" />{t("chat.openFork", { title: fork.title })}
          </button>
        ))}
+diff --git a/src/components/GroupView.live-reply.test.ts b/src/components/GroupView.live-reply.test.ts
+index 08beb5384da56ac4d4798d73c877e5e71ff1f9bc..e1b2e5c756e624c02b790b3f47397e0640339948 100644
+--- a/src/components/GroupView.live-reply.test.ts
++++ b/src/components/GroupView.live-reply.test.ts
+@@ -65,4 +65,42 @@ describe("a room reply as it streams", () => {
+     expect(liveRow()?.textContent, "the room already shows the next speaker").toContain("Ada");
+     expect(liveRow()?.textContent).not.toContain("Ben");
+   });
++
++  it("isolates speaker indicator and stop control per thread when parallel room threads run", () => {
++    const idleChild: Group = {
++      id: "room",
++      threadId: "thread-2",
++      name: "Planning",
++      memberIds: ["ada", "ben"],
++      defaultResponder: { kind: "member", botId: "ada" },
++      bulletin: "",
++      unread: false,
++      createdAt: 1,
++      messages: [ask],
++      busyBotId: "ada",
++      working: true,
++      turnStartedAt: at,
++      tasks: [
++        { threadId: "thread-1", title: "Topic 1", createdAt: 1, working: true, busyBotId: "ada" },
++        { threadId: "thread-2", title: "Topic 2", createdAt: 2, working: false, busyBotId: null },
++      ],
++    } as unknown as Group;
++
++    render(idleChild);
++    expect(host.querySelector('[data-testid="room-stop-member"]')).toBeNull();
++    expect(host.textContent).not.toContain("Ada");
++
++    const busyChild: Group = {
++      ...idleChild,
++      tasks: [
++        { threadId: "thread-1", title: "Topic 1", createdAt: 1, working: true, busyBotId: "ada" },
++        { threadId: "thread-2", title: "Topic 2", createdAt: 2, working: true, busyBotId: "ben" },
++      ],
++    } as unknown as Group;
++
++    render(busyChild);
++    const stopBtn = host.querySelector('[data-testid="room-stop-member"]');
++    expect(stopBtn?.textContent).toContain("Ben");
++    expect(stopBtn?.textContent).not.toContain("Ada");
++  });
+ });
 diff --git a/src/components/GroupView.tsx b/src/components/GroupView.tsx
-index 3d4a34b..daff559 100644
+index 3d4a34b18ab717ca363aca794a4b3f356e9a6e7c..857d19d2475be57a1cad502f642a1cae07835d3f 100644
 --- a/src/components/GroupView.tsx
 +++ b/src/components/GroupView.tsx
 @@ -1,5 +1,6 @@
@@ -1885,7 +1957,7 @@ index 3d4a34b..daff559 100644
    const remoteClient = window.ogb?.remoteClient?.active === true;
    const composerDockRef = useRef<HTMLDivElement>(null);
    const composerDock = useComposerDockPad(composerDockRef);
-@@ -698,12 +768,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
+@@ -698,16 +768,11 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
    const closeMembers = useCallback(() => setMembersOpen(false), []);
    useEffect(() => setFindOpen(false), [group.threadId]);
    useChatFindRequests(group.threadId, findOpen, setFindOpen);
@@ -1895,10 +1967,24 @@ index 3d4a34b..daff559 100644
 -    () => group.memberIds.map((id) => state.bots.find((b) => b.id === id)).filter((b): b is Bot => Boolean(b)),
 -    [group.memberIds, state.bots],
 -  );
+-  const speaker = members.find((b) => b.id === group.busyBotId);
 +  useChatFindShortcut(splitPane ? splitPane.active : inForkPanel, splitPane ? true : state.forkPanelOpen, setFindOpen);
-   const speaker = members.find((b) => b.id === group.busyBotId);
    const threadWorking = roomThreadWorking(group, group.threadId);
    const threadSpeakerId = roomThreadSpeakerId(group, group.threadId);
+   const threadSpeaker = threadSpeakerId ? members.find((b) => b.id === threadSpeakerId) : undefined;
++  const speaker = threadSpeaker;
+   const setupPending = !remoteClient && roomNeedsSetup(group);
+   const advancedMode = useAdvancedMode();
+   const simpleHeader = simpleRoomHeader({ advanced: advancedMode, remoteClient, group, setupPending });
+@@ -716,7 +781,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
+   const toolInFlight = lastGroupMessage?.kind === "activity" && lastGroupMessage.tool?.ok === undefined;
+   const live = useTurnLive(group.threadId), activity = turnNowPhrases(live.status, lastGroupMessage);
+   const awaited = members.find(
+-    (b) => b.id === awaitedMemberId(threadWorking, group.busyBotId, lastGroupMessage),
++    (b) => b.id === awaitedMemberId(threadWorking, threadSpeakerId, lastGroupMessage),
+   );
+   const waiting =
+     Boolean(speaker && showWorkingDots(true, group.messages.at(-1), speaker.id, live.ended)) || awaited !== undefined;
 @@ -768,42 +833,61 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
    const presenceSpeaker =
      speaker ?? awaited ?? members.find((member) => member.id === popping?.botId) ?? members[0];
@@ -1930,8 +2016,9 @@ index 3d4a34b..daff559 100644
      ownerId: group.id,
      threadId: group.threadId,
 -    messages: group.messages,
+-    pinOn: [group.busyBotId, group.working, composerDock.pad],
 +    messages: quotientBlocks,
-     pinOn: [group.busyBotId, group.working, composerDock.pad],
++    pinOn: [threadSpeakerId, threadWorking, composerDock.pad],
      transcriptShown: !setupPending,
 -    hasMore: group.hasMore, rests: staysInView,
 +    hasMore: group.hasMore,
@@ -2187,7 +2274,7 @@ index 3d4a34b..daff559 100644
 -}
 +});
 diff --git a/src/components/HandoffExchange.tsx b/src/components/HandoffExchange.tsx
-index 21d2aad..7960717 100644
+index 21d2aad29bd15bb5a2ba8ed0d42985ea0174e0c4..7960717c8f623ed1d842bbf155424e7332a32284 100644
 --- a/src/components/HandoffExchange.tsx
 +++ b/src/components/HandoffExchange.tsx
 @@ -1,5 +1,5 @@
@@ -2245,7 +2332,7 @@ index 21d2aad..7960717 100644
  }
  
 diff --git a/src/components/LiveCallBar.tsx b/src/components/LiveCallBar.tsx
-index c27b4c3..b6514b6 100644
+index c27b4c357d68f80737d2b05dcee97c360e2cf77f..b6514b619f7ba71325f6edc65d0d2e1dc406146f 100644
 --- a/src/components/LiveCallBar.tsx
 +++ b/src/components/LiveCallBar.tsx
 @@ -7,7 +7,8 @@ import {
@@ -2270,7 +2357,7 @@ index c27b4c3..b6514b6 100644
    const [settingsOpen, setSettingsOpen] = useState(false);
 diff --git a/src/components/LocalUpdateBanner.tsx b/src/components/LocalUpdateBanner.tsx
 new file mode 100644
-index 0000000..8ff7e18
+index 0000000000000000000000000000000000000000..8ff7e18c07dfd69b9391dc176362cc0c4023fd6f
 --- /dev/null
 +++ b/src/components/LocalUpdateBanner.tsx
 @@ -0,0 +1,244 @@
@@ -2519,7 +2606,7 @@ index 0000000..8ff7e18
 +  );
 +}
 diff --git a/src/components/MentionTextarea.tsx b/src/components/MentionTextarea.tsx
-index b79430e..29d8113 100644
+index b79430e0144cd91f65eda7bb2b9d1f2d66625f3d..29d81138cb560c1ca7ad63b2f409ca09912e607c 100644
 --- a/src/components/MentionTextarea.tsx
 +++ b/src/components/MentionTextarea.tsx
 @@ -14,38 +14,88 @@ export function MentionTextarea({ inputRef, peers, everyone = false, wrapperClas
@@ -2632,7 +2719,7 @@ index b79430e..29d8113 100644
    </div>;
  }
 diff --git a/src/components/RoomQueueList.tsx b/src/components/RoomQueueList.tsx
-index ab5a2c1..62267d2 100644
+index ab5a2c1631204547cf8240dbfe7bb0625db527f5..62267d2047168ac79666ad4722a28ed0e398fa87 100644
 --- a/src/components/RoomQueueList.tsx
 +++ b/src/components/RoomQueueList.tsx
 @@ -1,15 +1,20 @@
@@ -2660,7 +2747,7 @@ index ab5a2c1..62267d2 100644
      <ul data-testid="room-queue" className="flex flex-col gap-0.5 pl-12 text-[13px] text-ink-secondary">
        {queued.map((entry) => (
 diff --git a/src/components/RoomTextMessage.tsx b/src/components/RoomTextMessage.tsx
-index 065de54..70fc2a0 100644
+index 065de544da270b22e5364a3cc472006236b7bcb9..70fc2a04249e950df69a9008ffc7cd67d3390418 100644
 --- a/src/components/RoomTextMessage.tsx
 +++ b/src/components/RoomTextMessage.tsx
 @@ -1,6 +1,7 @@
@@ -2695,7 +2782,7 @@ index 065de54..70fc2a0 100644
      ? [forkMessageItem({ kind: "group", ownerId: groupId, threadId, messageId: m.id }, dispatch, working)] : [];
    const botMenu = useBotMessageMenu({
 diff --git a/src/components/SidebarBotActivity.test.ts b/src/components/SidebarBotActivity.test.ts
-index b65375c..45dfe6f 100644
+index b65375c00af3cf21ca8e1b3957e55b1ca59b2efb..45dfe6f574dfe23366040231380b9c06eb572fb9 100644
 --- a/src/components/SidebarBotActivity.test.ts
 +++ b/src/components/SidebarBotActivity.test.ts
 @@ -180,17 +180,17 @@ describe("group attention", () => {
@@ -2750,7 +2837,7 @@ index b65375c..45dfe6f 100644
  
    it("marks a pinned thread queued the same way attention does", () => {
 diff --git a/src/components/SidebarBotActivity.tsx b/src/components/SidebarBotActivity.tsx
-index e61955b..31d70b2 100644
+index e61955bfa46a48c60dac300c299b8cde22356f57..31d70b201bc4f69398750d29bb936509923ec884 100644
 --- a/src/components/SidebarBotActivity.tsx
 +++ b/src/components/SidebarBotActivity.tsx
 @@ -3,7 +3,6 @@ import type { Dispatch } from "react";
@@ -2793,7 +2880,7 @@ index e61955b..31d70b2 100644
  }
  
 diff --git a/src/components/ToolActivity.tsx b/src/components/ToolActivity.tsx
-index 173cf20..8abfb13 100644
+index 173cf20905a04840cb6be185e3ef48df94b721a5..8abfb134e3e889a7891f80dd09db9e7966ef7b26 100644
 --- a/src/components/ToolActivity.tsx
 +++ b/src/components/ToolActivity.tsx
 @@ -8,6 +8,7 @@ import { placeLabelKey, type Place } from "@/lib/place";
@@ -2845,7 +2932,7 @@ index 173cf20..8abfb13 100644
          {label !== tool.name && !notice && <div>
            <div className="mb-1 text-[11px] font-medium">{t("toolDetail.tool")}</div>
 diff --git a/src/components/TurnNarrationRun.tsx b/src/components/TurnNarrationRun.tsx
-index c87b351..7f9ce06 100644
+index c87b3516a6dd6937f2a1963158492694f55b3d6b..7f9ce062b797199de66cf100f6f154d2fb79d48e 100644
 --- a/src/components/TurnNarrationRun.tsx
 +++ b/src/components/TurnNarrationRun.tsx
 @@ -1,7 +1,8 @@
@@ -2901,7 +2988,7 @@ index c87b351..7f9ce06 100644
    );
  }, sameProps);
 diff --git a/src/components/TurnPresence.tsx b/src/components/TurnPresence.tsx
-index 4c4a947..96843d3 100644
+index 4c4a9477fe0139b858b9c5cc05bc175cac17e60c..96843d3ee10b033664034f32985342ed657a81a7 100644
 --- a/src/components/TurnPresence.tsx
 +++ b/src/components/TurnPresence.tsx
 @@ -1,12 +1,14 @@
@@ -3020,7 +3107,7 @@ index 4c4a947..96843d3 100644
    ) : null;
    return (
 diff --git a/src/components/bot-panel/LibraryTab.tsx b/src/components/bot-panel/LibraryTab.tsx
-index 68d85ea..7ce9b08 100644
+index 68d85ea04b41a72775cf56c2b2c80184542d6dc9..7ce9b083bf68a58ed59a302ad6ca42e2a7d60287 100644
 --- a/src/components/bot-panel/LibraryTab.tsx
 +++ b/src/components/bot-panel/LibraryTab.tsx
 @@ -8,6 +8,7 @@ import { usePageOpener } from "@/lib/page-open";
@@ -3078,7 +3165,7 @@ index 68d85ea..7ce9b08 100644
            {more("files", [...shared, ...unshared])}
          </section>
 diff --git a/src/components/mascot-clock.ts b/src/components/mascot-clock.ts
-index 8f1d125..98061ed 100644
+index 8f1d125649a310cb3b4a74a181cca65c5063ddde..98061eddc51aa163059dcc4ae461151c36492694 100644
 --- a/src/components/mascot-clock.ts
 +++ b/src/components/mascot-clock.ts
 @@ -136,6 +136,57 @@ export function createMascotClock(env: ClockEnvironment): MascotClock {
@@ -3151,7 +3238,7 @@ index 8f1d125..98061ed 100644
  }
  
 diff --git a/src/components/message-menu.tsx b/src/components/message-menu.tsx
-index 95b9e26..9bb885e 100644
+index 95b9e2642547ea59cd02cafccd5240506f1145f6..9bb885ec8d3370f95fa27ae262e9cfe95f08635e 100644
 --- a/src/components/message-menu.tsx
 +++ b/src/components/message-menu.tsx
 @@ -16,13 +16,13 @@ export function replyAndCopy(onReply: () => void, text: string): MessageMenuItem
@@ -3172,7 +3259,7 @@ index 95b9e26..9bb885e 100644
  
 diff --git a/src/components/multi-bot-perf-051.test.ts b/src/components/multi-bot-perf-051.test.ts
 new file mode 100644
-index 0000000..6cfd2ef
+index 0000000000000000000000000000000000000000..6cfd2ef3e4728b1a1c73f576ae84ce123300ceb6
 --- /dev/null
 +++ b/src/components/multi-bot-perf-051.test.ts
 @@ -0,0 +1,427 @@
@@ -3605,7 +3692,7 @@ index 0000000..6cfd2ef
 +});
 diff --git a/src/components/renderer-perf.test.ts b/src/components/renderer-perf.test.ts
 new file mode 100644
-index 0000000..b58ffdf
+index 0000000000000000000000000000000000000000..b58ffdf8fc74391c662a1275615c42677478161b
 --- /dev/null
 +++ b/src/components/renderer-perf.test.ts
 @@ -0,0 +1,261 @@
@@ -3871,7 +3958,7 @@ index 0000000..b58ffdf
 +  });
 +});
 diff --git a/src/components/thread-cycle.ts b/src/components/thread-cycle.ts
-index 8d6a6a5..8b49772 100644
+index 8d6a6a5fcd07b1eb6d6f59c1655f2cb9eecbedc2..8b4977252347f934cbe87ab2cf2ca011a5a75567 100644
 --- a/src/components/thread-cycle.ts
 +++ b/src/components/thread-cycle.ts
 @@ -1,11 +1,12 @@
@@ -3922,7 +4009,7 @@ index 8d6a6a5..8b49772 100644
      window.addEventListener("keydown", onKey);
      return () => window.removeEventListener("keydown", onKey);
 diff --git a/src/hooks/use-transcript-viewport.test.ts b/src/hooks/use-transcript-viewport.test.ts
-index 51017a9..8276484 100644
+index 51017a9600f9de3cdfd4d937dc9432b455780572..8276484b6440823d92a3d5525c961b0f19e882f8 100644
 --- a/src/hooks/use-transcript-viewport.test.ts
 +++ b/src/hooks/use-transcript-viewport.test.ts
 @@ -88,7 +88,7 @@ import { forgetTranscriptPositions } from "@/lib/transcript-follow";
@@ -4538,7 +4625,7 @@ index 51017a9..8276484 100644
 +  });
 +});
 diff --git a/src/hooks/use-transcript-viewport.ts b/src/hooks/use-transcript-viewport.ts
-index 0a01276..de6826d 100644
+index 0a0127656f889f33f8a5e88486a78d5f853d2178..de6826d31a7dd47cb77017596ccb80b5ce5f2a6e 100644
 --- a/src/hooks/use-transcript-viewport.ts
 +++ b/src/hooks/use-transcript-viewport.ts
 @@ -11,7 +11,7 @@ import {
@@ -5350,7 +5437,7 @@ index 0a01276..de6826d 100644
      windowedMessages,
      /** While a switch draws its first frame: the oldest row drawn. */
 diff --git a/src/lib/activity-runs.test.ts b/src/lib/activity-runs.test.ts
-index 05dbb9f..32aff81 100644
+index 05dbb9f50b26c27d4e7be9b5c6d542c5b9cddb2d..32aff818e68a20e6b51c6d24c5a928a9cefb8f95 100644
 --- a/src/lib/activity-runs.test.ts
 +++ b/src/lib/activity-runs.test.ts
 @@ -312,4 +312,62 @@ describe("groupTranscript", () => {
@@ -5417,7 +5504,7 @@ index 05dbb9f..32aff81 100644
 +  });
  });
 diff --git a/src/lib/activity-runs.ts b/src/lib/activity-runs.ts
-index b24606b..c67f7dc 100644
+index b24606b58bef86b0832fecf70e581b0944da26e0..c67f7dca0b102c2233a5139fe3f29c22dd996f15 100644
 --- a/src/lib/activity-runs.ts
 +++ b/src/lib/activity-runs.ts
 @@ -42,76 +42,96 @@ function foldable(message: Message): boolean {
@@ -5659,7 +5746,7 @@ index b24606b..c67f7dc 100644
  
  const MAX_NAMES = 3;
 diff --git a/src/lib/chat-width.test.ts b/src/lib/chat-width.test.ts
-index e4c81b8..391f886 100644
+index e4c81b883ad59c87877c90f36657fa4c7e507acb..391f886c061ea83a7b04d831d077bb590c428da4 100644
 --- a/src/lib/chat-width.test.ts
 +++ b/src/lib/chat-width.test.ts
 @@ -61,10 +61,13 @@ describe("chat width", () => {
@@ -5679,7 +5766,7 @@ index e4c81b8..391f886 100644
    });
  
 diff --git a/src/lib/composer-dock.ts b/src/lib/composer-dock.ts
-index 3d12f8b..2c69b23 100644
+index 3d12f8b0d0d2d46f78a146c8839f92147650d3d7..2c69b23fea25ccebec7ee4baadb14a4ec1981036 100644
 --- a/src/lib/composer-dock.ts
 +++ b/src/lib/composer-dock.ts
 @@ -1,4 +1,4 @@
@@ -5748,7 +5835,7 @@ index 3d12f8b..2c69b23 100644
 +  return DOCK_RETURN;
  }
 diff --git a/src/lib/computer-panel-view.test.ts b/src/lib/computer-panel-view.test.ts
-index 3dad02b..ae51b2b 100644
+index 3dad02b1c7027e0fac899066f5936d82bb0d83b1..ae51b2bc901ef19d64297a11c88ba821cdfb1ad1 100644
 --- a/src/lib/computer-panel-view.test.ts
 +++ b/src/lib/computer-panel-view.test.ts
 @@ -48,7 +48,7 @@ describe("computer panel view availability", () => {
@@ -5761,7 +5848,7 @@ index 3dad02b..ae51b2b 100644
  
    it("shows Simple the Android tab, after Computer, only while a device is connected", () => {
 diff --git a/src/lib/computer-panel-view.ts b/src/lib/computer-panel-view.ts
-index d63a418..da28f9c 100644
+index d63a418d3da4db401013cf286f6c501631265247..da28f9ce522f3eb256e3c76b8491e1ca4ab819e7 100644
 --- a/src/lib/computer-panel-view.ts
 +++ b/src/lib/computer-panel-view.ts
 @@ -5,7 +5,7 @@ type PanelTabsContext = { advanced: boolean; androidConnected: boolean };
@@ -5775,7 +5862,7 @@ index d63a418..da28f9c 100644
  
 diff --git a/src/lib/conversation-quotient.test.ts b/src/lib/conversation-quotient.test.ts
 new file mode 100644
-index 0000000..d776cb9
+index 0000000000000000000000000000000000000000..d776cb9dc25da153a789ec260e9e065eeb38ec06
 --- /dev/null
 +++ b/src/lib/conversation-quotient.test.ts
 @@ -0,0 +1,53 @@
@@ -5834,7 +5921,7 @@ index 0000000..d776cb9
 +});
 diff --git a/src/lib/event-view-scope.test.ts b/src/lib/event-view-scope.test.ts
 new file mode 100644
-index 0000000..83277d1
+index 0000000000000000000000000000000000000000..83277d159783ac11ae843c6d3768fd1b498e0fdd
 --- /dev/null
 +++ b/src/lib/event-view-scope.test.ts
 @@ -0,0 +1,594 @@
@@ -6433,7 +6520,7 @@ index 0000000..83277d1
 +  });
 +});
 diff --git a/src/lib/live-events.ts b/src/lib/live-events.ts
-index 5600f0f..d9d7809 100644
+index 5600f0ff820b7b62fc2da9d067adbd003064e252..d9d78092d702da5f8c027317e255231617418b71 100644
 --- a/src/lib/live-events.ts
 +++ b/src/lib/live-events.ts
 @@ -1,12 +1,14 @@
@@ -6727,7 +6814,7 @@ index 5600f0f..d9d7809 100644
            const generation = ++snapshotGeneration;
 diff --git a/src/lib/transcript-expansion.test.ts b/src/lib/transcript-expansion.test.ts
 new file mode 100644
-index 0000000..842ce9f
+index 0000000000000000000000000000000000000000..842ce9f998ff1ca0f8d899a72854b7c29ea0ea8c
 --- /dev/null
 +++ b/src/lib/transcript-expansion.test.ts
 @@ -0,0 +1,25 @@
@@ -6758,7 +6845,7 @@ index 0000000..842ce9f
 +});
 diff --git a/src/lib/transcript-expansion.ts b/src/lib/transcript-expansion.ts
 new file mode 100644
-index 0000000..e1db47a
+index 0000000000000000000000000000000000000000..e1db47a2296be81b45acb100afedb7b4007a627e
 --- /dev/null
 +++ b/src/lib/transcript-expansion.ts
 @@ -0,0 +1,50 @@
@@ -6813,7 +6900,7 @@ index 0000000..e1db47a
 +  return [open, setOpen] as const;
 +}
 diff --git a/src/lib/transcript-follow.test.ts b/src/lib/transcript-follow.test.ts
-index efe5fb0..412727e 100644
+index efe5fb037e69998482dd8944634f9d6af0f79040..412727e59bbab1c1dbcd32eae263376c7f483b7a 100644
 --- a/src/lib/transcript-follow.test.ts
 +++ b/src/lib/transcript-follow.test.ts
 @@ -1,4 +1,4 @@
@@ -6855,7 +6942,7 @@ index efe5fb0..412727e 100644
 +  });
  });
 diff --git a/src/lib/transcript-follow.ts b/src/lib/transcript-follow.ts
-index f11bcf0..426db47 100644
+index f11bcf087816733dd59bec529ebe647b8bc59df8..426db47df744ef86d2889210dba63a5b993ac22c 100644
 --- a/src/lib/transcript-follow.ts
 +++ b/src/lib/transcript-follow.ts
 @@ -69,23 +69,38 @@ export function forgetTranscriptPositions(): void {
@@ -6992,7 +7079,7 @@ index f11bcf0..426db47 100644
    };
 diff --git a/src/lib/transcript-quotient.test.ts b/src/lib/transcript-quotient.test.ts
 new file mode 100644
-index 0000000..4589855
+index 0000000000000000000000000000000000000000..4589855cad14d05277147a90c86efb216f85651e
 --- /dev/null
 +++ b/src/lib/transcript-quotient.test.ts
 @@ -0,0 +1,150 @@
@@ -7148,7 +7235,7 @@ index 0000000..4589855
 +});
 diff --git a/src/lib/transcript-quotient.ts b/src/lib/transcript-quotient.ts
 new file mode 100644
-index 0000000..c700018
+index 0000000000000000000000000000000000000000..c700018ef937531bf5e8c1764d132710e3a61071
 --- /dev/null
 +++ b/src/lib/transcript-quotient.ts
 @@ -0,0 +1,241 @@
@@ -7395,7 +7482,7 @@ index 0000000..c700018
 +}
 diff --git a/src/lib/transcript-stability.test.ts b/src/lib/transcript-stability.test.ts
 new file mode 100644
-index 0000000..b48b567
+index 0000000000000000000000000000000000000000..b48b5679108a94f5fef99ec406d2c3dfa3dbc2ad
 --- /dev/null
 +++ b/src/lib/transcript-stability.test.ts
 @@ -0,0 +1,86 @@
@@ -7487,7 +7574,7 @@ index 0000000..b48b567
 +});
 diff --git a/src/lib/transcript-stability.ts b/src/lib/transcript-stability.ts
 new file mode 100644
-index 0000000..95149bd
+index 0000000000000000000000000000000000000000..95149bdba416ed1fa05329f428dbc8de8b62ec5d
 --- /dev/null
 +++ b/src/lib/transcript-stability.ts
 @@ -0,0 +1,122 @@
@@ -7615,7 +7702,7 @@ index 0000000..95149bd
 +}
 diff --git a/src/lib/virtual-transcript.test.ts b/src/lib/virtual-transcript.test.ts
 new file mode 100644
-index 0000000..947a8ed
+index 0000000000000000000000000000000000000000..947a8edd9d0c06191c1fc40e0c0e6ce996cc73bc
 --- /dev/null
 +++ b/src/lib/virtual-transcript.test.ts
 @@ -0,0 +1,269 @@
@@ -7890,7 +7977,7 @@ index 0000000..947a8ed
 +}
 diff --git a/src/lib/virtual-transcript.ts b/src/lib/virtual-transcript.ts
 new file mode 100644
-index 0000000..b73f43b
+index 0000000000000000000000000000000000000000..b73f43b1fa2af64b5d74c7e9851a878bf616907f
 --- /dev/null
 +++ b/src/lib/virtual-transcript.ts
 @@ -0,0 +1,491 @@
@@ -8386,7 +8473,7 @@ index 0000000..b73f43b
 +  return { plan, getRowRef };
 +}
 diff --git a/src/state/app-store.ts b/src/state/app-store.ts
-index 4d4a435..9e8e77b 100644
+index 4d4a4357825157c3878745ea6b5a8626841c963d..9e8e77bc2f7ed9e01d5603df86c75ee7ebb0effa 100644
 --- a/src/state/app-store.ts
 +++ b/src/state/app-store.ts
 @@ -3,16 +3,36 @@ import { flushSync } from "react-dom";
@@ -8430,7 +8517,7 @@ index 4d4a435..9e8e77b 100644
    function run() {
      cancel();
 diff --git a/src/state/chat-snapshot.ts b/src/state/chat-snapshot.ts
-index 8c22527..60350a5 100644
+index 8c22527398cb58cce1f11158efd247e4e4eec539..60350a5858ea25f91d9d732d81e710eb0d1f7779 100644
 --- a/src/state/chat-snapshot.ts
 +++ b/src/state/chat-snapshot.ts
 @@ -2,11 +2,13 @@ import { api, snapshotArrays } from "./api";
@@ -8529,7 +8616,7 @@ index 8c22527..60350a5 100644
    return snapshot;
  }
 diff --git a/src/state/held-tails.ts b/src/state/held-tails.ts
-index c660aeb..f40a89f 100644
+index c660aeb69a5e575e39664e41aa90bed4e60119e5..f40a89f5e4e86282950507589d8c89bb5d05da36 100644
 --- a/src/state/held-tails.ts
 +++ b/src/state/held-tails.ts
 @@ -5,8 +5,11 @@ import type { Action, AppState, Message } from "./store";
@@ -8643,7 +8730,7 @@ index c660aeb..f40a89f 100644
  /** Each pinnable page's newest version as live frames carry it, whether or not its row is held. */
 diff --git a/src/state/live-reply-cjk.test.ts b/src/state/live-reply-cjk.test.ts
 new file mode 100644
-index 0000000..0a6ea6c
+index 0000000000000000000000000000000000000000..0a6ea6c9ba822cfc08b22c608c59ae2a171d7205
 --- /dev/null
 +++ b/src/state/live-reply-cjk.test.ts
 @@ -0,0 +1,253 @@
@@ -8901,7 +8988,7 @@ index 0000000..0a6ea6c
 +  });
 +});
 diff --git a/src/state/live-reply.test.ts b/src/state/live-reply.test.ts
-index f00b8de..7acaf9f 100644
+index f00b8de6ee5a8fd3ce02eec60380fa104460e110..7acaf9ff090f14dbb1987c67ee632f9b82329601 100644
 --- a/src/state/live-reply.test.ts
 +++ b/src/state/live-reply.test.ts
 @@ -319,4 +319,16 @@ describe("a thread nobody has on screen", () => {
@@ -8922,7 +9009,7 @@ index f00b8de..7acaf9f 100644
 +  });
  });
 diff --git a/src/state/live-reply.ts b/src/state/live-reply.ts
-index 4de7e59..1328689 100644
+index 4de7e599455b2d8dc4ac722e6d50ab0681c62ff5..132868930dd7a7a47ecc57daad169bcc971ccbae 100644
 --- a/src/state/live-reply.ts
 +++ b/src/state/live-reply.ts
 @@ -6,7 +6,7 @@ import { createContext, useCallback, useEffect, useMemo, useSyncExternalStore }
@@ -9194,7 +9281,7 @@ index 4de7e59..1328689 100644
    seenEvents.clear();
    streamed.clear();
 diff --git a/src/state/message-history.test.ts b/src/state/message-history.test.ts
-index 4d8dc28..6d19a69 100644
+index 4d8dc288fbe6ea47016fcb0f70e1c111efad3bb7..6d19a699672000955eeb1dfa85e7dd5578b11d1a 100644
 --- a/src/state/message-history.test.ts
 +++ b/src/state/message-history.test.ts
 @@ -1,6 +1,7 @@
@@ -9286,7 +9373,7 @@ index 4d8dc28..6d19a69 100644
 +  });
  });
 diff --git a/src/state/message-history.ts b/src/state/message-history.ts
-index fffb356..12771bb 100644
+index fffb3564162792c740d0192b495c5c3090c88de2..12771bbb0690338b1e2f948395eb05626c15748d 100644
 --- a/src/state/message-history.ts
 +++ b/src/state/message-history.ts
 @@ -6,13 +6,35 @@ import { visibleMessages } from "./snapshot-navigation";
@@ -9428,7 +9515,7 @@ index fffb356..12771bb 100644
    const messages: Message[] = [];
    let before: string | undefined;
 diff --git a/src/state/new-chat.ts b/src/state/new-chat.ts
-index a038792..1ee1693 100644
+index a0387927876be457835a7044f56c1ae102287ff6..1ee1693be93eb7d1466658705e468194926b3760 100644
 --- a/src/state/new-chat.ts
 +++ b/src/state/new-chat.ts
 @@ -118,5 +118,5 @@ export function createNewChat(effects: Effects) {
@@ -9439,7 +9526,7 @@ index a038792..1ee1693 100644
 +  requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-pane-active="true"] [data-look="chat"] textarea, [data-look="chat"] textarea')?.focus()));
  }
 diff --git a/src/state/read-visible.ts b/src/state/read-visible.ts
-index 9d8d1de..1f437d7 100644
+index 9d8d1deb31c07f8d24813a054fad4ac74e5bc6db..1f437d778193b521c19f62af82f845c6f5f09892 100644
 --- a/src/state/read-visible.ts
 +++ b/src/state/read-visible.ts
 @@ -2,6 +2,7 @@ import { botShowsUnread } from "@/lib/bot-unread";
@@ -9464,7 +9551,7 @@ index 9d8d1de..1f437d7 100644
    for (const threadId of visibleThreads) {
      const task = group.tasks?.find((candidate) => candidate.threadId === threadId);
 diff --git a/src/state/room-frames.ts b/src/state/room-frames.ts
-index ef48f0b..8a238bb 100644
+index ef48f0bf3018b7481391c50486bdc69e41fa154d..8a238bb492b314991cbdd565fe21d08c3c31258d 100644
 --- a/src/state/room-frames.ts
 +++ b/src/state/room-frames.ts
 @@ -31,13 +31,24 @@ function foldSnapshotOntoStreamed(
@@ -9510,7 +9597,7 @@ index ef48f0b..8a238bb 100644
  }
  
 diff --git a/src/state/store.tsx b/src/state/store.tsx
-index f12a426..0c1620d 100644
+index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6f1a0b59e 100644
 --- a/src/state/store.tsx
 +++ b/src/state/store.tsx
 @@ -1,11 +1,12 @@
@@ -9565,7 +9652,24 @@ index f12a426..0c1620d 100644
    messages: Message[];
    hasMore?: boolean;
  }
-@@ -527,6 +533,8 @@ export interface AppState {
+@@ -208,6 +214,7 @@ export interface GroupTask {
+   lastThreadOrderAt?: number;
+   working?: boolean;
+   busyBotId?: string | null;
++  turnStartedAt?: number | null;
+ }
+ 
+ export interface ModelSelection {
+@@ -239,7 +246,7 @@ export interface Task extends Pick<WireTask, "heldUnread" | "private" | "shared"
+   alwaysAllow?: string[];
+   activity?: Bot["activity"];
+   busy?: boolean;
+-  turnStartedAt?: number;
++  turnStartedAt?: number | null;
+   unread?: boolean;
+   lastReadMessageId?: string;
+   pinnedMessageId?: string;
+@@ -527,6 +534,8 @@ export interface AppState {
    computerOpen: boolean;
    inspectorOpen: boolean;
    forkPanel: ForkPanelState | null;
@@ -9574,7 +9678,7 @@ index f12a426..0c1620d 100644
    activityOpen: boolean;
    /** Shared across bots. Unpinned, it closes on a chat switch and when another side panel opens; pinned, it stays open. */
    notificationsOpen: boolean;
-@@ -572,6 +580,12 @@ export interface AppState {
+@@ -572,6 +581,12 @@ export interface AppState {
    loadingOlder: Record<string, true>;
    /** Bumped when a transcript is replaced or its branch moves, never on append; stale scrollback pages are dropped. */
    transcriptGeneration: Record<string, number>;
@@ -9587,7 +9691,7 @@ index f12a426..0c1620d 100644
  }
  
  export type BotAnnouncement = Omit<Bot, "messages"> & { messages?: Message[] };
-@@ -642,9 +656,38 @@ export type Action =
+@@ -642,9 +657,38 @@ export type Action =
        patch: Partial<Pick<Group, "name" | "bulletin" | "description" | "memberIds" | "defaultResponder" | "turnsPerMember" | "pinnedMessageId" | "section">>;
      }
    | { type: "deleteGroup"; groupId: string }
@@ -9628,7 +9732,7 @@ index f12a426..0c1620d 100644
    | { type: "renameGroupTask"; groupId: string; threadId: string; title: string }
    | { type: "pinGroupTask"; groupId: string; threadId: string; pinned: boolean; title: string }
    | { type: "archiveGroupTask"; groupId: string; threadId: string; archivedAt: number | null }
-@@ -658,7 +701,7 @@ export type Action =
+@@ -658,7 +702,7 @@ export type Action =
    /** Applied only if no live.call frame landed and no later lookup answered while it was out. */
    | { type: "liveCallLookup"; call: LiveCallState | null; since: number; seq: number }
    | { type: "profileSaved"; profile: Partial<NonNullable<ConfigStatus["profile"]>> }
@@ -9637,7 +9741,7 @@ index f12a426..0c1620d 100644
    | {
        type: "send";
        botId: string;
-@@ -678,8 +721,8 @@ export type Action =
+@@ -678,8 +722,8 @@ export type Action =
    | { type: "editMessage"; botId: string; messageId: string; text: string; threadId?: string; sendId?: string }
    | { type: "switchBranch"; botId: string; messageId: string; threadId?: string }
    | { type: "threadActive"; threadId: string; activeLeafId: string }
@@ -9648,7 +9752,7 @@ index f12a426..0c1620d 100644
    | { type: "answerCard"; botId: string; messageId: string; answer: string; threadId?: string; groupId?: string }
    | { type: "answerCardFailed"; botId: string; messageId: string; answer: string; threadId?: string; groupId?: string }
    | { type: "dismissCard"; botId: string; messageId: string; threadId?: string; groupId?: string }
-@@ -859,42 +902,204 @@ function dismissOnboardingCard(state: AppState, botId: string): AppState {
+@@ -859,42 +903,204 @@ function dismissOnboardingCard(state: AppState, botId: string): AppState {
  
  export const CLOUD_LINK_SETTINGS = { type: "toggleAppSettings", open: true, section: "cloudAccount", cloudLink: true } as const satisfies Action;
  
@@ -9861,7 +9965,7 @@ index f12a426..0c1620d 100644
          hydrated: true as const,
          backgroundThreadEvents: {},
          loadingOlder: {},
-@@ -908,10 +1113,12 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -908,10 +1114,12 @@ function reduceApp(state: AppState, action: Action): AppState {
          [...action.bots, ...action.groups],
        );
      }
@@ -9877,7 +9981,7 @@ index f12a426..0c1620d 100644
      case "olderMessages": return reduceOlderMessages(state, action);
      case "trimHeldMessages": return reduceTrimHeldMessages(state, action);
      case "sectionDeleted":
-@@ -943,7 +1150,7 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -943,7 +1151,7 @@ function reduceApp(state: AppState, action: Action): AppState {
      case "showChat":
        return state.activeView === "chat" ? state : { ...state, activeView: "chat" };
      case "forkMessage": case "openForkPanel": case "forkPanelLoaded": case "forkPanelLoadFailed":
@@ -9886,7 +9990,7 @@ index f12a426..0c1620d 100644
        return reduceForkPanel(state, action);
      case "showTeamMap":
      case "showFiles": case "showWebPanel": case "showPublishedApps": case "showSkillBurgers": case "showTeamFiles": case "showAnnouncements":
-@@ -1003,18 +1210,59 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1003,18 +1211,59 @@ function reduceApp(state: AppState, action: Action): AppState {
        return { ...state, webhookAttempts: attempts.slice(-2_000) };
      }
      case "groupPatched": {
@@ -9951,7 +10055,7 @@ index f12a426..0c1620d 100644
      }
      case "instances":
        return { ...state, instances: action.instances };
-@@ -1034,6 +1282,13 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1034,6 +1283,13 @@ function reduceApp(state: AppState, action: Action): AppState {
      case "select": {
        const room = state.groups.find((g) => g.id === action.id);
        if (room) {
@@ -9965,7 +10069,7 @@ index f12a426..0c1620d 100644
          return {
            ...(action.id === state.selectedId && state.activeView === "chat" ? state : closeUnpinnedTray(state)),
            unreadDivider: openedUnreadDivider(state, room.threadId,
-@@ -1041,15 +1296,25 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1041,15 +1297,25 @@ function reduceApp(state: AppState, action: Action): AppState {
              room.messages, room.lastReadMessageId, room.hasMore),
            activeView: "chat",
            selectedId: action.id,
@@ -9993,7 +10097,7 @@ index f12a426..0c1620d 100644
        return updateBot(
          withMascotMotion(
            {
-@@ -1059,7 +1324,8 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1059,7 +1325,8 @@ function reduceApp(state: AppState, action: Action): AppState {
                : state.unreadDivider,
              activeView: "chat",
              selectedId: action.id,
@@ -10003,7 +10107,7 @@ index f12a426..0c1620d 100644
            },
            action.id,
            "switch",
-@@ -1097,8 +1363,20 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1097,8 +1364,20 @@ function reduceApp(state: AppState, action: Action): AppState {
        const bots = state.bots.filter((b) => b.id !== action.botId);
        const selectedId =
          state.selectedId === action.botId ? (bots.find((b) => !b.hidden)?.id ?? bots[0]?.id ?? "") : state.selectedId;
@@ -10025,7 +10129,7 @@ index f12a426..0c1620d 100644
      }
      case "botDeletionPending": {
        if (action.on) {
-@@ -1163,8 +1441,17 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1163,8 +1442,17 @@ function reduceApp(state: AppState, action: Action): AppState {
          messages: switchedThread ? [] : b.messages,
          hasMore: switchedThread ? undefined : b.hasMore,
        }));
@@ -10044,7 +10148,20 @@ index f12a426..0c1620d 100644
      }
      case "messageAdded": {
        const bot = state.bots.find((b) => b.threadId === action.threadId);
-@@ -1220,17 +1507,20 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1173,7 +1461,11 @@ function reduceApp(state: AppState, action: Action): AppState {
+         if (!group) return state;
+         if (group.threadId === action.threadId && group.messages.some((m) => m.id === action.message.id)) return state;
+         const stamped = bumpThreadUpdatedAt(state, action.threadId, action.message.at, movesThreadToTop(action.message), action.message.turnCompletedAt ?? action.message.at);
+-        if (group.threadId !== action.threadId) return stamped;
++        if (group.threadId !== action.threadId) {
++          return stamped.forkPanel?.threadId !== action.threadId && stamped.threadsById?.[action.threadId]
++            ? markThreadsStale(stamped, [action.threadId])
++            : stamped;
++        }
+         const optimisticIndex = action.message.sendId
+           ? group.messages.findIndex(
+               (message) => message.id === optimisticMessageId(action.message.sendId!),
+@@ -1220,17 +1512,20 @@ function reduceApp(state: AppState, action: Action): AppState {
          const adoptsLeaf = (action.message.parentId ?? null) === (b.activeLeafId ?? null);
          return { ...b, messages: [...b.messages, action.message], activeLeafId: adoptsLeaf ? action.message.id : b.activeLeafId };
        });
@@ -10070,7 +10187,7 @@ index f12a426..0c1620d 100644
              : action.message.role === "bot" && action.message.kind === "text"
                ? "blink"
                : null;
-@@ -1274,21 +1564,46 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1274,21 +1569,51 @@ function reduceApp(state: AppState, action: Action): AppState {
      }
      case "messagePatched": {
        const stamped = movesThreadToTop(action.message) ? bumpThreadUpdatedAt(state, action.threadId, action.message.at, true, action.message.turnCompletedAt ?? action.message.at) : state;
@@ -10078,7 +10195,13 @@ index f12a426..0c1620d 100644
        const bot = stamped.bots.find((b) => b.threadId === action.threadId);
        if (!bot) {
          const group = stamped.groups.find((g) => g.threadId === action.threadId);
-         if (!group) return stamped;
+-        if (!group) return stamped;
++        if (!group) {
++          const backgroundRoomTask = stamped.groups.some((g) => g.tasks?.some((task) => task.threadId === action.threadId));
++          return backgroundRoomTask && stamped.forkPanel?.threadId !== action.threadId && stamped.threadsById?.[action.threadId]
++            ? markThreadsStale(stamped, [action.threadId])
++            : stamped;
++        }
 +        const existingIndex = group.messages.findIndex((m) => m.id === action.message.id);
 +        if (existingIndex < 0) return stamped;
 +        const previousMessage = group.messages[existingIndex]!;
@@ -10119,7 +10242,7 @@ index f12a426..0c1620d 100644
            ? action.message.tool?.ok === false
              ? "failure"
              : action.message.tool?.ok === true
-@@ -1298,7 +1613,7 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1298,7 +1623,7 @@ function reduceApp(state: AppState, action: Action): AppState {
        const next = motion ? withMascotMotion(stamped, bot.id, motion) : stamped;
        return updateBot(next, bot.id, (b) => ({
          ...b,
@@ -10128,7 +10251,7 @@ index f12a426..0c1620d 100644
        }));
      }
      case "computerStart": {
-@@ -1367,13 +1682,22 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1367,13 +1692,22 @@ function reduceApp(state: AppState, action: Action): AppState {
        };
      case "toggleSettings": {
        if (action.botId !== undefined && !state.bots.some((bot) => bot.id === action.botId && !bot.hidden)) return state;
@@ -10152,7 +10275,7 @@ index f12a426..0c1620d 100644
          settingsOpen: open,
          activityOpen: open ? false : state.activityOpen,
          botSettingsSection: action.section ?? state.botSettingsSection,
-@@ -1647,6 +1971,9 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1647,6 +1981,9 @@ function reduceApp(state: AppState, action: Action): AppState {
        if (!action.sendId) return animated;
        const bot = animated.bots.find((candidate) => candidate.id === action.botId);
        const threadId = action.threadId ?? bot?.threadId;
@@ -10162,7 +10285,7 @@ index f12a426..0c1620d 100644
        if (!bot || threadId !== bot.threadId) return animated;
        if (bot.messages.some((message) => message.sendId === action.sendId)) return animated;
        const source = bot.messages.find((message) => message.id === action.messageId);
-@@ -1664,9 +1991,152 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1664,9 +2001,152 @@ function reduceApp(state: AppState, action: Action): AppState {
          activeLeafId: message.id,
        })), threadId, message.at, true);
      }
@@ -10317,7 +10440,7 @@ index f12a426..0c1620d 100644
        return state.selectedId === action.groupId && state.activeView === "chat" ? closeUnpinnedTray(state) : state;
      case "deleteTask":
      case "deleteGroupTask":
-@@ -1676,11 +2146,13 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1676,11 +2156,13 @@ function reduceApp(state: AppState, action: Action): AppState {
        return action.cwd !== undefined ? state : { ...closeUnpinnedTray(state), selectedId: action.botId, activeView: "chat" };
      case "switchTask": {
        const { [action.threadId]: _old, ...backgroundThreadEvents } = state.backgroundThreadEvents;
@@ -10333,7 +10456,7 @@ index f12a426..0c1620d 100644
      case "renameTask":
        return updateBot(state, action.botId, (bot) => ({
          ...bot,
-@@ -1698,7 +2170,8 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1698,7 +2180,8 @@ function reduceApp(state: AppState, action: Action): AppState {
        if (!action.dm) return patchGroupTask(state, action.groupId, action.threadId, { turnTimeoutMinutes: action.minutes ?? undefined });
        return { ...state, groups: state.groups.map((group) => group.id === action.groupId ? { ...group, turnTimeoutMinutes: action.minutes ?? undefined } : group) };
      case "taskSwitched": {
@@ -10343,7 +10466,7 @@ index f12a426..0c1620d 100644
          ...bot,
          ...action.bot,
          computer: action.bot.computer,
-@@ -1800,6 +2273,9 @@ export const initialState: AppState = {
+@@ -1800,6 +2283,9 @@ export const initialState: AppState = {
    backgroundThreadEvents: {},
    loadingOlder: {},
    transcriptGeneration: {},
@@ -10353,7 +10476,7 @@ index f12a426..0c1620d 100644
    bots: [],
    groups: [],
    sections: [],
-@@ -1825,6 +2301,8 @@ export const initialState: AppState = {
+@@ -1825,6 +2311,8 @@ export const initialState: AppState = {
    computerOpen: false,
    inspectorOpen: false,
    forkPanel: null,
@@ -10362,7 +10485,7 @@ index f12a426..0c1620d 100644
    activityOpen: false,
    notificationsOpen: false,
    notificationsPinned: false,
-@@ -2089,6 +2567,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -2089,6 +2577,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
      const navigation = new Map<string, number>();
      const roomAnswer = roomAnswers(() => stateRef.current, rawDispatch);
      const olderPagesInFlight = new Set<string>();
@@ -10370,7 +10493,7 @@ index f12a426..0c1620d 100644
      const newTaskOnce = createNewTaskOnce(), runNewChat = createNewChat({ state: () => store.getState(), rawDispatch, dispatch: (action) => wrapped(action), showError: (error) => showError(error),
        settled: (botId, threadId) => waitForExecutionSettings(stateRef.current.bots.filter((bot) => bot.id === botId), threadId), navigated: (botId) => navigation.set(botId, (navigation.get(botId) ?? 0) + 1), create: (botId, projectId) => botPatchQueue.flush(botId).then(() => api<{ bot: Bot }>(`/api/bots/${botId}/tasks`, { method: "POST", body: JSON.stringify({ projectId }) })) });
      let creatingBot = false;
-@@ -2205,7 +2684,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -2205,7 +2694,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
            ? stateRef.current.bots.find((candidate) => candidate.id === action.botId)
            : undefined;
        const botBeforeSend = action.type === "send" ? stateRef.current.bots.find((candidate) => candidate.id === action.botId) : undefined;
@@ -10383,7 +10506,7 @@ index f12a426..0c1620d 100644
        const executionBotsBeforeAction = (() => {
          if (action.type === "editMessage" || action.type === "answerCard") {
            const bot = stateRef.current.bots.find((candidate) => candidate.id === action.botId);
-@@ -2253,6 +2736,39 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -2253,6 +2746,39 @@ export function StoreProvider({ children }: { children: ReactNode }) {
            loadOlderPage(action, store.getState(), olderPagesInFlight, rawDispatch, showError);
            break;
          }
@@ -10423,7 +10546,7 @@ index f12a426..0c1620d 100644
          case "notice":
            if (noticeTimer !== undefined) clearTimeout(noticeTimer);
            noticeTimer = action.notice ? setTimeout((shown) => { if (store.getState().notice === shown) rawDispatch({ type: "notice", notice: null }); }, action.notice.kind === "note" ? 20_000 : 6000, action.notice) : undefined;
-@@ -2305,6 +2821,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -2305,6 +2831,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                if (body?.steered === true && Array.isArray(body.messages) && typeof body.threadId === "string") {
                  for (const message of body.messages) {
                    rawDispatch({ type: "messageAdded", threadId: body.threadId, message });
@@ -10431,7 +10554,7 @@ index f12a426..0c1620d 100644
                  }
                  for (const queueId of body.queueIds ?? []) {
                    rawDispatch({ type: "consumePendingQueued", threadId: body.threadId, queueId });
-@@ -2380,6 +2897,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -2380,6 +2907,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
              .then((body) => {
                if (body?.message && threadId) {
                  rawDispatch({ type: "messageAdded", threadId, message: body.message });
@@ -10439,7 +10562,7 @@ index f12a426..0c1620d 100644
                }
              })
              .catch((error) => {
-@@ -2544,7 +3062,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -2544,7 +3072,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
            if (bot?.unread) {
              api(`/api/bots/${id}/read`, { method: "POST", body: JSON.stringify({ threadId: bot.threadId }) }).catch(() => {});
            } else if (!roomFeedShows(stateRef.current.config, group) && (group?.tasks?.find((task) => task.threadId === group.threadId)?.unread ?? group?.unread)) {
@@ -10448,7 +10571,7 @@ index f12a426..0c1620d 100644
            }
            break;
          }
-@@ -2716,12 +3234,60 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -2716,12 +3244,60 @@ export function StoreProvider({ children }: { children: ReactNode }) {
          case "switchTask": {
            const settle: ((failure: string | null) => void) | null = action.type === "newTask" ? newTaskOnce(action, () => dispatch(action)) : () => {};
            if (!settle) break;
@@ -10509,7 +10632,7 @@ index f12a426..0c1620d 100644
            void ready.then(() => api<{ bot: Bot }>(action.type === "newTask"
              ? `/api/bots/${action.botId}/tasks`
              : `/api/bots/${action.botId}/tasks/${action.threadId}${action.whole ? "" : `?messages=${SWITCH_MESSAGE_COUNT}`}`, { method: "POST", body: JSON.stringify(action.type === "newTask" ? { projectId: action.projectId, cwd: action.cwd } : {}) }))
-@@ -2731,6 +3297,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -2731,6 +3307,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                if (!r?.bot) { if (action.type === "switchTask") rawDispatch({ type: "switchTaskFailed", botId: action.botId, threadId: action.threadId }); return; }
                const selectsAfterCreation = action.type === "newTask" && action.cwd !== undefined;
                if (selectsAfterCreation && selectionRevision.current !== selectedAtStart) return;
@@ -10517,7 +10640,7 @@ index f12a426..0c1620d 100644
                dispatch({ type: "taskSwitched", bot: r.bot });
                if (selectsAfterCreation) rawDispatch({ type: "select", id: action.botId });
              })
-@@ -2770,11 +3337,77 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -2770,11 +3347,77 @@ export function StoreProvider({ children }: { children: ReactNode }) {
              .then(roomAnswer(action.groupId, true))
              .catch(showError);
            break;
@@ -10598,7 +10721,7 @@ index f12a426..0c1620d 100644
          case "renameGroupTask":
          case "pinGroupTask":
          case "archiveGroupTask":
-@@ -2822,13 +3455,56 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -2822,13 +3465,56 @@ export function StoreProvider({ children }: { children: ReactNode }) {
    }, [botPatchQueue]);
    useEffect(() => followHeldTails(store, dispatch), [store, dispatch]);
  
@@ -10657,7 +10780,7 @@ index f12a426..0c1620d 100644
  
    useEffect(() => {
      let alive = true;
-@@ -3039,8 +3715,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -3039,8 +3725,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
            rawDispatch({ type: "botQueues", queues: frame.queues });
            break;
          case "message": {
@@ -10681,7 +10804,7 @@ index f12a426..0c1620d 100644
            if (frame.message?.role === "user" && typeof frame.message.queueId === "string") {
              rawDispatch({
                type: "consumePendingQueued",
-@@ -3048,21 +3737,51 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -3048,21 +3747,51 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                queueId: frame.message.queueId,
              });
            }
@@ -10740,7 +10863,7 @@ index f12a426..0c1620d 100644
          case "bot": {
            const bot = frame.bot as BotAnnouncement, serverUnread = bot.unread;
            markVisibleBotThreadsRead(stateRef.current, bot, document.hasFocus(), (_path, threadId, newest, reason) => {
-@@ -3186,9 +3905,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -3186,9 +3915,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
          return hydrate();
        },
        onFrame: (frame) => {
@@ -10767,7 +10890,7 @@ index f12a426..0c1620d 100644
      });
      return () => {
 diff --git a/src/state/thread-navigation.test.ts b/src/state/thread-navigation.test.ts
-index e90671a..3f623ae 100644
+index e90671a2c6b08f306645aebd01d07981ca5c679a..3f623ae292862f46e3175ed0458606c6df7c7bf6 100644
 --- a/src/state/thread-navigation.test.ts
 +++ b/src/state/thread-navigation.test.ts
 @@ -76,7 +76,10 @@ describe("a hand-off's chip for work in a room", () => {
@@ -10783,7 +10906,7 @@ index e90671a..3f623ae 100644
  
    it("opens the room when it names no thread, or one the room no longer has", () => {
 diff --git a/src/state/thread-navigation.ts b/src/state/thread-navigation.ts
-index 1dbb831..71bf457 100644
+index 1dbb8312b64fe37bbf3bcbd65a8d3e2919e87bee..71bf457567c6c6880557142e6e89d6f440d3a393 100644
 --- a/src/state/thread-navigation.ts
 +++ b/src/state/thread-navigation.ts
 @@ -2,7 +2,7 @@ import { notificationTrayPinned } from "@/lib/notification-preferences";
@@ -10834,15 +10957,15 @@ index 1dbb831..71bf457 100644
    dispatch({ type: "revealThread", threadId: target.threadId });
 diff --git a/src/state/thread-store.test.ts b/src/state/thread-store.test.ts
 new file mode 100644
-index 0000000..5d98c7d
+index 0000000000000000000000000000000000000000..30c81d3c02720976c839fc9e6e71d840dd329e5b
 --- /dev/null
 +++ b/src/state/thread-store.test.ts
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,306 @@
 +import { describe, expect, it } from "vitest";
 +import { ROOM_HOME_THREAD_ID } from "@/lib/room-home";
 +import { followHeldTails, noteSnapshotTails } from "./held-tails";
 +import { patchedGroups } from "./room-frames";
-+import { currentTaskGroup, isRealThreadId, reconcileThreadMessages, upsertThreadBucket } from "./thread-store";
++import { currentTaskGroup, isRealThreadId, reconcileThreadMessages, syncThreadsFromOwners, upsertThreadBucket } from "./thread-store";
 +import { initialState, reducer, type Action, type AppState, type Bot, type Group, type Message } from "./store";
 +
 +const msg = (id: string, at: number, parentId?: string): Message => ({
@@ -11052,13 +11175,104 @@ index 0000000..5d98c7d
 +    expect(next.groups[0]?.tasks?.find((t) => t.threadId === "g-2")?.pinnedMessageId).toBe("gm-99");
 +    expect(next.groups[0]?.tasks?.find((t) => t.threadId === "g-1")?.pinnedMessageId).toBe("gm-1");
 +  });
++
++  it("isolates per-thread busyBotId and turnStartedAt in currentTaskGroup without null ?? fallback bleed", () => {
++    const group = makeGroup({
++      threadId: "g-1",
++      working: true,
++      busyBotId: "bot-1",
++      turnStartedAt: 1000,
++      tasks: [
++        { threadId: "g-1", title: "Topic 1", createdAt: 1, working: true, busyBotId: "bot-1", turnStartedAt: 1000 },
++        { threadId: "g-2", title: "Topic 2", createdAt: 2, working: false, busyBotId: null, turnStartedAt: null },
++        { threadId: "g-3", title: "Topic 3", createdAt: 3, working: true, busyBotId: "bot-2", turnStartedAt: 2000 },
++      ],
++    });
++    const staleBucket = {
++      threadId: "g-2",
++      messages: [msg("gm-2", 2)],
++      hasMore: false,
++      activeLeafId: null,
++      roomBusyBotId: "bot-1",
++      roomTurnStartedAt: 999,
++    };
++    const idleProjected = currentTaskGroup(group, "g-2", staleBucket);
++    expect(idleProjected.busyBotId).toBeNull();
++    expect(idleProjected.working).toBe(false);
++    expect(idleProjected.turnStartedAt).toBeNull();
++
++    const parallelProjected = currentTaskGroup(group, "g-3");
++    expect(parallelProjected.busyBotId).toBe("bot-2");
++    expect(parallelProjected.working).toBe(true);
++    expect(parallelProjected.turnStartedAt).toBe(2000);
++  });
++
++  it("syncs cached background room task buckets in syncThreadsFromOwners without creating uncached ones", () => {
++    const group = makeGroup({
++      threadId: "g-1",
++      working: true,
++      busyBotId: "bot-1",
++      turnStartedAt: 1000,
++      tasks: [
++        { threadId: "g-1", title: "Topic 1", createdAt: 1, working: true, busyBotId: "bot-1", turnStartedAt: 1000 },
++        { threadId: "g-2", title: "Topic 2", createdAt: 2, working: false, busyBotId: null, turnStartedAt: null },
++        { threadId: "g-3", title: "Topic 3", createdAt: 3, working: true, busyBotId: "bot-2", turnStartedAt: 2000 },
++      ],
++    });
++    const base = {
++      "g-2": {
++        threadId: "g-2",
++        messages: [msg("gm-2", 2)],
++        hasMore: false,
++        activeLeafId: null,
++        roomBusyBotId: "bot-1",
++        roomTurnStartedAt: 900,
++      },
++    };
++    const synced = syncThreadsFromOwners(base, [], [group], null);
++    expect(synced["g-1"]?.roomBusyBotId).toBe("bot-1");
++    expect(synced["g-1"]?.roomTurnStartedAt).toBe(1000);
++    expect(synced["g-2"]?.roomBusyBotId).toBeNull();
++    expect(synced["g-2"]?.roomTurnStartedAt).toBeNull();
++    expect(synced["g-3"]).toBeUndefined();
++  });
++
++  it("marks cached background room thread buckets stale on messageAdded and messagePatched", () => {
++    const baseState: AppState = {
++      ...initialState,
++      groups: [makeGroup({ threadId: "g-1" })],
++      threadsById: {
++        "g-2": {
++          threadId: "g-2",
++          messages: [msg("gm-2", 2)],
++          hasMore: false,
++          activeLeafId: null,
++        },
++      },
++    };
++    const afterAdd = reducer(baseState, {
++      type: "messageAdded",
++      threadId: "g-2",
++      message: msg("gm-2-new", 3),
++    });
++    expect(afterAdd.staleThreads["g-2"]).toBe(true);
++    expect(afterAdd.threadsById["g-2"]?.stale).toBe(true);
++
++    const afterPatch = reducer(baseState, {
++      type: "messagePatched",
++      threadId: "g-2",
++      message: msg("gm-2", 4),
++    });
++    expect(afterPatch.staleThreads["g-2"]).toBe(true);
++    expect(afterPatch.threadsById["g-2"]?.stale).toBe(true);
++  });
 +});
 diff --git a/src/state/thread-store.ts b/src/state/thread-store.ts
 new file mode 100644
-index 0000000..3832191
+index 0000000000000000000000000000000000000000..d2143240aeb18ef0170fc951ec4229206cde35b9
 --- /dev/null
 +++ b/src/state/thread-store.ts
-@@ -0,0 +1,222 @@
+@@ -0,0 +1,236 @@
 +import { isRoomHomeThread } from "@/lib/room-home";
 +import type { Bot, Group, Message } from "./store";
 +import type { ForkPanelState } from "./fork-panel";
@@ -11199,17 +11413,27 @@ index 0000000..3832191
 +    });
 +  }
 +  for (const group of groups) {
-+    if (!isRealThreadId(group.threadId)) continue;
-+    activeIds.add(group.threadId);
-+    out = upsertThreadBucket(out, {
-+      threadId: group.threadId,
-+      messages: group.messages,
-+      hasMore: Boolean(group.hasMore),
-+      roomUsage: group.usage,
-+      roomMemberContext: group.memberContext,
-+      roomBusyBotId: group.busyBotId,
-+      roomTurnStartedAt: group.turnStartedAt,
-+    });
++    if (isRealThreadId(group.threadId)) {
++      activeIds.add(group.threadId);
++      out = upsertThreadBucket(out, {
++        threadId: group.threadId,
++        messages: group.messages,
++        hasMore: Boolean(group.hasMore),
++        roomUsage: group.usage,
++        roomMemberContext: group.memberContext,
++        roomBusyBotId: group.busyBotId,
++        roomTurnStartedAt: group.turnStartedAt,
++      });
++    }
++    for (const task of group.tasks ?? []) {
++      if (task.threadId === group.threadId || !out[task.threadId]) continue;
++      if (task.busyBotId === undefined && task.turnStartedAt === undefined) continue;
++      out = upsertThreadBucket(out, {
++        threadId: task.threadId,
++        ...(task.busyBotId !== undefined ? { roomBusyBotId: task.busyBotId } : {}),
++        ...(task.turnStartedAt !== undefined ? { roomTurnStartedAt: task.turnStartedAt } : {}),
++      });
++    }
 +  }
 +  if (forkPanel && isRealThreadId(forkPanel.threadId) && !forkPanel.loading) {
 +    activeIds.add(forkPanel.threadId);
@@ -11274,15 +11498,19 @@ index 0000000..3832191
 +    pinnedMessageId: task.pinnedMessageId,
 +    pinnedCwd: task.pinnedCwd ?? (sameThread ? group.pinnedCwd : undefined),
 +    working: task.working ?? (sameThread ? group.working : false),
-+    busyBotId: task.busyBotId ?? bucket?.roomBusyBotId ?? (sameThread ? group.busyBotId : null),
++    busyBotId: task.busyBotId !== undefined
++      ? task.busyBotId
++      : (bucket?.roomBusyBotId !== undefined ? bucket.roomBusyBotId : (sameThread ? group.busyBotId : null)),
 +    unread: task.unread ?? group.unread,
 +    usage: bucket?.roomUsage !== undefined ? bucket.roomUsage : (sameThread ? group.usage : null),
 +    memberContext: bucket?.roomMemberContext !== undefined ? bucket.roomMemberContext : (sameThread ? group.memberContext : null),
-+    turnStartedAt: bucket?.roomTurnStartedAt !== undefined ? bucket.roomTurnStartedAt : (sameThread ? group.turnStartedAt : null),
++    turnStartedAt: task.turnStartedAt !== undefined
++      ? task.turnStartedAt
++      : (bucket?.roomTurnStartedAt !== undefined ? bucket.roomTurnStartedAt : (sameThread ? group.turnStartedAt : null)),
 +  };
 +}
 diff --git a/src/state/turn-status.ts b/src/state/turn-status.ts
-index dff7e34..f3f7a6f 100644
+index dff7e34a207720ae22105eaba1bfb18445c641f1..f3f7a6fb1486da00bf99a6f37960ad0fee64c435 100644
 --- a/src/state/turn-status.ts
 +++ b/src/state/turn-status.ts
 @@ -24,6 +24,50 @@ const MAX_THREADS = 500;
@@ -11417,7 +11645,7 @@ index dff7e34..f3f7a6f 100644
    lastFrames.clear();
  }
 diff --git a/src/types/ogb.d.ts b/src/types/ogb.d.ts
-index df649b7..e560e91 100644
+index df649b73282bb2a3f776be9bccb6c2dfe99b1840..e560e9169c1c95430c5757df88eb3785f814ccd5 100644
 --- a/src/types/ogb.d.ts
 +++ b/src/types/ogb.d.ts
 @@ -435,6 +435,14 @@ const __APP_VERSION__: string;

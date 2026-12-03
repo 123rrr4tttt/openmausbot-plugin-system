@@ -191,6 +191,8 @@ echo "==> [4/5] Running verification gate + Vite/Server build..."
     server/connector-swr.test.ts
     server/drivers/acp-session-reuse.test.ts
     server/room-parallel-lanes.test.ts
+    server/host/room-jobs.test.ts
+    server/room-queue.test.ts
     server/drivers/prompt-split-leaves.test.ts
     server/skill-contextualization.test.ts
     server/checkpoints-pool.test.ts

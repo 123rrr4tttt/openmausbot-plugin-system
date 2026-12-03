@@ -107,7 +107,7 @@
       "title": "后端会话内核、有界商视口引擎、中英文流式零暂扣与多 Bot 气泡隔离",
       "category": "conversation",
       "lastLiveRelease": "v0.1.181-hotupdate-043",
-      "stagedInRelease": null,
+      "stagedInRelease": "v0.1.181-hotupdate-056",
       "designIntents": [
         {
           "id": "T04-VIEWPORT-BUBBLES",
@@ -124,7 +124,7 @@
       "title": "跨引擎工具预算与 Schema 净化、SWR 连接器、并发车道与运行时自愈",
       "category": "runtime",
       "lastLiveRelease": "v0.1.181-hotupdate-046",
-      "stagedInRelease": null,
+      "stagedInRelease": "v0.1.181-hotupdate-056",
       "designIntents": [
         {
           "id": "T05-ROOM-PARALLEL",
@@ -224,7 +224,7 @@
       "title": "L0–L3 几何支撑域、伞仓隔离、双通道话题门禁与跨域坐标退化",
       "category": "context-sheaf",
       "lastLiveRelease": "v0.1.181-hotupdate-043",
-      "stagedInRelease": "v0.1.181-hotupdate-045",
+      "stagedInRelease": "v0.1.181-hotupdate-056",
       "designIntents": [
         {
           "id": "T09-NO-BLEED",
@@ -266,7 +266,7 @@
       "title": "Electron 桌面壳集成、Ad-hoc 官方自动更新守卫与服务端总接线",
       "category": "desktop-integration",
       "lastLiveRelease": "v0.1.181-hotupdate-046",
-      "stagedInRelease": null,
+      "stagedInRelease": "v0.1.181-hotupdate-056",
       "designIntents": [
         {
           "id": "T11-UPDATER-GUARD",
@@ -559,6 +559,31 @@
           "patch": "PATCH-052",
           "title": "本地屏幕预览降频与收件箱/烹饪胶囊零冗余开销",
           "intent": "同时开启屏幕面板、收件箱与工作态烹饪胶囊时，不再每 3s 全屏截屏拖垮 WindowServer/GPU，不再对收件箱列表做全量 JSON.stringify，也不再每次渲染重建 ResizeObserver 触发同步回流。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        }
+      ]
+    },
+    "v0.1.181-hotupdate-056": {
+      "previousReleaseId": "v0.1.181-hotupdate-055",
+      "deltaPatches": [
+        "PATCH-056"
+      ],
+      "summary": "允许房间内多个 thread（显式房间子话题与协同 roomLane 纤维）并行运作：成员有界多槽写锁与按房间线程活跃度隔离、全入口 roomLane 并行派工与忙车道自动分叉、roomLane 父房间支撑域继承、前端多 thread 说话人/忙碌态零穿透串台。",
+      "designIntents": [
+        {
+          "id": "INTENT-056-ROOM-MULTI-THREAD-PARALLEL",
+          "patch": "PATCH-056",
+          "title": "同房间多话题与协同车道真实并行且状态严格按 threadId 隔离",
+          "intent": "同房间多个话题 thread（含不同成员及同一成员在并发容量内）可重叠并行运作且单线程完结不误清兄弟线程 busy 状态；coordinate_bots 忙车道自动分叉兄弟 roomLane；分屏/多标签下各子话题 busyBotId、working 与说话人零 null 穿透串台。",
+          "check": "room_parallel_lanes",
+          "blocking": true
+        },
+        {
+          "id": "INTENT-056-HOTUPDATE-INTEGRITY",
+          "patch": "PATCH-056",
+          "title": "热更完整性与空闲排空平滑切换",
+          "intent": "manifest 11 专题 SHA-256 与 35 份服务端脚本校验全通过，由空闲监控在全线程空闲时自动排空重载生效，零打断活跃回合。",
           "check": "hotupdate_integrity_and_no_restart_drop",
           "blocking": true
         }
