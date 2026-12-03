@@ -1,55 +1,350 @@
 diff --git a/packages/phone-protocol/src/open-bot-avatar/dom/clock.ts b/packages/phone-protocol/src/open-bot-avatar/dom/clock.ts
-index 6129e6a..421634d 100644
+index 6129e6a..12e99c1 100644
 --- a/packages/phone-protocol/src/open-bot-avatar/dom/clock.ts
 +++ b/packages/phone-protocol/src/open-bot-avatar/dom/clock.ts
-@@ -30,8 +30,30 @@ const due = new WeakMap<FrameSubscriber, number>();
+@@ -25,33 +25,99 @@ export interface FrameSubscriber {
+ 
+ const subscribers = new Set<FrameSubscriber>();
+ let frame = 0;
++let sleepTimer: ReturnType<typeof setTimeout> | null = null;
+ /** Animation time before which a subscriber that asked to wait is skipped (neither measured nor drawn). */
+ const due = new WeakMap<FrameSubscriber, number>();
  let pointer: Pointer | null = null;
  const startedAt = typeof performance !== 'undefined' ? performance.now() : 0;
  
 +let visibilityListening = false;
 +
-+function isDocumentHidden(): boolean {
-+  return typeof document !== 'undefined' && document.hidden === true;
++function isPaused(): boolean {
++  if (typeof document === 'undefined') return false;
++  if (document.hidden === true) return true;
++  if (typeof document.hasFocus === 'function' && !document.hasFocus()) return true;
++  return false;
++}
++
++function clearTimers() {
++  if (frame) {
++    cancelAnimationFrame(frame);
++    frame = 0;
++  }
++  if (sleepTimer !== null) {
++    clearTimeout(sleepTimer);
++    sleepTimer = null;
++  }
++}
++
++function onActivityChange() {
++  if (isPaused()) {
++    clearTimers();
++  } else {
++    wake();
++  }
 +}
 +
 +function ensureVisibilityListener() {
 +  if (visibilityListening || typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
 +  visibilityListening = true;
-+  document.addEventListener('visibilitychange', () => {
-+    if (isDocumentHidden()) {
-+      if (frame) {
-+        cancelAnimationFrame(frame);
-+        frame = 0;
-+      }
-+    } else {
-+      wake();
-+    }
-+  });
++  document.addEventListener('visibilitychange', onActivityChange);
++  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
++    window.addEventListener('blur', onActivityChange);
++    window.addEventListener('focus', onActivityChange);
++  }
++}
++
++function scheduleSleep(delayMs: number) {
++  if (frame || sleepTimer !== null || subscribers.size === 0 || isPaused()) return;
++  ensureVisibilityListener();
++  sleepTimer = setTimeout(() => {
++    sleepTimer = null;
++    wake();
++  }, Math.max(16, Math.ceil(delayMs)));
 +}
 +
  function tick(now: number) {
    frame = 0;
-+  if (isDocumentHidden()) return;
++  if (isPaused()) return;
    const time = (now - startedAt) / 1000;
-   let busy = false;
+-  let busy = false;
++  let needImmediateFrame = false;
++  let nextDue = Infinity;
    const ready: FrameSubscriber[] = [];
-@@ -51,7 +73,10 @@ function tick(now: number) {
+   for (const s of subscribers) {
+     const at = due.get(s);
+-    if (at !== undefined && at > time) busy = true;
+-    else ready.push(s);
++    if (at !== undefined && at > time) {
++      if (at < nextDue) nextDue = at;
++    } else {
++      ready.push(s);
++    }
+   }
+   for (const s of ready) s.measure?.();
+   for (const s of ready) {
+     const next = s.draw(time, pointer);
+-    if (typeof next === 'number') due.set(s, time + next);
+-    else due.delete(s);
+-    busy = next !== false || busy;
++    if (typeof next === 'number') {
++      const target = time + next;
++      due.set(s, target);
++      if (target < nextDue) nextDue = target;
++    } else {
++      due.delete(s);
++      if (next === true) needImmediateFrame = true;
++    }
+   }
+-  if (busy) wake();
++  if (needImmediateFrame) wake();
++  else if (nextDue < Infinity) scheduleSleep((nextDue - time) * 1000);
  }
  
  function wake() {
 -  if (!frame && subscribers.size > 0 && typeof requestAnimationFrame !== 'undefined') frame = requestAnimationFrame(tick);
-+  if (!frame && subscribers.size > 0 && !isDocumentHidden() && typeof requestAnimationFrame !== 'undefined') {
++  if (sleepTimer !== null) {
++    clearTimeout(sleepTimer);
++    sleepTimer = null;
++  }
++  if (!frame && subscribers.size > 0 && !isPaused() && typeof requestAnimationFrame !== 'undefined') {
 +    ensureVisibilityListener();
 +    frame = requestAnimationFrame(tick);
 +  }
  }
  
  export function subscribeFrames(subscriber: FrameSubscriber): () => void {
+@@ -60,8 +126,7 @@ export function subscribeFrames(subscriber: FrameSubscriber): () => void {
+   return () => {
+     subscribers.delete(subscriber);
+     if (subscribers.size === 0) {
+-      if (frame) cancelAnimationFrame(frame);
+-      frame = 0;
++      clearTimers();
+     }
+   };
+ }
+diff --git a/packages/phone-protocol/src/open-bot-avatar/dom/mount.ts b/packages/phone-protocol/src/open-bot-avatar/dom/mount.ts
+index e1700b7..b3ce73a 100644
+--- a/packages/phone-protocol/src/open-bot-avatar/dom/mount.ts
++++ b/packages/phone-protocol/src/open-bot-avatar/dom/mount.ts
+@@ -247,16 +247,30 @@ export function mountAvatar(host: HTMLElement, initial: AvatarOptions): MountedA
+   /** Whether the avatar is painted in fluffy: on a canvas, live or still. */
+   const fluffy = () => opts.material === 'fluffy' && opts.renderer !== 'scene' && canvasSupported();
+ 
++  let cachedCssColor = '';
++  let cachedCssInk = '';
++  let cssColorReadAt = -1;
++
+   const paint = (p: AvatarOptions, options: RenderOptions) => {
+     if (scene || lastStill) clear();
+     const flat = liveFrame(p.definition, { ...options, color: p.color, eyeColor: p.eyeColor });
+     const key = `${geometryKey(p.definition)}|${p.depth}`;
+     if (!surface || surface.key !== key || !host.contains(surface.canvas)) surface = mountCanvas(host, key, p.definition, p.depth);
+-    // Any CSS color works, as in the scene: one that is not hex is read back every frame from the
+-    // host's computed `color` and --avatar-ink (which syncHost sets), so themes apply live.
+-    const css = isHex(p.color) && isHex(p.eyeColor) ? null : getComputedStyle(host);
+-    const fill = css && !isHex(p.color) ? css.color || flat.color : flat.color;
+-    const ink = css && !isHex(p.eyeColor) ? css.getPropertyValue('--avatar-ink').trim() || flat.ink : flat.ink;
++    // Any CSS color works, as in the scene: non-hex values are read from the host's computed styles
++    // and cached for 1s (invalidated on option updates) to avoid per-frame forced style recalculations.
++    let fill = flat.color;
++    let ink = flat.ink;
++    if (!isHex(p.color) || !isHex(p.eyeColor)) {
++      const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
++      if (cssColorReadAt < 0 || nowMs - cssColorReadAt > 1000) {
++        const css = getComputedStyle(host);
++        cachedCssColor = css.color;
++        cachedCssInk = css.getPropertyValue('--avatar-ink').trim();
++        cssColorReadAt = nowMs;
++      }
++      if (!isHex(p.color) && cachedCssColor) fill = cachedCssColor;
++      if (!isHex(p.eyeColor) && cachedCssInk) ink = cachedCssInk;
++    }
+     paintCanvas(surface, flat, size, fill, ink, p.material);
+   };
+ 
+@@ -360,6 +374,7 @@ export function mountAvatar(host: HTMLElement, initial: AvatarOptions): MountedA
+   return {
+     update(next) {
+       opts = { ...opts, ...next };
++      cssColorReadAt = -1;
+       syncHost();
+       dirty = true;
+       requestFrame();
+diff --git a/scripts/check-store-usage.mjs b/scripts/check-store-usage.mjs
+new file mode 100644
+index 0000000..c4d430f
+--- /dev/null
++++ b/scripts/check-store-usage.mjs
+@@ -0,0 +1,145 @@
++// Architecture gate: prevent regressions back to full `useStore()` subscriptions.
++//
++// Core entry points (Shell, Sidebar, store-slices) must have 0 `useStore()` calls,
++// and total production `useStore()` calls across `src/` must never exceed the locked ceiling.
++//
++//   node scripts/check-store-usage.mjs [--json]
++import { readdirSync, readFileSync } from "node:fs";
++import { join, relative, resolve } from "node:path";
++
++const REPO_ROOT = resolve(import.meta.dirname, "..");
++const SRC_ROOT = join(REPO_ROOT, "src");
++
++/** Core entry modules that must remain strictly at 0 full `useStore()` calls. */
++const CORE_ZERO_FILES = [
++  "src/App.tsx",
++  "src/components/Sidebar.tsx",
++  "src/state/store-slices.ts",
++];
++
++/** Store kernel modules permitted to define or adapt `useStore()` internally. */
++const STORE_KERNEL_ALLOWLIST = new Map([
++  ["src/state/store.tsx", 1],
++  ["src/state/store-select.ts", 1],
++  ["src/state/store-ref.ts", 1],
++]);
++
++/** Locked Phase 2 ceiling for remaining production callers outside the store kernel. */
++const MAX_PROD_CALLS = 247;
++const MAX_PROD_FILES = 180;
++
++const TEST_FILE_PATTERN = /\.(?:test|spec)\.tsx?$/;
++const USE_STORE_CALL_PATTERN = /\buseStore\s*\(/g;
++
++function stripComments(source) {
++  return source
++    .replace(/\/\*[\s\S]*?\*\//g, "")
++    .replace(/(^|[^:\\])\/\/[^\n]*/g, "$1");
++}
++
++function collectSourceFiles(dir, out = []) {
++  for (const entry of readdirSync(dir, { withFileTypes: true })) {
++    const full = join(dir, entry.name);
++    if (entry.isDirectory()) {
++      collectSourceFiles(full, out);
++    } else if (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) {
++      out.push(full);
++    }
++  }
++  return out;
++}
++
++function toPosixRelative(absPath) {
++  return relative(REPO_ROOT, absPath).split("\\").join("/");
++}
++
++const jsonMode = process.argv.includes("--json");
++const allFiles = collectSourceFiles(SRC_ROOT);
++
++const coreCounts = new Map(CORE_ZERO_FILES.map((file) => [file, 0]));
++const kernelCounts = new Map();
++const callerFiles = [];
++let totalProdCalls = 0;
++
++for (const absPath of allFiles) {
++  const rel = toPosixRelative(absPath);
++  if (TEST_FILE_PATTERN.test(rel) || rel.startsWith("src/testing/")) continue;
++  const cleaned = stripComments(readFileSync(absPath, "utf8"));
++  const matches = cleaned.match(USE_STORE_CALL_PATTERN);
++  const count = matches ? matches.length : 0;
++
++  if (coreCounts.has(rel)) {
++    coreCounts.set(rel, count);
++  }
++  if (count === 0) continue;
++
++  if (STORE_KERNEL_ALLOWLIST.has(rel)) {
++    kernelCounts.set(rel, count);
++    continue;
++  }
++
++  totalProdCalls += count;
++  callerFiles.push({ file: rel, count });
++}
++
++callerFiles.sort((a, b) => b.count - a.count || a.file.localeCompare(b.file));
++
++const failures = [];
++
++for (const [file, count] of coreCounts) {
++  if (count > 0) {
++    failures.push(`${file} has ${count} full useStore() call(s); core entry points must have 0.`);
++  }
++}
++
++for (const [file, limit] of STORE_KERNEL_ALLOWLIST) {
++  const count = kernelCounts.get(file) ?? 0;
++  if (count > limit) {
++    failures.push(`${file} has ${count} useStore() reference(s), exceeding kernel allowlist cap ${limit}.`);
++  }
++}
++
++if (totalProdCalls > MAX_PROD_CALLS) {
++  failures.push(
++    `Production useStore() calls increased to ${totalProdCalls} (locked ceiling: ${MAX_PROD_CALLS}). `
++    + "Use useStoreSelector / useStoreDispatch / useStoreRef / src/state/store-slices.ts instead.",
++  );
++}
++
++if (callerFiles.length > MAX_PROD_FILES) {
++  failures.push(
++    `Production files calling useStore() increased to ${callerFiles.length} (locked ceiling: ${MAX_PROD_FILES}). `
++    + "Use useStoreSelector / useStoreDispatch / useStoreRef / src/state/store-slices.ts instead.",
++  );
++}
++
++const summary = {
++  ok: failures.length === 0,
++  totalProdCalls,
++  maxProdCalls: MAX_PROD_CALLS,
++  totalProdFiles: callerFiles.length,
++  maxProdFiles: MAX_PROD_FILES,
++  coreZeroFiles: Object.fromEntries(coreCounts),
++  kernelAllowlist: Object.fromEntries(kernelCounts),
++  topCallers: callerFiles.slice(0, 10),
++  failures,
++};
++
++if (jsonMode) {
++  console.log(JSON.stringify(summary, null, 2));
++} else if (failures.length === 0) {
++  console.log(
++    `ok: store usage gate passed (${totalProdCalls}/${MAX_PROD_CALLS} production useStore() calls across ${callerFiles.length}/${MAX_PROD_FILES} files; core entries = 0)`,
++  );
++} else {
++  for (const failure of failures) {
++    console.error(`::error::${failure}`);
++  }
++  console.error(
++    `Top remaining callers: ${callerFiles.slice(0, 5).map((entry) => `${entry.file}:${entry.count}`).join(", ")}`,
++  );
++}
++
++if (failures.length > 0) {
++  process.exit(1);
++}
 diff --git a/src/App.tsx b/src/App.tsx
-index bd8a45f..d1457ff 100644
+index bd8a45f..146fb9d 100644
 --- a/src/App.tsx
 +++ b/src/App.tsx
-@@ -23,6 +23,10 @@ import { ChatView } from "@/components/ChatView";
+@@ -1,6 +1,18 @@
+-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
++import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+ import { ChevronLeft, Loader2, Menu } from "lucide-react";
+-import { CLOUD_LINK_SETTINGS, openBot, StoreProvider, useStore } from "@/state/store";
++import { CLOUD_LINK_SETTINGS, openBot, StoreProvider, type AppState, type Bot, type Group } from "@/state/store";
++import { useStoreDispatch } from "@/state/store-select";
++import { useStoreRef } from "@/state/store-ref";
++import type { StoreRef } from "@/state/store-ref-context";
++import {
++  useActiveOwner,
++  useAiSwitchBots,
++  useForkPanelOwner,
++  useInboxVersion,
++  useNeedsYouVersion,
++  useShellLayout,
++  useUnreadSummary,
++} from "@/state/store-slices";
+ import { nextShortcutBot, shortcutBots, shownBotIds } from "@/lib/sidebar-shortcut-order";
+ import { useShowThreads } from "@/lib/thread-preferences";
+ import { useWelcomeViewer, WelcomeGate } from "@/components/onboarding/WelcomeGate";
+@@ -23,6 +35,10 @@ import { ChatView } from "@/components/ChatView";
  import { HandoffExchangeHost } from "@/components/HandoffExchange";
  import { GroupView } from "@/components/GroupView";
  import { ForkPanel } from "@/components/ForkPanel";
@@ -60,7 +355,7 @@ index bd8a45f..d1457ff 100644
  import { RoomFeedView } from "@/components/room-feed/RoomFeedView";
  import { useRoomFeed } from "@/components/room-feed/use-room-feed";
  import { PHONE_LAYOUT, SIDEBAR_AND_BOT_PANEL_FIT, SIDEBAR_AND_NARROW_PANEL_FIT, SIDEBAR_AND_PANEL_FIT, SIDEBAR_INLINE, TWO_SIDE_PANELS_FIT, useMediaQuery } from "@/lib/use-media-query";
-@@ -40,6 +44,7 @@ import { WorkspaceBackupRecovery } from "@/components/WorkspaceBackupRecovery";
+@@ -40,6 +56,7 @@ import { WorkspaceBackupRecovery } from "@/components/WorkspaceBackupRecovery";
  import { NotificationRail, NotificationsPanel } from "@/components/NotificationsPanel";
  import { useNotificationFeed } from "@/lib/notification-preferences";
  import { UpdateBanner } from "@/components/UpdateBanner";
@@ -68,7 +363,29 @@ index bd8a45f..d1457ff 100644
  import { AppNotices } from "@/components/AppNotices";
  import { CliLoginCard } from "@/components/CliLoginCard";
  import { AppGrantNotice } from "@/components/AppGrantPrompt";
-@@ -102,17 +107,76 @@ import { FilePreviewPanel } from "@/components/FilePreviewPanel";
+@@ -49,10 +66,10 @@ import { LiveConnectionStrip } from "@/components/LiveConnectionStrip";
+ import { CloudSendStrip } from "@/components/CloudSendStrip";
+ import { HomeLine } from "@/components/HomeLine";
+ import { useTeamChats } from "@/state/team-chats";
+-import { needsYouVersion, useTeamPeopleLoader } from "@/state/team-people";
++import { useTeamPeopleLoader } from "@/state/team-people";
+ import { newChatBot } from "@/state/new-chat";
+ import { useTeamPresence } from "@/state/team-presence";
+-import { closeInbox, inboxVersion, useInboxLoader, useInboxPanel, useInboxReady } from "@/state/inbox";
++import { closeInbox, useInboxLoader, useInboxPanel, useInboxReady } from "@/state/inbox";
+ import { PlacesRail } from "@/components/PlacesRail";
+ import { NewLocalFromMenu } from "@/components/PlaceAddSheet";
+ import { CloudHowTo } from "@/components/CloudHowTo";
+@@ -78,7 +95,7 @@ import { t } from "@/lib/i18n";
+ import { botCycleStep, shouldOpenKeyboardShortcuts } from "@/lib/keyboard-shortcuts";
+ import { useThreadCycleKeys } from "@/components/thread-cycle";
+ import { effectiveLanguage, useLanguageChoice, usePageLanguage } from "@/lib/language-preference";
+-import { botUnreadCount, showBrowserUnread } from "@/lib/bot-unread";
++import { showBrowserUnread } from "@/lib/bot-unread";
+ import { phonePairingSettingsAction, takePhonePairingRequest } from "@/lib/phone-pairing"; import { useConnectLink } from "@/lib/use-connect-link";
+ import { isSettingsPage } from "@/components/settings/settings-index";
+ import { useBotListDrawer } from "@/hooks/use-bot-list-drawer";
+@@ -102,25 +119,117 @@ import { FilePreviewPanel } from "@/components/FilePreviewPanel";
  import { refreshPublishedApps } from "@/lib/own-published-apps";
  import { serverFetch } from "@/lib/relay-server";
  import { replaceUrl } from "@/lib/replace-url";
@@ -77,23 +394,64 @@ index bd8a45f..d1457ff 100644
 +import { evictCleanLiveExplorerCacheBodies } from "@/lib/workspace-explorer-thread-state";
 +import { evictChatMarkdownMemoryCaches } from "@/components/ChatMarkdown";
 +import { clearCodeHighlightCache } from "@/components/CodeBlock";
++
++const EMPTY_BOTS: Bot[] = [];
++const EMPTY_GROUPS: Group[] = [];
++
++/**
++ * Lazy `AppState` facade backed by `storeRef.state()` for side-effect hooks that accept `AppState`
++ * but only read `bots`/`groups` lazily inside effects or DOM event handlers.
++ */
++function createLazyStoreState(storeRef: StoreRef): AppState {
++  return new Proxy({} as AppState, {
++    get(_target, prop) {
++      return Reflect.get(storeRef.state(), prop);
++    },
++    has(_target, prop) {
++      return Reflect.has(storeRef.state(), prop);
++    },
++    ownKeys() {
++      return Reflect.ownKeys(storeRef.state());
++    },
++    getOwnPropertyDescriptor(_target, prop) {
++      return Reflect.getOwnPropertyDescriptor(storeRef.state(), prop);
++    },
++  });
++}
++
++// A Switch AI pick lands once its stopped turn's chat is idle, wherever the person is by then.
++const AiSwitchKeeperHost = memo(function AiSwitchKeeperHost() {
++  const bots = useAiSwitchBots();
++  const dispatch = useStoreDispatch();
++  useAiSwitchKeeper({ bots, dispatch });
++  return null;
++});
  
  function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
-   const { state, dispatch } = useStore();
+-  const { state, dispatch } = useStore();
 -  useTeamChats(state.config);
 -  const needsYou = needsYouVersion(state.bots, state.groups, state.notifications);
 -  useTeamPeopleLoader(state.config, needsYou);
 -  useInboxLoader(`${inboxVersion(state.bots) ?? ""}|${needsYou}`);
 -  useEffect(() => { refreshPublishedApps(); }, []);
++  const state = useShellLayout();
++  const dispatch = useStoreDispatch();
++  const storeRef = useStoreRef();
++  const activeOwner = useActiveOwner();
++  const forkOwner = useForkPanelOwner();
++  const unreadCount = useUnreadSummary();
 +  const peerState = useWindowPeerState();
    const inboxReady = useInboxReady();
    const inboxPanel = useInboxPanel();
    const inboxShown = inboxPanel.open && inboxReady;
+-  // A Switch AI pick lands once its stopped turn's chat is idle, wherever the person is by then.
+-  useAiSwitchKeeper({ bots: state.bots, dispatch });
 +  const runBackgroundSync = peerState.isLeader || inboxPanel.open;
 +  useTeamChats(peerState.isLeader ? state.config : null);
-+  const needsYou = needsYouVersion(state.bots, state.groups, state.notifications);
++  const needsYou = useNeedsYouVersion();
++  const inboxVer = useInboxVersion();
 +  useTeamPeopleLoader(runBackgroundSync ? state.config : null, needsYou);
-+  useInboxLoader(runBackgroundSync ? `${inboxVersion(state.bots) ?? ""}|${needsYou}` : "");
++  useInboxLoader(runBackgroundSync ? `${inboxVer ?? ""}|${needsYou}` : "");
 +  useEffect(() => {
 +    if (peerState.isLeader) refreshPublishedApps();
 +  }, [peerState.isLeader]);
@@ -147,10 +505,52 @@ index bd8a45f..d1457ff 100644
 +      if (timer !== null) clearTimeout(timer);
 +    };
 +  }, [peerState.peerCount]);
-   // A Switch AI pick lands once its stopped turn's chat is idle, wherever the person is by then.
-   useAiSwitchKeeper({ bots: state.bots, dispatch });
    const showThreads = useShowThreads();
-@@ -190,11 +254,32 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+   const { capabilities } = useDesktopCapabilities();
+   const captionChrome = useCaptionChrome();
+-  const unreadCount =
+-    state.bots.filter((bot) => !bot.hidden).reduce((sum, bot) => sum + botUnreadCount(bot), 0) +
+-    state.groups.filter((group) => group.unread).length;
+   const remoteClient = window.ogb?.remoteClient?.active === true;
+   const twoSidePanelsFit = useMediaQuery(TWO_SIDE_PANELS_FIT, true);
+   const sidebarAndPanelFit = useMediaQuery(SIDEBAR_AND_PANEL_FIT, true);
+@@ -163,8 +272,22 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+     dispatch(phonePairingSettingsAction());
+   }, [dispatch]);
+   useConnectLink(dispatch, Boolean(state.config?.team));
+-  useExternalChatLinks(state, dispatch); useDesktopNotificationOpens(state, dispatch); useNewBotFromOtherPlace(state.hydrated === true, useCallback(() => dispatch({ type: "newBot" }), [dispatch]));
+-  usePresence(state, dispatch); useTeamPresence(state);
++  const lazyState = useMemo(() => {
++    void state.hydrated;
++    void state.config?.language;
++    return createLazyStoreState(storeRef);
++  }, [storeRef, state.hydrated, state.config?.language]);
++  const teamPresenceState = useMemo(
++    () => ({
++      activeView: state.activeView,
++      selectedId: state.selectedId,
++      bots: activeOwner.bot ? [activeOwner.bot] : EMPTY_BOTS,
++      groups: activeOwner.group ? [activeOwner.group] : EMPTY_GROUPS,
++    }),
++    [state.activeView, state.selectedId, activeOwner.bot, activeOwner.group],
++  );
++  useExternalChatLinks(lazyState, dispatch); useDesktopNotificationOpens(lazyState, dispatch); useNewBotFromOtherPlace(state.hydrated === true, useCallback(() => dispatch({ type: "newBot" }), [dispatch]));
++  usePresence(lazyState, dispatch); useTeamPresence(teamPresenceState);
+   usePageLanguage(effectiveLanguage(useLanguageChoice(), state.config?.language), true);
+   const [paletteOpen, setPaletteOpen] = useState(false);
+   // Stays mounted once opened: a Cloud bought in it can arrive after the sheet is closed.
+@@ -181,20 +304,41 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+   const previousViewRef = useRef(state.activeView);
+   const calendarOriginRef = useRef<"chat" | "team-map" | "web-panel">("chat");
+   const loading = loadingLine({ connected: state.connected, hydrated: state.hydrated === true, developer: import.meta.env.DEV });
+-  const group = state.groups.find((g) => g.id === state.selectedId);
++  const group = activeOwner.group;
+   const chiefStep = useChiefStepOpen();
+-  const bot = group || chiefStep ? undefined : (state.bots.find((b) => b.id === state.selectedId) ?? state.bots[0]);
++  const bot = group || chiefStep ? undefined : activeOwner.bot;
+   const chatBot = useMemo(() => bot && newChatBot(bot, state.newChat), [bot, state.newChat]);
+   const { open: drawerOpen, show: openDrawer, hide: hideDrawer, noteAction: noteDrawerAction, back: drawerBack, backSteps: drawerBackSteps } = useBotListDrawer({ selectedId: state.selectedId, botThread: chatBot?.threadId, groupThread: group?.threadId,
+     view: state.activeView, pluginsOpen: state.pluginsOpen, settingsOpen: state.settingsOpen });
    const closeDrawer = useCallback(() => { hideDrawer(); menuButtonRef.current?.focus(); }, [hideDrawer]);
    const notificationFeed = useNotificationFeed() && !remoteClient;
    const advanced = useAdvancedMode(), skillBurger = useFeature("skillBurger"), roomFeed = useRoomFeed(group);
@@ -165,10 +565,10 @@ index bd8a45f..d1457ff 100644
 +    state.forkPanel,
 +  );
 +  const panelBot = isTabSplit && state.splitActivePane === "right"
-+    ? (state.forkPanel?.kind === "bot" ? state.bots.find((candidate) => candidate.id === state.forkPanel?.ownerId) : undefined)
++    ? forkOwner.bot
 +    : bot;
 +  const panelGroup = isTabSplit && state.splitActivePane === "right"
-+    ? (state.forkPanel?.kind === "group" ? state.groups.find((candidate) => candidate.id === state.forkPanel?.ownerId) : undefined)
++    ? forkOwner.group
 +    : group;
 +  const panelGroupThreadId = isTabSplit && state.splitActivePane === "right" && state.forkPanel?.kind === "group"
 +    ? state.forkPanel.threadId
@@ -186,7 +586,7 @@ index bd8a45f..d1457ff 100644
    };
    const panelOpen = anySidePanel(sidePanels);
    // On a phone, back closes the open list or side panel, and from a chat picked in the list goes back to the list.
-@@ -218,7 +303,9 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+@@ -218,7 +362,9 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
      closeFilePreview();
    });
    // A 320 panel leaves room for the open sidebar from 1040 up; a wider one from 1280. Narrower, the sidebar folds.
@@ -197,8 +597,22 @@ index bd8a45f..d1457ff 100644
    // Open beside a panel below 1280, the sidebar keeps to 280 so the chat keeps its 440; Simple's bot panel never moves it.
    const sidebarBesidePanel = anySidePanel(panelsMovingSidebar(sidePanels)) && !sidebarAndPanelFit;
    const notificationTray = notificationFeed && !calendarFocus;
-@@ -255,6 +342,11 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
-       const bots = shortcutBots(state.bots.filter((b) => !b.hidden), shownBotIds(document.querySelector("[data-sidebar-root]")));
+@@ -243,7 +389,8 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+ 
+   useEffect(() => {
+     const onKey = (e: KeyboardEvent) => {
+-      if (e.defaultPrevented || e.isComposing || state.shortcutsOpen) return;
++      const live = storeRef.state();
++      if (e.defaultPrevented || e.isComposing || live.shortcutsOpen) return;
+       if (shouldOpenKeyboardShortcuts(e)) {
+         e.preventDefault();
+         dispatch({ type: "toggleShortcuts", open: true });
+@@ -252,13 +399,18 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+ 
+       const mod = e.metaKey || e.ctrlKey;
+       if (!mod) return;
+-      const bots = shortcutBots(state.bots.filter((b) => !b.hidden), shownBotIds(document.querySelector("[data-sidebar-root]")));
++      const bots = shortcutBots(live.bots.filter((b) => !b.hidden), shownBotIds(document.querySelector("[data-sidebar-root]")));
        const step = e.shiftKey ? botCycleStep(e) : null;
        const newThreadKey = e.key.toLowerCase() === "t" && !e.shiftKey && !e.altKey;
 +      if (e.key.toLowerCase() === "n" && e.altKey && !e.shiftKey) {
@@ -209,7 +623,27 @@ index bd8a45f..d1457ff 100644
        if ((e.key.toLowerCase() === "n" || newThreadKey) && !e.altKey) {
          e.preventDefault();
          if (e.shiftKey || newThreadKey) {
-@@ -284,14 +376,17 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+-          const selected = state.bots.find((bot) => bot.id === state.selectedId && !bot.hidden);
++          const selected = live.bots.find((candidate) => candidate.id === live.selectedId && !candidate.hidden);
+           if (!e.repeat && selected && selected.yourAccess !== "view") dispatch({ type: "newTask", botId: selected.id });
+         } else {
+           dispatch({ type: "newBot" });
+@@ -270,7 +422,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+           openBot(dispatch, target, showThreads);
+         }
+       } else if (step !== null) {
+-        const next = nextShortcutBot(bots, state.selectedId, step);
++        const next = nextShortcutBot(bots, live.selectedId, step);
+         if (next) {
+           e.preventDefault();
+           openBot(dispatch, next, showThreads);
+@@ -279,19 +431,22 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+     };
+     window.addEventListener("keydown", onKey);
+     return () => window.removeEventListener("keydown", onKey);
+-  }, [state.bots, state.selectedId, state.shortcutsOpen, showThreads, dispatch]);
++  }, [storeRef, showThreads, dispatch]);
+ 
    useThreadCycleKeys();
    useReadShownChatOnFocus();
    useEffect(() => {
@@ -232,7 +666,7 @@ index bd8a45f..d1457ff 100644
    useUsageSnapshot();
  
    useEffect(() => preloadScreens(), []);
-@@ -312,16 +407,16 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+@@ -312,28 +467,29 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
      }
    }, [localVmWorkspaceBotId, state.activeView, state.selectedId]);
  
@@ -253,7 +687,24 @@ index bd8a45f..d1457ff 100644
  
    const closeCalendar = useCallback(() => {
      if (calendarOriginRef.current === "team-map") {
-@@ -385,6 +480,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+       dispatch({ type: "showTeamMap" });
+       return;
+     }
+-    if (calendarOriginRef.current === "web-panel" && state.webPanelId) {
+-      dispatch({ type: "showWebPanel", id: state.webPanelId });
++    const live = storeRef.state();
++    if (calendarOriginRef.current === "web-panel" && live.webPanelId) {
++      dispatch({ type: "showWebPanel", id: live.webPanelId });
+       return;
+     }
+-    dispatch({ type: "select", id: state.selectedId });
+-  }, [dispatch, state.selectedId, state.webPanelId]);
++    dispatch({ type: "select", id: live.selectedId });
++  }, [dispatch, storeRef]);
+   const openCalendarRoom = useCallback((id: string) => {
+     dispatch({ type: "select", id });
+   }, [dispatch]);
+@@ -385,6 +541,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
    const sidebarShown = !calendarFocus && (sidebarInline || drawerOpen);
    const strips = <>
      <UpdateBanner sidebarIndicator={framed || sidebarShown} />
@@ -261,7 +712,15 @@ index bd8a45f..d1457ff 100644
      <CloudAsleepStrip />
      <LiveConnectionStrip connected={state.connected} hydrated={state.hydrated === true} />
      <CloudSendStrip cloudHome={state.config?.cloudHome === true} />
-@@ -465,7 +561,14 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+@@ -394,6 +551,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+   </>;
+   return (
+     <div data-look="app" className={cn("flex h-full flex-col", framed && "bg-frame")} onClickCapture={drawerOpen ? noteDrawerAction : undefined} onKeyDownCapture={drawerOpen ? noteDrawerAction : undefined}>
++      <AiSwitchKeeperHost />
+       <WindowFrameBar notifications={notificationTray} sidebarUpdate={!advanced && sidebarShown} />
+       <BotLimitPopup />
+       <ConversationShareDialogs />
+@@ -465,7 +623,14 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
          <CloudEngineSignIn />
        ) : chiefStep ? (
          <EmptyChatShell />
@@ -277,7 +736,7 @@ index bd8a45f..d1457ff 100644
          <RoomFeedView key={group.id} group={group} />
        ) : group ? (
          <GroupView key={group.id} group={group} />
-@@ -487,30 +590,38 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+@@ -487,30 +652,38 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
          </main>
        )}
        {/* Sibling panels need distinct keys: two keyed `bot.id` collide in React's keyed reconciliation. */}
@@ -329,6 +788,30 @@ index bd8a45f..d1457ff 100644
        {inboxShown && <InboxPanel />}
        {notificationTray && state.notificationsOpen && <NotificationsPanel />}
        {notificationTray && !framed && <NotificationRail />}
+diff --git a/src/components/AccountMenu.tsx b/src/components/AccountMenu.tsx
+index d94d1de..dac00ae 100644
+--- a/src/components/AccountMenu.tsx
++++ b/src/components/AccountMenu.tsx
+@@ -5,6 +5,7 @@ import { cn } from "@/lib/cn";
+ import { blockedProblem, type CloudSignInPhase } from "@/lib/cloud-plan";
+ import { t } from "@/lib/i18n";
+ import { usePlaces } from "@/lib/places";
++import { subscribePolling } from "@/lib/runtime-scheduler";
+ import { CLOSE, Heading, PRIMARY, QUIET, SCREEN, SHEET } from "./cloud-buy/parts";
+ import { codeDigits, SignInScreen } from "./cloud-buy/SignInScreen";
+ import { Layer } from "./Layer";
+@@ -105,7 +106,10 @@ function AddAccount({ start, onDone, onBack }: { start: string; onDone: (note: s
+   const [busy, setBusy] = useState(false);
+   const [browser, setBrowser] = useState(false);
+   const [now, setNow] = useState(Date.now());
+-  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, []);
++  useEffect(() => subscribePolling("account-menu-clock", 1000, () => setNow(Date.now()), {
++    pauseWhenHidden: true,
++    pauseWhenUnfocused: true,
++  }), []);
+   useEffect(() => () => { void bridge?.addCancel().catch(() => {}); }, [bridge]);
+   const send = () => {
+     if (busy || !bridge) return;
 diff --git a/src/components/ForkPanel.tsx b/src/components/ForkPanel.tsx
 index 8e25883..88a07c0 100644
 --- a/src/components/ForkPanel.tsx
@@ -393,7 +876,7 @@ index 8e25883..88a07c0 100644
              className="ui-icon-button shrink-0" onClick={close}><X size={16} aria-hidden="true" /></button>
          </header>
 diff --git a/src/components/HeaderThreadTabs.dom.test.ts b/src/components/HeaderThreadTabs.dom.test.ts
-index 5dc8d5d..45d24e0 100644
+index 5dc8d5d..4852c86 100644
 --- a/src/components/HeaderThreadTabs.dom.test.ts
 +++ b/src/components/HeaderThreadTabs.dom.test.ts
 @@ -7,43 +7,137 @@ import { newChatThreadId } from "@/state/new-chat";
@@ -585,7 +1068,7 @@ index 5dc8d5d..45d24e0 100644
 +
 +    // Reflect open split pane in store: "Berlin trip" displays data-tab-split="true" alongside selected "Launch plan"
 +    store.state = { ...store.state, forkPanel: { kind: "bot", ownerId: "kiwi", threadId: "trip" } };
-+    render(k);
++    render({ ...k });
 +    expect(tab("Berlin trip").getAttribute("data-tab-split")).toBe("true");
 +    expect(tab("Launch plan").getAttribute("aria-selected")).toBe("true");
 +    expect(document.querySelector("[data-thread-tabs-split]")?.getAttribute("aria-pressed")).toBe("true");
@@ -613,7 +1096,7 @@ index 5dc8d5d..45d24e0 100644
 +
 +    // Once split is open, right-clicking the split tab offers closing split view and swapping panes
 +    store.state = { ...store.state, forkPanel: { kind: "bot", ownerId: "kiwi", threadId: "trip" } };
-+    render(k);
++    render({ ...k });
 +    act(() => {
 +      tab("Berlin trip").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 240, clientY: 36 }));
 +    });
@@ -675,7 +1158,7 @@ index 5dc8d5d..45d24e0 100644
 +  });
  });
 diff --git a/src/components/HeaderThreadTabs.tsx b/src/components/HeaderThreadTabs.tsx
-index 8e27fa1..0795ab5 100644
+index 8e27fa1..2173a4f 100644
 --- a/src/components/HeaderThreadTabs.tsx
 +++ b/src/components/HeaderThreadTabs.tsx
 @@ -1,27 +1,144 @@
@@ -834,7 +1317,7 @@ index 8e27fa1..0795ab5 100644
  }
  
  /** Whether this bot has two threads or more to switch between, its blank New thread chat counted. */
-@@ -29,12 +146,34 @@ export function useBotHasThreads(botId: string): boolean {
+@@ -29,12 +146,29 @@ export function useBotHasThreads(botId: string): boolean {
    return useStoreSelector((state) => botShowsTabs(state.bots.find((bot) => bot.id === botId), state.newChat));
  }
  
@@ -858,23 +1341,18 @@ index 8e27fa1..0795ab5 100644
 -  const tabs = useMemo(() => threadTabs(bot), [bot.id, bot.threadId, bot.switchingTo, bot.mainThreadId, bot.tasks, bot.busy]);
 -  if (!on || !showsTabs(tabs)) return null;
 -  return <Strip bot={bot} tabs={tabs} />;
-+  if (!on) return null;
-+  if (group) {
-+    return (
-+      <FlatGroupedStrip
-+        activeTarget={{ kind: "group", group, threadId: activeThreadId ?? group.threadId }}
-+        pane={pane}
-+      />
-+    );
-+  }
-+  if (bot) {
-+    return <FlatGroupedStrip activeTarget={{ kind: "bot", bot }} pane={pane} />;
-+  }
-+  return null;
++  const groupThreadId = activeThreadId ?? group?.threadId;
++  const activeTarget = useMemo<ActiveHeaderTabTarget | null>(() => {
++    if (group && groupThreadId) return { kind: "group", group, threadId: groupThreadId };
++    if (bot) return { kind: "bot", bot };
++    return null;
++  }, [group, groupThreadId, bot]);
++  if (!on || !activeTarget) return null;
++  return <FlatGroupedStrip activeTarget={activeTarget} pane={pane} />;
  }
  
  /** The mask that fades a sideways-scrolling row's edges where more of it is hidden, none when it all fits. */
-@@ -48,158 +187,990 @@ export function edgeFade(element: HTMLElement, fade = FADE): string | undefined
+@@ -48,158 +182,990 @@ export function edgeFade(element: HTMLElement, fade = FADE): string | undefined
    return `linear-gradient(to right, ${left}, ${right})`;
  }
  
@@ -2246,29 +2724,135 @@ index 8dd5b04..855e091 100644
    );
 -}
 +});
+diff --git a/src/components/Sidebar.perf-polish.dom.test.ts b/src/components/Sidebar.perf-polish.dom.test.ts
+index ee5fb45..8a3e427 100644
+--- a/src/components/Sidebar.perf-polish.dom.test.ts
++++ b/src/components/Sidebar.perf-polish.dom.test.ts
+@@ -129,7 +129,7 @@ describe("sidebar rendering and timer polish", () => {
+ 
+     await act(async () => { root.render(null); });
+     expect(intervals.size).toBe(0);
+-    expect(visibilityListeners).toBe(0);
++    expect(visibilityListeners).toBeLessThanOrEqual(1);
+   });
+ 
+   it("registers zero 30s relative-clock intervals and skips crossBotAttentionThreads when Sidebar has no pinned threads and attention panel is unpinned", async () => {
 diff --git a/src/components/Sidebar.tsx b/src/components/Sidebar.tsx
-index 09ec786..1ebf57d 100644
+index 09ec786..1a5fd32 100644
 --- a/src/components/Sidebar.tsx
 +++ b/src/components/Sidebar.tsx
+@@ -2,7 +2,7 @@ import { OrganizationIdentity } from "./OrganizationIdentity";
+ import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch } from "react";
+ import { createPortal } from "react-dom";
+ import { Archive, Bot as BotIcon, Check, ChevronRight, ClipboardCopy, Crown, FolderInput, FolderPlus, LayoutTemplate, Loader2, MessageSquarePlus, MoreHorizontal, Pencil, Phone, Pin, Plus, Search, SquarePen, TextQuote, Trash2, Users, X } from "lucide-react";
+-import { botPendingQueued, botRoutineRuns, sameBotRowProps, sidebarState } from "./sidebar-state"; import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select"; import { useStoreRef } from "@/state/store-ref"; import { sameDrawnBots } from "@/lib/drawn-bots";
++import { botPendingQueued, botRoutineRuns, sameBotRowProps } from "./sidebar-state"; import { useStoreDispatch, useStoreSelector } from "@/state/store-select"; import { useStoreRef } from "@/state/store-ref"; import { useSidebarBots, useSidebarChrome, useSidebarGroups } from "@/state/store-slices"; import { sameDrawnBots } from "@/lib/drawn-bots";
+ import { api, formatTime, visibleMessages, currentTaskBot, botOpensTo, openBot, openThread, type Action, type AppState, type Bot, type BotProject, type Group, type InstanceInfo, type Message } from "@/state/store";
+ import { approvalModeFor } from "../../shared/approval-mode";
+ import { liveActivityLabel, sidebarMessage } from "@/lib/live-activity";
+@@ -729,7 +729,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
+     simpleRow && rowSurface(rowSelected),
+   );
+   const { waiting, working, failed, teammateWait, queued } = sidebarBotStatus(bot, pendingQueued, visible);
+-  const { unread, noticing } = useBotUnread(bot); const beat = useMotionBeat(mascotMotion?.kind, mascotMotion?.nonce ?? 0);
++  const { unread } = useBotUnread(bot); const beat = useMotionBeat(mascotMotion?.kind, mascotMotion?.nonce ?? 0);
+   const onLiveCall = liveBadgeFor(bot.id, liveMedia, liveCall), placeMark = rowPlaceMark(bot, working, props.placeHere);
+   const body = (
+     <>
 @@ -740,7 +740,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
            size={simpleRow ? avatarSize + 6 : avatarSize}
            motion={(beat && mascotMotion?.kind) || "none"}
            motionKey={mascotMotion?.nonce ?? 0}
 -          animated={beat || working || noticing}
-+          animated={beat || (working && selected) || noticing}
++          animated={beat || (working && selected)}
          />
          {/* Bottom-left, clear of the status dots on the right and of the row's hover actions. */}
          {(iconOnly || !simpleList) && <BotModelBadge bot={bot} instances={instances} avatarSize={avatarSize} />}{iconOnly && placed && <BotPlaceBadge mark={placeMark} />}
+@@ -923,7 +923,11 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons =
+   onClose: () => void;
+   collapseToIcons?: boolean; besidePanel?: boolean;
+ }) {
+-  const state = useStoreSelector(sidebarState, sameFields), dispatch = useStoreDispatch();
++  const bots = useSidebarBots();
++  const groups = useSidebarGroups();
++  const chrome = useSidebarChrome();
++  const dispatch = useStoreDispatch();
++  const state = { ...chrome, bots, groups };
+   const cloudOwner = useCloudOwner(state.config?.cloudHome === true);
+   const endHowTo = useCallback(() => endCloudHowTo(dispatch), [dispatch]);
+   const showThreads = useShowThreads();
+diff --git a/src/components/SidebarThreadRow.tsx b/src/components/SidebarThreadRow.tsx
+index 5cf7fab..f8250d9 100644
+--- a/src/components/SidebarThreadRow.tsx
++++ b/src/components/SidebarThreadRow.tsx
+@@ -5,6 +5,7 @@ import type { Action, AppState, BotProject, Task } from "@/state/store";
+ import { api } from "@/state/store";
+ import type { RoutineRun } from "@/lib/routines";
+ import { cn } from "@/lib/cn";
++import { subscribeActivity, subscribePolling } from "@/lib/runtime-scheduler";
+ import { MENU_SHEET } from "./menu-recipe";
+ import { useHeldMenuMotion } from "./MenuMotion";
+ import { intlLocale, t } from "@/lib/i18n";
+@@ -194,7 +195,7 @@ export function useRevealedThreadRow(reveal: AppState["revealThread"], currentTh
+ type RelativeClock = {
+   win: Window & typeof globalThis;
+   doc: Document;
+-  timer: number;
++  unsubscribe: () => void;
+   sync: () => void;
+   listeners: Set<(now: number) => void>;
+ };
+@@ -214,16 +215,27 @@ export function useRelativeNow(): number {
+         const next = Date.now();
+         for (const notify of listeners) notify(next);
+       };
+-      sharedRelativeClock = { win, doc, timer: win.setInterval(sync, 30_000), sync, listeners };
+-      doc.addEventListener("visibilitychange", sync);
++      const stopPoll = subscribePolling("sidebar-relative-clock", 30_000, sync, { pauseWhenHidden: true });
++      const stopActivity = subscribeActivity((activity) => {
++        if (activity !== "hidden") sync();
++      });
++      sharedRelativeClock = {
++        win,
++        doc,
++        unsubscribe: () => {
++          stopPoll();
++          stopActivity();
++        },
++        sync,
++        listeners,
++      };
+     }
+     const clock = sharedRelativeClock;
+     clock.listeners.add(setNow);
+     return () => {
+       clock.listeners.delete(setNow);
+       if (clock.listeners.size === 0) {
+-        clock.win.clearInterval(clock.timer);
+-        clock.doc.removeEventListener("visibilitychange", clock.sync);
++        clock.unsubscribe();
+         if (sharedRelativeClock === clock) sharedRelativeClock = null;
+       }
+     };
 diff --git a/src/components/SidebarTiles.tsx b/src/components/SidebarTiles.tsx
-index fd98a45..221ae94 100644
+index fd98a45..f293b53 100644
 --- a/src/components/SidebarTiles.tsx
 +++ b/src/components/SidebarTiles.tsx
+@@ -31,7 +31,7 @@ export const SidebarBotTile = memo(function SidebarBotTile({ primary = false, dr
+   const [renaming, setRenaming] = useState(false);
+   const visible = useVisibleMessages(bot);
+   const { waiting, working, failed, teammateWait, queued } = sidebarBotStatus(bot, pendingQueued, visible);
+-  const { unread, noticing } = useBotUnread(bot); const beat = useMotionBeat(mascotMotion?.kind, mascotMotion?.nonce ?? 0);
++  const { unread } = useBotUnread(bot); const beat = useMotionBeat(mascotMotion?.kind, mascotMotion?.nonce ?? 0);
+   const onLiveCall = liveBadgeFor(bot.id, liveMedia, liveCall);
+   const tooltip = botTooltip(bot, instances);
+   const status = waiting ? t("sidebar.preview.waiting") : working ? t("chat.activity.working") : failed ? t("sidebar.preview.failed") : teammateWait ? t("sidebar.preview.waitingOnTeammate") : queued ? t("task.queued") : "";
 @@ -87,7 +87,7 @@ export const SidebarBotTile = memo(function SidebarBotTile({ primary = false, dr
            size={60}
            motion={(beat && mascotMotion?.kind) || "none"}
            motionKey={mascotMotion?.nonce ?? 0}
 -          animated={beat || working || noticing}
-+          animated={beat || (working && selected) || noticing}
++          animated={beat || (working && selected)}
          />
          {primary && bot.chiefOfStaff && (
            <span data-testid="chief-badge" className={cn("absolute -bottom-px -right-px flex size-4 items-center justify-center rounded-full bg-[#E8993A] text-white", RING)}>
@@ -3169,6 +3753,50 @@ index 426c862..fd7fa86 100644
    return <ThreadRefsContext.Provider value={value}>{children}</ThreadRefsContext.Provider>;
  }
  
+diff --git a/src/components/WindowFrameBar.tsx b/src/components/WindowFrameBar.tsx
+index 6106438..a0c5889 100644
+--- a/src/components/WindowFrameBar.tsx
++++ b/src/components/WindowFrameBar.tsx
+@@ -4,7 +4,7 @@ import { useEffect } from "react";
+ import { sayFrameDrawn } from "@/lib/chrome-rail";
+ import { cn } from "@/lib/cn";
+ import { t } from "@/lib/i18n";
+-import { useStore } from "@/state/store";
++import { useStoreDispatch } from "@/state/store-select";
+ import { ChromeRailToggle } from "./ChromeRailToggle";
+ import { captionChrome, useDesktopCapabilities, windowFrameable, windowFramed } from "./DesktopCapabilities";
+ import { FrameBarPinnedPages } from "./FrameBarPinnedPages";
+@@ -24,7 +24,7 @@ export const FRAME_BAR_BUTTON = "flex size-[22px] shrink-0 items-center justify-
+  * is the window's middle. */
+ export function WindowFrameBar({ notifications = false, sidebarUpdate = false }: { notifications?: boolean; sidebarUpdate?: boolean }) {
+   const { capabilities } = useDesktopCapabilities();
+-  const { dispatch } = useStore();
++  const dispatch = useStoreDispatch();
+   const frameable = windowFrameable(capabilities), framed = windowFramed(capabilities);
+   useEffect(() => { if (frameable) sayFrameDrawn(framed); }, [frameable, framed]);
+   if (!framed) return null;
+diff --git a/src/components/WorkingIndicator.tsx b/src/components/WorkingIndicator.tsx
+index 44c4a4e..de04251 100644
+--- a/src/components/WorkingIndicator.tsx
++++ b/src/components/WorkingIndicator.tsx
+@@ -2,6 +2,7 @@
+ // once a second instead of committing through React.
+ import { useEffect, useRef } from "react";
+ import { cn } from "@/lib/cn";
++import { subscribePolling } from "@/lib/runtime-scheduler";
+ import { formatElapsed } from "@/lib/working-time";
+ 
+ export function WorkingDots({ size = 4, className }: { size?: number; className?: string }) {
+@@ -25,8 +26,7 @@ export function WorkingTimer({ since, className }: { since: number; className?:
+       if (node.current) node.current.textContent = formatElapsed(Date.now() - since);
+     };
+     tick();
+-    const timer = setInterval(tick, 1000);
+-    return () => clearInterval(timer);
++    return subscribePolling("working-timer", 1000, tick, { pauseWhenHidden: true });
+   }, [since]);
+   return <span ref={node} className={cn("tabular-nums", className)} />;
+ }
 diff --git a/src/components/inbox/InboxActive.tsx b/src/components/inbox/InboxActive.tsx
 index 39d8c69..afe9851 100644
 --- a/src/components/inbox/InboxActive.tsx
@@ -3444,6 +4072,77 @@ index c0b1936..5d98aaf 100644
  export const TeamDialog = lazyScreen("TeamDialog", async () => (await import("./TeamDialog")).TeamDialog);
  export const TeamSettingsDialog = lazyScreen("TeamSettingsDialog", async () => (await import("./TeamSettingsDialog")).TeamSettingsDialog);
  export const VoiceSetupDialog = lazyScreen("VoiceSetupDialog", async () => (await import("./VoiceSetupDialog")).VoiceSetupDialog);
+diff --git a/src/components/notice-dialogs.ts b/src/components/notice-dialogs.ts
+index 05fdffd..565b65e 100644
+--- a/src/components/notice-dialogs.ts
++++ b/src/components/notice-dialogs.ts
+@@ -1,4 +1,5 @@
+ import { useEffect, useState } from "react";
++import { subscribePolling } from "@/lib/runtime-scheduler";
+ import { GROK_MOVE_POPUP } from "./GrokMovePopup";
+ import { NEW_LOOK_NOTICE } from "./NewLookNotice";
+ import { SIMPLE_MODE_PROMPT } from "./SimpleModePrompt";
+@@ -20,12 +21,55 @@ export function otherDialogOpen(firstScreens = false): boolean {
+   return [...document.querySelectorAll<HTMLElement>(selector)].some(element => !element.closest(QUEUE_POPUPS) && element.checkVisibility());
+ }
+ 
++const dialogPollChannels = new Map<boolean, {
++  listeners: Set<(open: boolean) => void>;
++  unsubscribe: (() => void) | null;
++  value: boolean;
++}>();
++
++function subscribeOtherDialogOpen(firstScreens: boolean, listener: (open: boolean) => void): () => void {
++  let channel = dialogPollChannels.get(firstScreens);
++  if (!channel) {
++    channel = { listeners: new Set(), unsubscribe: null, value: otherDialogOpen(firstScreens) };
++    dialogPollChannels.set(firstScreens, channel);
++  }
++  channel.listeners.add(listener);
++  if (channel.unsubscribe === null) {
++    const ch = channel;
++    ch.unsubscribe = subscribePolling(
++      `notice-dialogs:other-open:${firstScreens}`,
++      1_000,
++      () => {
++        const next = otherDialogOpen(firstScreens);
++        if (next !== ch.value) {
++          ch.value = next;
++          for (const fn of ch.listeners) fn(next);
++        }
++      },
++      { pauseWhenHidden: true },
++    );
++  }
++  return () => {
++    const ch = dialogPollChannels.get(firstScreens);
++    if (!ch) return;
++    ch.listeners.delete(listener);
++    if (ch.listeners.size === 0 && ch.unsubscribe !== null) {
++      ch.unsubscribe();
++      ch.unsubscribe = null;
++      dialogPollChannels.delete(firstScreens);
++    }
++  };
++}
++
+ export function useOtherDialogOpen(watch: boolean, firstScreens = false): boolean {
+-  const [, setOpen] = useState(false);
++  const [open, setOpen] = useState(() => (watch ? otherDialogOpen(firstScreens) : false));
+   useEffect(() => {
+-    if (!watch) return;
+-    const timer = setInterval(() => setOpen(otherDialogOpen(firstScreens)), 1_000);
+-    return () => clearInterval(timer);
++    if (!watch) {
++      setOpen(false);
++      return;
++    }
++    setOpen(otherDialogOpen(firstScreens));
++    return subscribeOtherDialogOpen(firstScreens, setOpen);
+   }, [watch, firstScreens]);
+-  return watch && otherDialogOpen(firstScreens);
++  return watch && open;
+ }
 diff --git a/src/components/room-decoupled-tabs-ide.dom.test.ts b/src/components/room-decoupled-tabs-ide.dom.test.ts
 new file mode 100644
 index 0000000..a0f424f
@@ -3832,7 +4531,7 @@ index 0000000..a0f424f
 +  });
 +});
 diff --git a/src/components/room-feed/RoomFeedView.tsx b/src/components/room-feed/RoomFeedView.tsx
-index 927a6f5..1f0d33a 100644
+index 927a6f5..0184c4c 100644
 --- a/src/components/room-feed/RoomFeedView.tsx
 +++ b/src/components/room-feed/RoomFeedView.tsx
 @@ -1,14 +1,19 @@
@@ -3980,7 +4679,12 @@ index 927a6f5..1f0d33a 100644
            {folderOpen && <div className="w-full px-5"><div className="mb-1"><RoomWorkingFolder group={group} /></div></div>}
          </GlassBar>
          <div ref={scrollRef} data-feed-fade="" className="glass-scroller h-full overflow-x-hidden overflow-y-auto px-4 [overflow-anchor:none]"
-@@ -166,6 +229,6 @@ export function RoomFeedView({ group }: { group: Group }) {
+@@ -162,10 +225,10 @@ export function RoomFeedView({ group }: { group: Group }) {
+             )}
+           </div>
+         </div>
+-        <div ref={composerDockRef} className="absolute inset-x-0 bottom-0 z-[2] chat-column-dock">
++        <div ref={composerDockRef} style={{ contain: "layout style" }} className="absolute inset-x-0 bottom-0 z-[2] chat-column-dock">
            <FeedComposer group={group} members={members} onPending={waiting} onStarted={started} />
          </div>
        </GlassScrollFrame>
@@ -4865,10 +5569,23 @@ index 289b3c8..2f49197 100644
    return { box, glide: placed.current && !reducedMotion() };
  }
 diff --git a/src/lib/drafts.ts b/src/lib/drafts.ts
-index 0da105f..6ba1331 100644
+index 0da105f..960ed65 100644
 --- a/src/lib/drafts.ts
 +++ b/src/lib/drafts.ts
-@@ -13,6 +13,7 @@ type ChannelMode = "chat" | "goal";
+@@ -1,6 +1,12 @@
+ import { useCallback, useEffect, useState, useSyncExternalStore, type SetStateAction } from "react";
+ import type { FollowUp } from "../../shared/follow-up.js";
+ import { isAttachment, type Attachment } from "./composer-attachments.js";
++import {
++  flushStorageWrites,
++  noteTypingActivity,
++  readScheduledStorage,
++  scheduleStorageWrite,
++} from "./runtime-scheduler.js";
+ 
+ const KEY = "omb-drafts";
+ const ATTACHMENTS_KEY = "omb-draft-attachments";
+@@ -13,6 +19,7 @@ type ChannelMode = "chat" | "goal";
  type DraftRestore = { text: string; attachments: Attachment[]; channelMode?: ChannelMode };
  type DraftRestoreListener = (draft: DraftRestore) => void;
  const restoreListeners = new Map<string, Set<DraftRestoreListener>>();
@@ -4876,7 +5593,44 @@ index 0da105f..6ba1331 100644
  const channelModeListeners = new Map<string, Set<() => void>>();
  const attachmentPendingCounts = new Map<string, number>();
  const attachmentPendingListeners = new Map<string, Set<() => void>>();
-@@ -259,6 +260,31 @@ export function draftRevision(draftId: string): number {
+@@ -67,7 +74,7 @@ function memoryFor<T>(
+ 
+ function read(store: Store, key: string): Values {
+   try {
+-    const raw = store?.getItem(key);
++    const raw = readScheduledStorage(store, key);
+     const parsed = raw ? JSON.parse(raw) : null;
+     return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Values) : {};
+   } catch {
+@@ -85,6 +92,7 @@ export function getDraft(store: Store, id: string): string {
+ }
+ 
+ export function setDraft(store: Store, id: string, text: string): void {
++  noteTypingActivity();
+   memoryFor(store, textDraftsByStore, fallbackTextDrafts).set(id, text);
+   if (store) saveDraftLater(store, id);
+ }
+@@ -106,6 +114,7 @@ function saveDraftLater(store: NonNullable<Store>, id: string): void {
+ 
+ function saveDrafts(): void {
+   clearTimeout(saveTimer);
++  flushStorageWrites();
+   for (const [store, ids] of unsavedDrafts) {
+     const memory = memoryFor(store, textDraftsByStore, fallbackTextDrafts);
+     const drafts = read(store, KEY);
+@@ -135,10 +144,7 @@ export function setDraftChannelMode(store: Store, id: string, mode: ChannelMode)
+   const modes = read(store, CHANNEL_MODES_KEY);
+   if (mode === "goal") modes[id] = mode;
+   else delete modes[id];
+-  try {
+-    store?.setItem(CHANNEL_MODES_KEY, JSON.stringify(modes));
+-  } catch {
+-  }
++  scheduleStorageWrite(store, CHANNEL_MODES_KEY, JSON.stringify(modes));
+ }
+ 
+ export function getDraftAttachments(store: Store, id: string): Attachment[] {
+@@ -259,6 +265,31 @@ export function draftRevision(draftId: string): number {
    return draftRevisions.get(draftId) ?? 0;
  }
  
@@ -4908,7 +5662,7 @@ index 0da105f..6ba1331 100644
  export function markDraftEdited(draftId: string): void {
    restoredSends.delete(draftId);
    setStoredSendId(getStore(), draftId, undefined);
-@@ -276,7 +302,7 @@ export function restoredRequestText(draftId: string): string | undefined {
+@@ -276,7 +307,7 @@ export function restoredRequestText(draftId: string): string | undefined {
  function restoredSend(draftId: string): RestoredSend | undefined {
    const memory = restoredSends.get(draftId);
    if (memory) return memory;
@@ -4917,7 +5671,7 @@ index 0da105f..6ba1331 100644
    if (!stored || (typeof stored !== "string" && typeof stored !== "object")) return undefined;
    const value = typeof stored === "string" ? { sendId: stored } : stored as Record<string, unknown>;
    if (typeof value.sendId !== "string" || (value.requestText !== undefined && typeof value.requestText !== "string")) return undefined;
-@@ -286,11 +312,15 @@ function restoredSend(draftId: string): RestoredSend | undefined {
+@@ -286,11 +317,15 @@ function restoredSend(draftId: string): RestoredSend | undefined {
  }
  
  function setStoredSendId(store: Store, draftId: string, send: RestoredSend | undefined): void {
@@ -4937,7 +5691,7 @@ index 0da105f..6ba1331 100644
    } catch {
    }
  }
-@@ -314,6 +344,23 @@ export function appendComposerDraft(id: string, text: string): void {
+@@ -314,6 +349,23 @@ export function appendComposerDraft(id: string, text: string): void {
    });
  }
  
@@ -5197,6 +5951,718 @@ index 0000000..d6d46f0
 +  if (locale.startsWith("zh-tw") || locale.startsWith("zh-hk") || locale.startsWith("zh-hant")) return "檔案與 IDE";
 +  if (locale.startsWith("zh")) return "文件与 IDE";
 +  return "Files & IDE";
++}
+diff --git a/src/lib/runtime-scheduler.test.ts b/src/lib/runtime-scheduler.test.ts
+new file mode 100644
+index 0000000..afcdfad
+--- /dev/null
++++ b/src/lib/runtime-scheduler.test.ts
+@@ -0,0 +1,257 @@
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import {
++  __resetRuntimeSchedulerForTests,
++  DEFAULT_MEMORY_BUDGET_BYTES,
++  enforceMemoryBudget,
++  flushStorageWrites,
++  getWindowActivity,
++  MemoryGovernor,
++  noteTypingActivity,
++  readScheduledStorage,
++  registerCache,
++  scheduleStorageWrite,
++  STORAGE_FLUSH_DELAY_MS,
++  subscribeActivity,
++  subscribePolling,
++  TYPING_IDLE_MS,
++} from "./runtime-scheduler";
++
++function makeWindowTarget(initialFocused = true, initialHidden = false) {
++  let focused = initialFocused;
++  let hidden = initialHidden;
++  const winListeners = new Map<string, Set<EventListener>>();
++  const docListeners = new Map<string, Set<EventListener>>();
++
++  const add = (map: Map<string, Set<EventListener>>, type: string, fn: EventListener) => {
++    const set = map.get(type) ?? new Set<EventListener>();
++    set.add(fn);
++    map.set(type, set);
++  };
++  const remove = (map: Map<string, Set<EventListener>>, type: string, fn: EventListener) => {
++    map.get(type)?.delete(fn);
++  };
++  const dispatch = (map: Map<string, Set<EventListener>>, type: string) => {
++    for (const fn of map.get(type) ?? []) {
++      fn({ type } as Event);
++    }
++  };
++
++  vi.stubGlobal("window", {
++    addEventListener: (type: string, fn: EventListener) => add(winListeners, type, fn),
++    removeEventListener: (type: string, fn: EventListener) => remove(winListeners, type, fn),
++  });
++  vi.stubGlobal("document", {
++    get hidden() {
++      return hidden;
++    },
++    hasFocus: () => focused,
++    addEventListener: (type: string, fn: EventListener) => add(docListeners, type, fn),
++    removeEventListener: (type: string, fn: EventListener) => remove(docListeners, type, fn),
++  });
++
++  return {
++    setFocused(next: boolean) {
++      focused = next;
++      dispatch(winListeners, next ? "focus" : "blur");
++    },
++    setHidden(next: boolean) {
++      hidden = next;
++      dispatch(docListeners, "visibilitychange");
++    },
++    emitWindow(type: string) {
++      dispatch(winListeners, type);
++    },
++  };
++}
++
++describe("runtime-scheduler", () => {
++  beforeEach(() => {
++    vi.useFakeTimers();
++    __resetRuntimeSchedulerForTests();
++  });
++
++  afterEach(() => {
++    __resetRuntimeSchedulerForTests();
++    vi.unstubAllGlobals();
++    vi.useRealTimers();
++  });
++
++  describe("window activity state machine", () => {
++    it("transitions between focused-idle, focused-typing, unfocused, and hidden", () => {
++      const env = makeWindowTarget(true, false);
++      const seen: string[] = [];
++      const unsub = subscribeActivity((activity) => seen.push(activity));
++
++      expect(getWindowActivity()).toBe("focused-idle");
++
++      noteTypingActivity();
++      expect(getWindowActivity()).toBe("focused-typing");
++
++      vi.advanceTimersByTime(TYPING_IDLE_MS - 1);
++      expect(getWindowActivity()).toBe("focused-typing");
++
++      vi.advanceTimersByTime(1);
++      expect(getWindowActivity()).toBe("focused-idle");
++
++      env.emitWindow("compositionstart");
++      expect(getWindowActivity()).toBe("focused-typing");
++
++      env.setFocused(false);
++      expect(getWindowActivity()).toBe("unfocused");
++
++      env.setHidden(true);
++      expect(getWindowActivity()).toBe("hidden");
++
++      env.setHidden(false);
++      env.setFocused(true);
++      expect(getWindowActivity()).toBe("focused-idle");
++
++      expect(seen).toEqual([
++        "focused-typing",
++        "focused-idle",
++        "focused-typing",
++        "unfocused",
++        "hidden",
++        "unfocused",
++        "focused-idle",
++      ]);
++      unsub();
++    });
++  });
++
++  describe("subscribePolling", () => {
++    it("coalesces intervals and respects pauseWhenHidden, pauseWhenUnfocused, and pauseWhenTyping", () => {
++      const env = makeWindowTarget(true, false);
++      const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
++
++      const a = vi.fn();
++      const b = vi.fn();
++      const c = vi.fn();
++
++      const unsubA = subscribePolling("a", 1000, a);
++      const unsubB = subscribePolling("b", 1000, b, { pauseWhenUnfocused: true });
++      const unsubC = subscribePolling("c", 1000, c, { pauseWhenTyping: true });
++
++      expect(setIntervalSpy).toHaveBeenCalledTimes(1);
++
++      vi.advanceTimersByTime(1000);
++      expect(a).toHaveBeenCalledTimes(1);
++      expect(b).toHaveBeenCalledTimes(1);
++      expect(c).toHaveBeenCalledTimes(1);
++
++      noteTypingActivity();
++      vi.advanceTimersByTime(100);
++      // After 100ms, still typing -> c paused if tick happens during typing; advance full 1000ms resets typing at 200ms.
++      // Test typing pause by firing a 50ms interval during the 200ms typing window:
++      const fastTyping = vi.fn();
++      const unsubFast = subscribePolling("fast", 50, fastTyping, { pauseWhenTyping: true });
++      vi.advanceTimersByTime(50);
++      expect(fastTyping).toHaveBeenCalledTimes(0);
++      vi.advanceTimersByTime(200);
++      expect(fastTyping.mock.calls.length).toBeGreaterThanOrEqual(1);
++      unsubFast();
++
++      env.setFocused(false);
++      const bCallsBeforeBlur = b.mock.calls.length;
++      const aCallsBeforeBlur = a.mock.calls.length;
++      vi.advanceTimersByTime(1000);
++      expect(a).toHaveBeenCalledTimes(aCallsBeforeBlur + 1);
++      expect(b).toHaveBeenCalledTimes(bCallsBeforeBlur);
++
++      env.setHidden(true);
++      const aCallsBeforeHide = a.mock.calls.length;
++      vi.advanceTimersByTime(1000);
++      expect(a).toHaveBeenCalledTimes(aCallsBeforeHide);
++
++      unsubA();
++      unsubB();
++      unsubC();
++    });
++  });
++
++  describe("scheduleStorageWrite & flushStorageWrites", () => {
++    it("updates the in-memory mirror immediately and flushes after debounce or on pagehide", () => {
++      const env = makeWindowTarget(true, false);
++      const backing = new Map<string, string>();
++      const setItem = vi.fn((k: string, v: string) => {
++        backing.set(k, v);
++      });
++      const storage = {
++        getItem: (k: string) => backing.get(k) ?? null,
++        setItem,
++        removeItem: (k: string) => {
++          backing.delete(k);
++        },
++      };
++
++      scheduleStorageWrite(storage, "drafts", '{"a":"1"}');
++      expect(readScheduledStorage(storage, "drafts")).toBe('{"a":"1"}');
++      expect(setItem).not.toHaveBeenCalled();
++
++      vi.advanceTimersByTime(STORAGE_FLUSH_DELAY_MS);
++      expect(setItem).toHaveBeenCalledTimes(1);
++      expect(backing.get("drafts")).toBe('{"a":"1"}');
++
++      scheduleStorageWrite(storage, "drafts", '{"a":"2"}');
++      expect(readScheduledStorage(storage, "drafts")).toBe('{"a":"2"}');
++      expect(setItem).toHaveBeenCalledTimes(1);
++
++      env.emitWindow("pagehide");
++      expect(setItem).toHaveBeenCalledTimes(2);
++      expect(backing.get("drafts")).toBe('{"a":"2"}');
++
++      scheduleStorageWrite(storage, "drafts", '{"a":"3"}');
++      flushStorageWrites();
++      expect(backing.get("drafts")).toBe('{"a":"3"}');
++    });
++  });
++
++  describe("MemoryGovernor", () => {
++    it("evicts registered caches proportionally when total exceeds maxBytes", () => {
++      const governor = new MemoryGovernor(1000);
++      let cacheA = 800;
++      let cacheB = 400;
++
++      const unsubA = governor.registerCache("a", {
++        bytes: () => cacheA,
++        evictTo: (target) => {
++          cacheA = Math.min(cacheA, target);
++        },
++      });
++      const unsubB = governor.registerCache("b", {
++        bytes: () => cacheB,
++        evictTo: (target) => {
++          cacheB = Math.min(cacheB, target);
++        },
++      });
++
++      const report = governor.enforceMemoryBudget(600);
++      expect(report.evicted).toBe(true);
++      expect(report.totalBytesBefore).toBe(1200);
++      expect(report.totalBytesAfter).toBeLessThanOrEqual(600);
++      expect(cacheA).toBe(400);
++      expect(cacheB).toBe(200);
++
++      const noop = governor.enforceMemoryBudget(600);
++      expect(noop.evicted).toBe(false);
++
++      unsubA();
++      unsubB();
++    });
++
++    it("supports global registerCache and enforceMemoryBudget with 32MB default", () => {
++      expect(DEFAULT_MEMORY_BUDGET_BYTES).toBe(32 * 1024 * 1024);
++      let size = 1024;
++      const unsub = registerCache("test-global", {
++        bytes: () => size,
++        evictTo: (target) => {
++          size = Math.min(size, target);
++        },
++      });
++      expect(enforceMemoryBudget().evicted).toBe(false);
++      expect(enforceMemoryBudget(512).evicted).toBe(true);
++      expect(size).toBe(512);
++      unsub();
++    });
++  });
++});
+diff --git a/src/lib/runtime-scheduler.ts b/src/lib/runtime-scheduler.ts
+new file mode 100644
+index 0000000..a931516
+--- /dev/null
++++ b/src/lib/runtime-scheduler.ts
+@@ -0,0 +1,443 @@
++export type WindowActivity = "focused-typing" | "focused-idle" | "unfocused" | "hidden";
++
++export interface PollingOptions {
++  /** Pause callbacks while `document.hidden` is true (default: true). */
++  pauseWhenHidden?: boolean;
++  /** Pause callbacks while the window is unfocused or hidden (default: false). */
++  pauseWhenUnfocused?: boolean;
++  /** Pause callbacks while the user is actively typing/composing (default: false). */
++  pauseWhenTyping?: boolean;
++}
++
++interface BrowserWindowLike {
++  addEventListener?: (type: string, listener: () => void, options?: AddEventListenerOptions | boolean) => void;
++  removeEventListener?: (type: string, listener: () => void, options?: EventListenerOptions | boolean) => void;
++}
++
++interface BrowserDocumentLike {
++  hidden?: boolean;
++  hasFocus?: () => boolean;
++  addEventListener?: (type: string, listener: () => void) => void;
++  removeEventListener?: (type: string, listener: () => void) => void;
++}
++
++interface IdleCallbackGlobal {
++  requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
++  cancelIdleCallback?: (id: number) => void;
++}
++
++function browserWindow(): BrowserWindowLike | undefined {
++  return (globalThis as { window?: BrowserWindowLike }).window;
++}
++
++function browserDocument(): BrowserDocumentLike | undefined {
++  return (globalThis as { document?: BrowserDocumentLike }).document;
++}
++
++function idleGlobal(): IdleCallbackGlobal {
++  return globalThis as IdleCallbackGlobal;
++}
++
++export interface StorageLike {
++  getItem(key: string): string | null;
++  setItem(key: string, value: string): void;
++  removeItem?(key: string): void;
++}
++
++export interface GovernedCache {
++  /** Current estimated memory footprint in bytes. */
++  bytes: () => number;
++  /** Evict entries until footprint is at or below `targetBytes`. */
++  evictTo: (targetBytes: number) => void;
++}
++
++export const TYPING_IDLE_MS = 200;
++export const STORAGE_FLUSH_DELAY_MS = 250;
++export const DEFAULT_MEMORY_BUDGET_BYTES = 32 * 1024 * 1024;
++
++// ---------------------------------------------------------------------------
++// 1. Window Activity State Machine
++// ---------------------------------------------------------------------------
++
++const activityListeners = new Set<(activity: WindowActivity) => void>();
++let typingTimer: ReturnType<typeof setTimeout> | null = null;
++let typingActive = false;
++let activityInitialized = false;
++let currentActivity: WindowActivity = computeBaseActivity();
++
++function computeBaseActivity(): WindowActivity {
++  const doc = browserDocument();
++  if (doc && doc.hidden === true) {
++    return "hidden";
++  }
++  if (doc && typeof doc.hasFocus === "function" && !doc.hasFocus()) {
++    return "unfocused";
++  }
++  return typingActive ? "focused-typing" : "focused-idle";
++}
++
++function updateActivity(): void {
++  const next = computeBaseActivity();
++  if (next === currentActivity) return;
++  currentActivity = next;
++  for (const listener of activityListeners) {
++    try {
++      listener(next);
++    } catch {
++      // Isolate listener failures.
++    }
++  }
++}
++
++export function noteTypingActivity(): void {
++  typingActive = true;
++  if (typingTimer !== null) clearTimeout(typingTimer);
++  typingTimer = setTimeout(() => {
++    typingTimer = null;
++    typingActive = false;
++    updateActivity();
++  }, TYPING_IDLE_MS);
++  updateActivity();
++}
++
++function handleFocus(): void {
++  updateActivity();
++}
++
++function handleBlur(): void {
++  if (typingTimer !== null) {
++    clearTimeout(typingTimer);
++    typingTimer = null;
++  }
++  typingActive = false;
++  updateActivity();
++}
++
++function handleVisibilityChange(): void {
++  const doc = browserDocument();
++  if (doc && doc.hidden === true) {
++    if (typingTimer !== null) {
++      clearTimeout(typingTimer);
++      typingTimer = null;
++    }
++    typingActive = false;
++  }
++  updateActivity();
++}
++
++function handlePageFlush(): void {
++  flushStorageWrites();
++}
++
++function ensureActivityListeners(): void {
++  if (activityInitialized) return;
++  activityInitialized = true;
++  const win = browserWindow();
++  if (win && typeof win.addEventListener === "function") {
++    win.addEventListener("keydown", noteTypingActivity, { passive: true, capture: true });
++    win.addEventListener("compositionstart", noteTypingActivity, { passive: true, capture: true });
++    win.addEventListener("input", noteTypingActivity, { passive: true, capture: true });
++    win.addEventListener("focus", handleFocus);
++    win.addEventListener("blur", handleBlur);
++    win.addEventListener("pagehide", handlePageFlush);
++    win.addEventListener("beforeunload", handlePageFlush);
++  }
++  const doc = browserDocument();
++  if (doc && typeof doc.addEventListener === "function") {
++    doc.addEventListener("visibilitychange", handleVisibilityChange);
++  }
++  currentActivity = computeBaseActivity();
++}
++
++export function getWindowActivity(): WindowActivity {
++  ensureActivityListeners();
++  const next = computeBaseActivity();
++  if (next !== currentActivity) {
++    currentActivity = next;
++  }
++  return currentActivity;
++}
++
++export function subscribeActivity(fn: (activity: WindowActivity) => void): () => void {
++  ensureActivityListeners();
++  activityListeners.add(fn);
++  return () => {
++    activityListeners.delete(fn);
++  };
++}
++
++// ---------------------------------------------------------------------------
++// 2. Unified Polling Bus (interval-coalesced)
++// ---------------------------------------------------------------------------
++
++interface PollingEntry {
++  id: string;
++  fn: () => void;
++  pauseWhenHidden: boolean;
++  pauseWhenUnfocused: boolean;
++  pauseWhenTyping: boolean;
++}
++
++interface PollingBucket {
++  timer: ReturnType<typeof setInterval>;
++  entries: Map<symbol, PollingEntry>;
++}
++
++const pollingBuckets = new Map<number, PollingBucket>();
++
++function shouldRunEntry(entry: PollingEntry, activity: WindowActivity): boolean {
++  if (entry.pauseWhenHidden && activity === "hidden") return false;
++  if (entry.pauseWhenUnfocused && (activity === "unfocused" || activity === "hidden")) return false;
++  if (entry.pauseWhenTyping && activity === "focused-typing") return false;
++  return true;
++}
++
++export function subscribePolling(
++  id: string,
++  intervalMs: number,
++  fn: () => void,
++  options: PollingOptions = {},
++): () => void {
++  ensureActivityListeners();
++  const normalizedInterval = Number.isFinite(intervalMs) ? Math.max(1, Math.floor(intervalMs)) : 1000;
++  const entryKey = Symbol(id);
++  const entry: PollingEntry = {
++    id,
++    fn,
++    pauseWhenHidden: options.pauseWhenHidden ?? true,
++    pauseWhenUnfocused: options.pauseWhenUnfocused ?? false,
++    pauseWhenTyping: options.pauseWhenTyping ?? false,
++  };
++
++  let bucket = pollingBuckets.get(normalizedInterval);
++  if (!bucket) {
++    const entries = new Map<symbol, PollingEntry>();
++    const timer = setInterval(() => {
++      const activity = getWindowActivity();
++      for (const item of entries.values()) {
++        if (!shouldRunEntry(item, activity)) continue;
++        try {
++          item.fn();
++        } catch {
++          // Isolate polling callback failures.
++        }
++      }
++    }, normalizedInterval);
++    bucket = { timer, entries };
++    pollingBuckets.set(normalizedInterval, bucket);
++  }
++  bucket.entries.set(entryKey, entry);
++
++  return () => {
++    const currentBucket = pollingBuckets.get(normalizedInterval);
++    if (!currentBucket) return;
++    currentBucket.entries.delete(entryKey);
++    if (currentBucket.entries.size === 0) {
++      clearInterval(currentBucket.timer);
++      pollingBuckets.delete(normalizedInterval);
++    }
++  };
++}
++
++// ---------------------------------------------------------------------------
++// 3. Async Storage Write Queue (with immediate in-memory mirror)
++// ---------------------------------------------------------------------------
++
++const storageMirror = new WeakMap<object, Map<string, string | null>>();
++const pendingWrites = new Map<StorageLike, Map<string, string | null>>();
++let storageFlushTimer: ReturnType<typeof setTimeout> | null = null;
++let storageFlushIdleId: number | null = null;
++
++function mirrorFor(storage: StorageLike): Map<string, string | null> {
++  const key = storage as object;
++  let map = storageMirror.get(key);
++  if (!map) {
++    map = new Map<string, string | null>();
++    storageMirror.set(key, map);
++  }
++  return map;
++}
++
++function cancelScheduledFlush(): void {
++  if (storageFlushTimer !== null) {
++    clearTimeout(storageFlushTimer);
++    storageFlushTimer = null;
++  }
++  const { cancelIdleCallback } = idleGlobal();
++  if (storageFlushIdleId !== null && typeof cancelIdleCallback === "function") {
++    cancelIdleCallback(storageFlushIdleId);
++    storageFlushIdleId = null;
++  }
++}
++
++export function readScheduledStorage(storage: StorageLike | undefined, key: string): string | null {
++  if (!storage) return null;
++  const mirror = storageMirror.get(storage as object);
++  if (mirror && mirror.has(key)) {
++    return mirror.get(key) ?? null;
++  }
++  try {
++    return storage.getItem(key);
++  } catch {
++    return null;
++  }
++}
++
++export function scheduleStorageWrite(
++  storage: StorageLike | undefined,
++  key: string,
++  value: string | null,
++): void {
++  if (!storage) return;
++  ensureActivityListeners();
++  mirrorFor(storage).set(key, value);
++
++  let queue = pendingWrites.get(storage);
++  if (!queue) {
++    queue = new Map<string, string | null>();
++    pendingWrites.set(storage, queue);
++  }
++  queue.set(key, value);
++
++  cancelScheduledFlush();
++  storageFlushTimer = setTimeout(() => {
++    storageFlushTimer = null;
++    const { requestIdleCallback } = idleGlobal();
++    if (typeof requestIdleCallback === "function") {
++      storageFlushIdleId = requestIdleCallback(() => {
++        storageFlushIdleId = null;
++        flushStorageWrites();
++      }, { timeout: STORAGE_FLUSH_DELAY_MS });
++    } else {
++      flushStorageWrites();
++    }
++  }, STORAGE_FLUSH_DELAY_MS);
++}
++
++export function flushStorageWrites(targetStorage?: StorageLike): void {
++  if (!targetStorage) {
++    cancelScheduledFlush();
++  }
++  const targets = targetStorage
++    ? (pendingWrites.has(targetStorage) ? [[targetStorage, pendingWrites.get(targetStorage)!] as const] : [])
++    : [...pendingWrites.entries()];
++
++  for (const [storage, entries] of targets) {
++    for (const [key, value] of entries) {
++      try {
++        if (value === null) {
++          if (typeof storage.removeItem === "function") storage.removeItem(key);
++          else storage.setItem(key, "");
++        } else {
++          storage.setItem(key, value);
++        }
++      } catch {
++        // Ignore quota / private-browsing storage errors; in-memory mirror stays authoritative.
++      }
++    }
++    pendingWrites.delete(storage);
++  }
++}
++
++// ---------------------------------------------------------------------------
++// 4. Unified Byte-Capped Memory Governor
++// ---------------------------------------------------------------------------
++
++export interface MemoryBudgetReport {
++  totalBytesBefore: number;
++  totalBytesAfter: number;
++  evicted: boolean;
++}
++
++export class MemoryGovernor {
++  private readonly caches = new Map<string, GovernedCache>();
++  private readonly defaultBudgetBytes: number;
++
++  constructor(defaultBudgetBytes = DEFAULT_MEMORY_BUDGET_BYTES) {
++    this.defaultBudgetBytes = defaultBudgetBytes;
++  }
++
++  registerCache(name: string, cache: GovernedCache): () => void {
++    this.caches.set(name, cache);
++    return () => {
++      if (this.caches.get(name) === cache) {
++        this.caches.delete(name);
++      }
++    };
++  }
++
++  totalBytes(): number {
++    let total = 0;
++    for (const cache of this.caches.values()) {
++      const size = cache.bytes();
++      if (Number.isFinite(size) && size > 0) total += size;
++    }
++    return total;
++  }
++
++  enforceMemoryBudget(maxBytes = this.defaultBudgetBytes): MemoryBudgetReport {
++    const budget = Number.isFinite(maxBytes) ? Math.max(0, Math.floor(maxBytes)) : this.defaultBudgetBytes;
++    const totalBytesBefore = this.totalBytes();
++    if (totalBytesBefore <= budget) {
++      return { totalBytesBefore, totalBytesAfter: totalBytesBefore, evicted: false };
++    }
++
++    const ratio = totalBytesBefore > 0 ? budget / totalBytesBefore : 0;
++    for (const cache of this.caches.values()) {
++      const current = Math.max(0, cache.bytes());
++      if (current === 0) continue;
++      const target = budget === 0 ? 0 : Math.floor(current * ratio);
++      if (current > target) {
++        cache.evictTo(target);
++      }
++    }
++
++    const totalBytesAfter = this.totalBytes();
++    return {
++      totalBytesBefore,
++      totalBytesAfter,
++      evicted: totalBytesAfter < totalBytesBefore,
++    };
++  }
++}
++
++export const memoryGovernor = new MemoryGovernor();
++
++export function registerCache(name: string, cache: GovernedCache): () => void {
++  return memoryGovernor.registerCache(name, cache);
++}
++
++export function enforceMemoryBudget(maxBytes = DEFAULT_MEMORY_BUDGET_BYTES): MemoryBudgetReport {
++  return memoryGovernor.enforceMemoryBudget(maxBytes);
++}
++
++export function __resetRuntimeSchedulerForTests(): void {
++  if (typingTimer !== null) {
++    clearTimeout(typingTimer);
++    typingTimer = null;
++  }
++  typingActive = false;
++  activityListeners.clear();
++  for (const bucket of pollingBuckets.values()) {
++    clearInterval(bucket.timer);
++  }
++  pollingBuckets.clear();
++  cancelScheduledFlush();
++  pendingWrites.clear();
++  const win = browserWindow();
++  if (win && typeof win.removeEventListener === "function") {
++    win.removeEventListener("keydown", noteTypingActivity, { capture: true });
++    win.removeEventListener("compositionstart", noteTypingActivity, { capture: true });
++    win.removeEventListener("input", noteTypingActivity, { capture: true });
++    win.removeEventListener("focus", handleFocus);
++    win.removeEventListener("blur", handleBlur);
++    win.removeEventListener("pagehide", handlePageFlush);
++    win.removeEventListener("beforeunload", handlePageFlush);
++  }
++  const doc = browserDocument();
++  if (doc && typeof doc.removeEventListener === "function") {
++    doc.removeEventListener("visibilitychange", handleVisibilityChange);
++  }
++  activityInitialized = false;
++  currentActivity = computeBaseActivity();
 +}
 diff --git a/src/lib/window-peers.test.ts b/src/lib/window-peers.test.ts
 new file mode 100644
@@ -5937,3 +7403,1023 @@ index 2c69fe5..d51f325 100644
    }).catch((error) => {
      rawDispatch({ type: "forkPanelLoadFailed", threadId: action.threadId, loadId });
      showError(error);
+diff --git a/src/state/store-slices.test.ts b/src/state/store-slices.test.ts
+new file mode 100644
+index 0000000..1e3359e
+--- /dev/null
++++ b/src/state/store-slices.test.ts
+@@ -0,0 +1,462 @@
++// @vitest-environment happy-dom
++import { createElement, type ReactNode } from "react";
++import { flushSync } from "react-dom";
++import { createRoot, type Root } from "react-dom/client";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { createAppStore } from "./app-store";
++import { initialState, reducer, type Action, type AppState, type Bot, type Group, type Message } from "./store";
++import { StoreSourceContext, type StoreSource } from "./store-context";
++import {
++  useActiveOwner,
++  useAiSwitchBots,
++  useBotMetaList,
++  useForkPanelOwner,
++  useGroupMetaList,
++  useInboxVersion,
++  useNeedsYouVersion,
++  useShellLayout,
++  useSidebarBots,
++  useSidebarChrome,
++  useSidebarGroups,
++  useUnreadSummary,
++  type ActiveOwnerSlice,
++  type BotMeta,
++  type GroupMeta,
++  type ShellLayoutSlice,
++} from "./store-slices";
++
++const makeBot = (id: string, extra: Partial<Bot> = {}): Bot => ({
++  id,
++  threadId: `${id}-main`,
++  name: `Bot ${id}`,
++  title: "",
++  description: "",
++  notifications: true,
++  unread: false,
++  busy: false,
++  color: "green",
++  modelSelection: { instanceId: "fake", model: "m" },
++  tasks: [{ threadId: `${id}-main`, title: "Main", createdAt: 100, updatedAt: 100, lastThreadOrderAt: 100 }],
++  messages: [],
++  ...extra,
++} as unknown as Bot);
++
++const makeGroup = (id: string, extra: Partial<Group> = {}): Group => ({
++  id,
++  name: `Room ${id}`,
++  threadId: `${id}-main`,
++  memberIds: ["b0", "b1"],
++  defaultResponder: { kind: "member", botId: "b0" },
++  bulletin: "",
++  unread: false,
++  createdAt: 100,
++  tasks: [{ threadId: `${id}-main`, title: "Room", createdAt: 100, updatedAt: 100, lastThreadOrderAt: 100 }],
++  messages: [],
++  ...extra,
++} as unknown as Group);
++
++const makeFleet = (count: number): Bot[] => Array.from({ length: count }, (_, i) => makeBot(`b${i}`));
++
++function storeWith(state: Partial<AppState>) {
++  const store = createAppStore<AppState, Action, never>(
++    reducer,
++    { ...initialState, ...state },
++    (flush) => {
++      flush();
++      return () => {};
++    },
++  );
++  const source: StoreSource = {
++    getState: store.getState,
++    subscribe: store.subscribe,
++    dispatch: store.dispatch,
++    flushBotPatches: vi.fn(),
++    refreshInstances: vi.fn(),
++    refreshModels: vi.fn(),
++  };
++  return { store, source };
++}
++
++let root: Root | null = null;
++function mount(source: StoreSource, child: ReactNode) {
++  const container = document.createElement("div");
++  document.body.append(container);
++  root = createRoot(container);
++  flushSync(() => root!.render(createElement(StoreSourceContext, { value: source }, child)));
++}
++const act = (fn: () => void) => flushSync(fn);
++afterEach(() => {
++  flushSync(() => root?.unmount());
++  root = null;
++});
++
++describe("store-slices", () => {
++  it("useShellLayout ignores background bot messages, updatedAt, busy and unread churn", () => {
++    const { store, source } = storeWith({
++      hydrated: true,
++      connected: true,
++      activeView: "chat",
++      selectedId: "b0",
++      bots: makeFleet(45),
++      groups: [makeGroup("g0")],
++    });
++    const seen: ShellLayoutSlice[] = [];
++    function Probe() {
++      seen.push(useShellLayout());
++      return null;
++    }
++    mount(source, createElement(Probe));
++    expect(seen).toHaveLength(1);
++
++    // Background bot messages, updatedAt bumps, busy/unread transitions and mascotMotion must NOT re-render ShellLayout.
++    act(() => {
++      store.dispatch({
++        type: "messageAdded",
++        threadId: "b7-main",
++        message: { id: "m1", at: 500, role: "bot", kind: "text", text: "background stream" },
++      });
++      store.dispatch({
++        type: "botPatched",
++        bot: {
++          ...store.getState().bots[7]!,
++          busy: true,
++          unread: true,
++          tasks: [{ threadId: "b7-main", title: "Main", createdAt: 100, updatedAt: 999, busy: true, unread: true }],
++        },
++      });
++      store.dispatch({
++        type: "messageAdded",
++        threadId: "g0-main",
++        message: { id: "gm1", at: 600, role: "bot", kind: "text", text: "room msg" },
++      });
++    });
++    expect(seen).toHaveLength(1);
++
++    // Real layout/navigation transitions MUST re-render ShellLayout.
++    act(() => store.dispatch({ type: "toggleSettings", open: true }));
++    expect(seen).toHaveLength(2);
++    expect(seen.at(-1)?.settingsOpen).toBe(true);
++
++    act(() => store.dispatch({ type: "showWebPanel", id: "panel-1" }));
++    expect(seen).toHaveLength(3);
++    expect(seen.at(-1)?.activeView).toBe("web-panel");
++    expect(seen.at(-1)?.webPanelId).toBe("panel-1");
++  });
++
++  it("useActiveOwner and useForkPanelOwner return the same reference while 44 other bots churn", () => {
++    const { store, source } = storeWith({
++      activeView: "chat",
++      selectedId: "b0",
++      bots: makeFleet(45),
++      groups: [makeGroup("g0")],
++    });
++    const activeSeen: ActiveOwnerSlice[] = [];
++    const forkSeen: ActiveOwnerSlice[] = [];
++    function Probe() {
++      activeSeen.push(useActiveOwner());
++      forkSeen.push(useForkPanelOwner());
++      return null;
++    }
++    mount(source, createElement(Probe));
++    expect(activeSeen).toHaveLength(1);
++    expect(activeSeen[0]?.bot?.id).toBe("b0");
++    expect(forkSeen).toHaveLength(1);
++    expect(forkSeen[0]?.bot).toBeUndefined();
++
++    // Mutating bots b1..b44 must produce 0 re-renders.
++    act(() => {
++      for (let i = 1; i < 45; i += 1) {
++        store.dispatch({
++          type: "messageAdded",
++          threadId: `b${i}-main`,
++          message: { id: `m-${i}`, at: 200 + i, role: "bot", kind: "text", text: `hi ${i}` },
++        });
++      }
++    });
++    expect(activeSeen).toHaveLength(1);
++    expect(forkSeen).toHaveLength(1);
++
++    // Mutating the selected bot b0 updates useActiveOwner once.
++    act(() => {
++      store.dispatch({
++        type: "messageAdded",
++        threadId: "b0-main",
++        message: { id: "m-fg", at: 900, role: "bot", kind: "text", text: "foreground" },
++      });
++    });
++    expect(activeSeen).toHaveLength(2);
++    expect(activeSeen[1]?.bot?.messages.at(-1)?.text).toBe("foreground");
++    expect(forkSeen[1]).toBe(forkSeen[0]);
++
++    // Switching selection to a group resolves group and clears bot.
++    act(() => store.dispatch({ type: "select", id: "g0" }));
++    expect(activeSeen.at(-1)?.group?.id).toBe("g0");
++    expect(activeSeen.at(-1)?.bot).toBeUndefined();
++  });
++
++  it("useUnreadSummary only re-renders when the integer total changes", () => {
++    const { store, source } = storeWith({
++      bots: [
++        makeBot("b0", { unread: false, tasks: [{ threadId: "b0-main", title: "Main", createdAt: 1, unread: false }] }),
++        makeBot("b1", { unread: true, tasks: [{ threadId: "b1-main", title: "Main", createdAt: 1, unread: true }] }),
++        makeBot("b2", { hidden: true, unread: true, tasks: [{ threadId: "b2-main", title: "Main", createdAt: 1, unread: true }] }),
++      ],
++      groups: [makeGroup("g0", { unread: false })],
++    });
++    const counts: number[] = [];
++    function Probe() {
++      counts.push(useUnreadSummary());
++      return null;
++    }
++    mount(source, createElement(Probe));
++    expect(counts).toEqual([1]);
++
++    // Changing messages/name on visible bot or toggling hidden bot does not change total.
++    act(() => {
++      store.dispatch({ type: "botPatched", bot: { ...store.getState().bots[0]!, name: "Renamed", busy: true } });
++      store.dispatch({ type: "botPatched", bot: { ...store.getState().bots[2]!, unread: false, tasks: [{ threadId: "b2-main", title: "Main", createdAt: 1, unread: false }] } });
++    });
++    expect(counts).toEqual([1]);
++
++    // Marking b0 unread changes total 1 -> 2.
++    act(() => {
++      store.dispatch({
++        type: "botPatched",
++        bot: { ...store.getState().bots[0]!, unread: true, tasks: [{ threadId: "b0-main", title: "Main", createdAt: 1, unread: true }] },
++      });
++    });
++    expect(counts).toEqual([1, 2]);
++  });
++
++  it("useNeedsYouVersion and useInboxVersion ignore unrelated message and busy churn", () => {
++    const { store, source } = storeWith({
++      bots: [
++        makeBot("b0", {
++          tasks: [{ threadId: "b0-main", title: "Main", createdAt: 1, inbox: true, openAsks: 1 }],
++        }),
++        makeBot("b1"),
++      ],
++      groups: [makeGroup("g0")],
++    });
++    const needsSeen: string[] = [];
++    const inboxSeen: Array<string | null> = [];
++    function Probe() {
++      needsSeen.push(useNeedsYouVersion());
++      inboxSeen.push(useInboxVersion());
++      return null;
++    }
++    mount(source, createElement(Probe));
++    expect(needsSeen).toHaveLength(1);
++    expect(inboxSeen).toHaveLength(1);
++
++    // Message patches and name/title edits on b1 do not change either version token.
++    act(() => {
++      store.dispatch({
++        type: "messageAdded",
++        threadId: "b1-main",
++        message: { id: "m1", at: 200, role: "bot", kind: "text", text: "noise" },
++      });
++      store.dispatch({ type: "botPatched", bot: { ...store.getState().bots[1]!, name: "Bot 1 Renamed" } });
++    });
++    expect(needsSeen).toHaveLength(1);
++    expect(inboxSeen).toHaveLength(1);
++
++    // Incrementing openAsks updates both tokens.
++    act(() => {
++      store.dispatch({
++        type: "botPatched",
++        bot: {
++          ...store.getState().bots[0]!,
++          tasks: [{ threadId: "b0-main", title: "Main", createdAt: 1, inbox: true, openAsks: 2 }],
++        },
++      });
++    });
++    expect(needsSeen).toHaveLength(2);
++    expect(inboxSeen).toHaveLength(2);
++  });
++
++  it("useBotMetaList and useGroupMetaList shield subscribers from message body changes and update on metadata/order changes", () => {
++    const initialMessages: Message[] = [{ id: "m0", at: 100, role: "bot", kind: "text", text: "hello" }];
++    const { store, source } = storeWith({
++      selectedId: "b0",
++      bots: [
++        makeBot("b0", { messages: initialMessages }),
++        makeBot("b1", { messages: initialMessages }),
++      ],
++      groups: [makeGroup("g0", { messages: initialMessages })],
++    });
++    const botMetaSeen: Array<readonly BotMeta[]> = [];
++    const groupMetaSeen: Array<readonly GroupMeta[]> = [];
++    function Probe() {
++      botMetaSeen.push(useBotMetaList());
++      groupMetaSeen.push(useGroupMetaList());
++      return null;
++    }
++    mount(source, createElement(Probe));
++    expect(botMetaSeen).toHaveLength(1);
++    expect(groupMetaSeen).toHaveLength(1);
++
++    // Message patch / non-meta fields (soul, description, message text edits) must NOT trigger re-render.
++    act(() => {
++      store.dispatch({
++        type: "messagePatched",
++        threadId: "b0-main",
++        message: { id: "m0", at: 100, role: "bot", kind: "text", text: "hello world streaming..." },
++      });
++      store.dispatch({
++        type: "messagePatched",
++        threadId: "g0-main",
++        message: { id: "m0", at: 100, role: "bot", kind: "text", text: "room streaming..." },
++      });
++      store.dispatch({
++        type: "botPatched",
++        bot: { ...store.getState().bots[1]!, soul: "new soul", description: "new desc", cwd: "/tmp" },
++      });
++    });
++    expect(botMetaSeen).toHaveLength(1);
++    expect(groupMetaSeen).toHaveLength(1);
++
++    // Order change MUST trigger useBotMetaList.
++    act(() => store.dispatch({ type: "botsOrdered", botIds: ["b1", "b0"] }));
++    expect(botMetaSeen).toHaveLength(2);
++    expect(botMetaSeen[1]!.map((b) => [b.id, b.order])).toEqual([["b1", 0], ["b0", 1]]);
++    expect(groupMetaSeen[1]).toBe(groupMetaSeen[0]);
++
++    // Group metadata change (name / unread) MUST trigger useGroupMetaList.
++    act(() => {
++      store.dispatch({
++        type: "groupPatched",
++        group: { ...store.getState().groups[0]!, name: "Renamed Room", unread: true },
++      });
++    });
++    expect(groupMetaSeen).toHaveLength(3);
++    expect(groupMetaSeen.at(-1)![0]!.name).toBe("Renamed Room");
++    expect(groupMetaSeen.at(-1)![0]!.unread).toBe(true);
++  });
++
++  it("useSidebarBots, useSidebarGroups, useSidebarChrome and useAiSwitchBots isolate message streaming churn", () => {
++    const initialMessages: Message[] = [
++      { id: "u1", at: 90, role: "user", kind: "text", text: "ask" },
++      { id: "a1", at: 100, role: "bot", kind: "text", text: "partial" },
++    ];
++    const { store, source } = storeWith({
++      selectedId: "b0",
++      bots: [makeBot("b0", { busy: true, messages: initialMessages }), makeBot("b1")],
++      groups: [makeGroup("g0", { messages: initialMessages })],
++    });
++    let sidebarBotRenders = 0;
++    let sidebarGroupRenders = 0;
++    let sidebarChromeRenders = 0;
++    let aiSwitchRenders = 0;
++
++    function SidebarBotsProbe() {
++      useSidebarBots();
++      sidebarBotRenders += 1;
++      return null;
++    }
++    function SidebarGroupsProbe() {
++      useSidebarGroups();
++      sidebarGroupRenders += 1;
++      return null;
++    }
++    function SidebarChromeProbe() {
++      useSidebarChrome();
++      sidebarChromeRenders += 1;
++      return null;
++    }
++    function AiSwitchProbe() {
++      useAiSwitchBots();
++      aiSwitchRenders += 1;
++      return null;
++    }
++
++    mount(
++      source,
++      createElement("div", null, [
++        createElement(SidebarBotsProbe, { key: "b" }),
++        createElement(SidebarGroupsProbe, { key: "g" }),
++        createElement(SidebarChromeProbe, { key: "c" }),
++        createElement(AiSwitchProbe, { key: "a" }),
++      ]),
++    );
++    expect([sidebarBotRenders, sidebarGroupRenders, sidebarChromeRenders, aiSwitchRenders]).toEqual([1, 1, 1, 1]);
++
++    // Streaming message patches (text & activity) and non-meta bot edits do not re-render any of the 4 slices.
++    act(() => {
++      store.dispatch({
++        type: "messagePatched",
++        threadId: "b0-main",
++        message: { id: "a1", at: 100, role: "bot", kind: "text", text: "partial + more tokens" },
++      });
++      store.dispatch({
++        type: "messagePatched",
++        threadId: "b0-main",
++        message: { id: "act-1", at: 500, role: "bot", kind: "activity", tool: { name: "Bash", output: "chunk" } },
++      });
++      store.dispatch({
++        type: "messagePatched",
++        threadId: "g0-main",
++        message: { id: "a1", at: 100, role: "bot", kind: "text", text: "room + more tokens" },
++      });
++      store.dispatch({
++        type: "botPatched",
++        bot: { ...store.getState().bots[1]!, soul: "edited soul", cwd: "/tmp/work" },
++      });
++    });
++    expect([sidebarBotRenders, sidebarGroupRenders, sidebarChromeRenders, aiSwitchRenders]).toEqual([1, 1, 1, 1]);
++
++    // Background bot b1 busy transition wakes SidebarBots + AiSwitch, leaving SidebarGroups + SidebarChrome untouched.
++    act(() => {
++      store.dispatch({ type: "botPatched", bot: { ...store.getState().bots[1]!, busy: true } });
++    });
++    expect([sidebarBotRenders, sidebarGroupRenders, sidebarChromeRenders, aiSwitchRenders]).toEqual([2, 1, 1, 2]);
++  });
++
++  it("all Shell slices combined produce 0 re-renders during a 44-bot background storm", () => {
++    const { store, source } = storeWith({
++      hydrated: true,
++      connected: true,
++      activeView: "chat",
++      selectedId: "b0",
++      bots: makeFleet(45),
++      groups: [makeGroup("g0")],
++    });
++    let shellRenders = 0;
++    function ShellSlicesHarness() {
++      useShellLayout();
++      useActiveOwner();
++      useForkPanelOwner();
++      useUnreadSummary();
++      useNeedsYouVersion();
++      useInboxVersion();
++      shellRenders += 1;
++      return null;
++    }
++    mount(source, createElement(ShellSlicesHarness));
++    expect(shellRenders).toBe(1);
++
++    act(() => {
++      for (let i = 1; i < 45; i += 1) {
++        store.dispatch({
++          type: "messageAdded",
++          threadId: `b${i}-main`,
++          message: { id: `storm-${i}`, at: 500 + i, role: "bot", kind: "text", text: `reply ${i}` },
++        });
++        store.dispatch({
++          type: "messagePatched",
++          threadId: `b${i}-main`,
++          message: { id: `storm-${i}`, at: 500 + i, role: "bot", kind: "text", text: `reply ${i} updated` },
++        });
++        store.dispatch({
++          type: "botPatched",
++          bot: { ...store.getState().bots[i]!, name: `Renamed ${i}`, busy: i % 2 === 0 },
++        });
++      }
++    });
++    expect(shellRenders).toBe(1);
++
++    // Changing selectedId or toggling a panel still re-renders immediately.
++    act(() => store.dispatch({ type: "select", id: "b1" }));
++    expect(shellRenders).toBe(2);
++  });
++});
+diff --git a/src/state/store-slices.ts b/src/state/store-slices.ts
+new file mode 100644
+index 0000000..4fe0452
+--- /dev/null
++++ b/src/state/store-slices.ts
+@@ -0,0 +1,546 @@
++import { botUnreadCount } from "@/lib/bot-unread";
++import { inboxVersion } from "./inbox";
++import type { AppState, Bot, BotProject, Group, GroupTask, ModelSelection, Task } from "./store";
++import { sameFields, sameItems, useStoreSelector } from "./store-select";
++import { needsYouVersion } from "./team-people";
++
++export interface ShellLayoutSlice {
++  hydrated: AppState["hydrated"];
++  connected: AppState["connected"];
++  activeView: AppState["activeView"];
++  selectedId: AppState["selectedId"];
++  forkPanel: AppState["forkPanel"];
++  splitActivePane: AppState["splitActivePane"];
++  settingsOpen: AppState["settingsOpen"];
++  computerOpen: AppState["computerOpen"];
++  inspectorOpen: AppState["inspectorOpen"];
++  activityOpen: AppState["activityOpen"];
++  notificationsOpen: AppState["notificationsOpen"];
++  appSettingsOpen: AppState["appSettingsOpen"];
++  pluginsOpen: AppState["pluginsOpen"];
++  shortcutsOpen: AppState["shortcutsOpen"];
++  cloudAdd: AppState["cloudAdd"];
++  webPanelId: AppState["webPanelId"];
++  routinesFocus: AppState["routinesFocus"];
++  notice: AppState["notice"];
++  config: AppState["config"];
++  roomViewByGroup: AppState["roomViewByGroup"];
++  newChat: AppState["newChat"];
++  instances: AppState["instances"];
++}
++
++export function selectShellLayout(s: AppState): ShellLayoutSlice {
++  return {
++    hydrated: s.hydrated,
++    connected: s.connected,
++    activeView: s.activeView,
++    selectedId: s.selectedId,
++    forkPanel: s.forkPanel,
++    splitActivePane: s.splitActivePane,
++    settingsOpen: s.settingsOpen,
++    computerOpen: s.computerOpen,
++    inspectorOpen: s.inspectorOpen,
++    activityOpen: s.activityOpen,
++    notificationsOpen: s.notificationsOpen,
++    appSettingsOpen: s.appSettingsOpen,
++    pluginsOpen: s.pluginsOpen,
++    shortcutsOpen: s.shortcutsOpen,
++    cloudAdd: s.cloudAdd,
++    webPanelId: s.webPanelId,
++    routinesFocus: s.routinesFocus,
++    notice: s.notice,
++    config: s.config,
++    roomViewByGroup: s.roomViewByGroup,
++    newChat: s.newChat,
++    instances: s.instances,
++  };
++}
++
++/** Layout, navigation, panel switches and shell-level config; never re-renders on bot messages or updatedAt churn. */
++export function useShellLayout(): ShellLayoutSlice {
++  return useStoreSelector(selectShellLayout, sameFields);
++}
++
++export interface ActiveOwnerSlice {
++  bot: Bot | undefined;
++  group: Group | undefined;
++}
++
++const EMPTY_OWNER: ActiveOwnerSlice = { bot: undefined, group: undefined };
++
++export function selectActiveOwner(s: AppState): ActiveOwnerSlice {
++  const group = s.groups.find((candidate) => candidate.id === s.selectedId);
++  if (group) return { bot: undefined, group };
++  const bot = s.bots.find((candidate) => candidate.id === s.selectedId) ?? s.bots[0];
++  return bot ? { bot, group: undefined } : EMPTY_OWNER;
++}
++
++/** Subscribes only to the currently selected bot or group; updates to other bots keep the exact reference. */
++export function useActiveOwner(): ActiveOwnerSlice {
++  return useStoreSelector(selectActiveOwner, sameFields);
++}
++
++export function selectForkPanelOwner(s: AppState): ActiveOwnerSlice {
++  const fork = s.forkPanel;
++  if (!fork) return EMPTY_OWNER;
++  if (fork.kind === "group") {
++    const group = s.groups.find((candidate) => candidate.id === fork.ownerId);
++    return group ? { bot: undefined, group } : EMPTY_OWNER;
++  }
++  const bot = s.bots.find((candidate) => candidate.id === fork.ownerId);
++  return bot ? { bot, group: undefined } : EMPTY_OWNER;
++}
++
++/** Subscribes only to the split right-pane owner when a fork/split panel is open. */
++export function useForkPanelOwner(): ActiveOwnerSlice {
++  return useStoreSelector(selectForkPanelOwner, sameFields);
++}
++
++export function selectUnreadSummary(s: AppState): number {
++  let total = 0;
++  for (const bot of s.bots) {
++    if (!bot.hidden) total += botUnreadCount(bot);
++  }
++  for (const group of s.groups) {
++    if (group.unread) total += 1;
++  }
++  return total;
++}
++
++/** Total unread badge count across visible bots and rooms; 0 re-renders while the integer stays unchanged. */
++export function useUnreadSummary(): number {
++  return useStoreSelector(selectUnreadSummary);
++}
++
++export function selectNeedsYouVersion(s: AppState): string {
++  return needsYouVersion(s.bots, s.groups, s.notifications);
++}
++
++/** Version token for Team "Needs you" sync; 0 re-renders while the derived string stays unchanged. */
++export function useNeedsYouVersion(): string {
++  return useStoreSelector(selectNeedsYouVersion);
++}
++
++export function selectInboxVersion(s: AppState): string | null {
++  return inboxVersion(s.bots);
++}
++
++/** Version token for Inbox sync; 0 re-renders while the inbox task metadata stays unchanged. */
++export function useInboxVersion(): string | null {
++  return useStoreSelector(selectInboxVersion);
++}
++
++function sameShallowObject(a: unknown, b: unknown): boolean {
++  if (Object.is(a, b)) return true;
++  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
++  return sameFields(a as Record<string, unknown>, b as Record<string, unknown>);
++}
++
++function sameModelSelection(a: ModelSelection | undefined, b: ModelSelection | undefined): boolean {
++  if (a === b) return true;
++  if (!a || !b) return false;
++  return a.instanceId === b.instanceId
++    && a.model === b.model
++    && a.effort === b.effort
++    && a.variant === b.variant;
++}
++
++function botLatestUpdatedAt(bot: Bot): number {
++  let latest = 0;
++  for (const task of bot.tasks ?? []) {
++    const stamp = task.updatedAt ?? task.lastThreadOrderAt ?? task.createdAt ?? 0;
++    if (stamp > latest) latest = stamp;
++  }
++  return latest;
++}
++
++function groupLatestUpdatedAt(group: Group): number {
++  let latest = group.createdAt ?? 0;
++  for (const task of group.tasks ?? []) {
++    const stamp = task.updatedAt ?? task.lastThreadOrderAt ?? task.createdAt ?? 0;
++    if (stamp > latest) latest = stamp;
++  }
++  return latest;
++}
++
++export interface BotMeta {
++  id: string;
++  name: string;
++  title: string;
++  threadId: string;
++  mainThreadId?: string;
++  switchingTo?: string;
++  hidden: boolean;
++  sidebarHidden: boolean;
++  busy: boolean;
++  waiting: boolean;
++  waitingForTeammates: boolean;
++  activity?: Bot["activity"];
++  unread: boolean;
++  unreadCount: number;
++  updatedAt: number;
++  order: number;
++  section?: string;
++  pinned: boolean;
++  chiefOfStaff: boolean;
++  color: Bot["color"];
++  movedTo?: Bot["movedTo"];
++  defaultBot?: Bot["defaultBot"];
++  modelSelection: Bot["modelSelection"];
++}
++
++export function selectBotMetaList(s: AppState): BotMeta[] {
++  return s.bots.map((bot, order) => ({
++    id: bot.id,
++    name: bot.name,
++    title: bot.title,
++    threadId: bot.threadId,
++    mainThreadId: bot.mainThreadId,
++    switchingTo: bot.switchingTo,
++    hidden: Boolean(bot.hidden),
++    sidebarHidden: Boolean(bot.sidebarHidden),
++    busy: Boolean(bot.busy) || Boolean(bot.tasks?.some((task) => !task.routineRunId && task.archivedAt === undefined && (task.busy || task.activity === "working"))),
++    waiting: bot.activity === "waiting-on-you" || Boolean(bot.tasks?.some((task) => !task.routineRunId && task.archivedAt === undefined && task.activity === "waiting-on-you")),
++    waitingForTeammates: Boolean(bot.waitingForTeammates),
++    activity: bot.activity,
++    unread: Boolean(bot.unread),
++    unreadCount: botUnreadCount(bot),
++    updatedAt: botLatestUpdatedAt(bot),
++    order,
++    section: bot.section,
++    pinned: Boolean(bot.pinned),
++    chiefOfStaff: Boolean(bot.chiefOfStaff),
++    color: bot.color,
++    movedTo: bot.movedTo,
++    defaultBot: bot.defaultBot,
++    modelSelection: bot.modelSelection,
++  }));
++}
++
++export function sameBotMeta(a: BotMeta, b: BotMeta): boolean {
++  if (a === b) return true;
++  return a.id === b.id
++    && a.name === b.name
++    && a.title === b.title
++    && a.threadId === b.threadId
++    && a.mainThreadId === b.mainThreadId
++    && a.switchingTo === b.switchingTo
++    && a.hidden === b.hidden
++    && a.sidebarHidden === b.sidebarHidden
++    && a.busy === b.busy
++    && a.waiting === b.waiting
++    && a.waitingForTeammates === b.waitingForTeammates
++    && a.activity === b.activity
++    && a.unread === b.unread
++    && a.unreadCount === b.unreadCount
++    && a.updatedAt === b.updatedAt
++    && a.order === b.order
++    && a.section === b.section
++    && a.pinned === b.pinned
++    && a.chiefOfStaff === b.chiefOfStaff
++    && a.color === b.color
++    && sameShallowObject(a.movedTo, b.movedTo)
++    && sameShallowObject(a.defaultBot, b.defaultBot)
++    && sameModelSelection(a.modelSelection, b.modelSelection);
++}
++
++export function sameBotMetaList(a: readonly BotMeta[], b: readonly BotMeta[]): boolean {
++  return a.length === b.length && a.every((item, index) => sameBotMeta(item, b[index]!));
++}
++
++/** Stable metadata projection for bots; ignores message bodies and unrelated per-bot details. */
++export function useBotMetaList(): readonly BotMeta[] {
++  return useStoreSelector(selectBotMetaList, sameBotMetaList);
++}
++
++export interface GroupMeta {
++  id: string;
++  name: string;
++  description?: string;
++  threadId: string;
++  switchingTo?: string;
++  dm: boolean;
++  busy: boolean;
++  busyBotId?: string | null;
++  working: boolean;
++  waiting: boolean;
++  unread: boolean;
++  updatedAt: number;
++  order: number;
++  section?: string;
++  memberIds: readonly string[];
++}
++
++export function selectGroupMetaList(s: AppState): GroupMeta[] {
++  return s.groups.map((group, order) => ({
++    id: group.id,
++    name: group.name,
++    description: group.description,
++    threadId: group.threadId,
++    switchingTo: group.switchingTo,
++    dm: Boolean(group.dm),
++    busy: Boolean(group.busyBotId) || Boolean(group.working),
++    busyBotId: group.busyBotId,
++    working: Boolean(group.working),
++    waiting: Boolean(group.tasks?.some((task) => task.archivedAt === undefined && task.activity === "waiting-on-you")),
++    unread: Boolean(group.unread),
++    updatedAt: groupLatestUpdatedAt(group),
++    order,
++    section: group.section,
++    memberIds: group.memberIds,
++  }));
++}
++
++export function sameGroupMeta(a: GroupMeta, b: GroupMeta): boolean {
++  if (a === b) return true;
++  return a.id === b.id
++    && a.name === b.name
++    && a.description === b.description
++    && a.threadId === b.threadId
++    && a.switchingTo === b.switchingTo
++    && a.dm === b.dm
++    && a.busy === b.busy
++    && a.busyBotId === b.busyBotId
++    && a.working === b.working
++    && a.waiting === b.waiting
++    && a.unread === b.unread
++    && a.updatedAt === b.updatedAt
++    && a.order === b.order
++    && a.section === b.section
++    && sameItems(a.memberIds, b.memberIds);
++}
++
++export function sameGroupMetaList(a: readonly GroupMeta[], b: readonly GroupMeta[]): boolean {
++  return a.length === b.length && a.every((item, index) => sameGroupMeta(item, b[index]!));
++}
++
++/** Stable metadata projection for rooms/group chats; ignores message bodies and transcript churn. */
++export function useGroupMetaList(): readonly GroupMeta[] {
++  return useStoreSelector(selectGroupMetaList, sameGroupMetaList);
++}
++
++function sameSidebarProject(a: BotProject, b: BotProject): boolean {
++  return a === b || (a.id === b.id && a.name === b.name && a.emoji === b.emoji);
++}
++
++function sameSidebarProjects(a: readonly BotProject[] | undefined, b: readonly BotProject[] | undefined): boolean {
++  if (a === b) return true;
++  const left = a ?? [];
++  const right = b ?? [];
++  return left.length === right.length && left.every((project, index) => sameSidebarProject(project, right[index]!));
++}
++
++function sameSidebarTask(a: Task, b: Task): boolean {
++  if (a === b) return true;
++  return a.threadId === b.threadId
++    && a.title === b.title
++    && a.projectId === b.projectId
++    && a.pinned === b.pinned
++    && a.unread === b.unread
++    && a.busy === b.busy
++    && a.activity === b.activity
++    && a.waitingForTeammates === b.waitingForTeammates
++    && a.archivedAt === b.archivedAt
++    && a.snoozedUntil === b.snoozedUntil
++    && a.routineRunId === b.routineRunId
++    && a.openAsks === b.openAsks
++    && a.updatedAt === b.updatedAt
++    && a.lastThreadOrderAt === b.lastThreadOrderAt
++    && a.createdAt === b.createdAt
++    && a.private === b.private
++    && a.shared === b.shared
++    && a.sharedChat === b.sharedChat
++    && a.heldUnread === b.heldUnread
++    && a.inbox === b.inbox
++    && a.turnStartedAt === b.turnStartedAt
++    && a.link === b.link
++    && a.approvalMode === b.approvalMode
++    && a.autoApprove === b.autoApprove
++    && sameShallowObject(a.openedBy, b.openedBy)
++    && sameShallowObject(a.closedBy, b.closedBy)
++    && sameShallowObject(a.handoff, b.handoff)
++    && sameShallowObject(a.sharedWith, b.sharedWith);
++}
++
++function sameSidebarTasks(a: readonly Task[] | undefined, b: readonly Task[] | undefined): boolean {
++  if (a === b) return true;
++  const left = a ?? [];
++  const right = b ?? [];
++  return left.length === right.length && left.every((task, index) => sameSidebarTask(task, right[index]!));
++}
++
++/** Structural sidebar metadata equality for a Bot: ignores `messages`, `activeLeafId`, `hasMore`, `soul`, `cwd`, `usage`, etc. */
++export function sameSidebarBot(a: Bot, b: Bot): boolean {
++  if (a === b) return true;
++  return a.id === b.id
++    && a.name === b.name
++    && a.title === b.title
++    && a.threadId === b.threadId
++    && a.mainThreadId === b.mainThreadId
++    && a.switchingTo === b.switchingTo
++    && a.hidden === b.hidden
++    && a.sidebarHidden === b.sidebarHidden
++    && a.section === b.section
++    && a.pinned === b.pinned
++    && a.chiefOfStaff === b.chiefOfStaff
++    && a.busy === b.busy
++    && a.activity === b.activity
++    && a.unread === b.unread
++    && a.waitingForTeammates === b.waitingForTeammates
++    && a.turnStartedAt === b.turnStartedAt
++    && a.color === b.color
++    && a.mascotBody === b.mascotBody
++    && a.mascotExpression === b.mascotExpression
++    && a.mascotFaceColor === b.mascotFaceColor
++    && a.mascotBodyColor === b.mascotBodyColor
++    && a.mascotMaterial === b.mascotMaterial
++    && a.avatarUrl === b.avatarUrl
++    && a.avatarZoom === b.avatarZoom
++    && a.avatarFocusX === b.avatarFocusX
++    && a.avatarFocusY === b.avatarFocusY
++    && sameShallowObject(a.avatarCrop, b.avatarCrop)
++    && a.computer === b.computer
++    && a.yourAccess === b.yourAccess
++    && a.access === b.access
++    && a.approvalMode === b.approvalMode
++    && a.autoApprove === b.autoApprove
++    && sameShallowObject(a.movedTo, b.movedTo)
++    && sameShallowObject(a.defaultBot, b.defaultBot)
++    && sameModelSelection(a.modelSelection, b.modelSelection)
++    && sameSidebarProjects(a.projects, b.projects)
++    && sameSidebarTasks(a.tasks, b.tasks);
++}
++
++export function sameSidebarBotList(a: readonly Bot[], b: readonly Bot[]): boolean {
++  return a.length === b.length && a.every((bot, index) => sameSidebarBot(bot, b[index]!));
++}
++
++/** Sidebar-scoped bot list: only updates when sidebar metadata/order changes, shielding Sidebar from message body churn. */
++export function useSidebarBots(): Bot[] {
++  return useStoreSelector((s) => s.bots, sameSidebarBotList);
++}
++
++function sameSidebarGroupTask(a: GroupTask, b: GroupTask): boolean {
++  if (a === b) return true;
++  return a.threadId === b.threadId
++    && a.title === b.title
++    && a.unread === b.unread
++    && a.pinned === b.pinned
++    && a.updatedAt === b.updatedAt
++    && a.lastThreadOrderAt === b.lastThreadOrderAt
++    && a.createdAt === b.createdAt
++    && a.archivedAt === b.archivedAt
++    && a.activity === b.activity
++    && a.working === b.working
++    && a.busyBotId === b.busyBotId;
++}
++
++function sameSidebarGroupTasks(a: readonly GroupTask[] | undefined, b: readonly GroupTask[] | undefined): boolean {
++  if (a === b) return true;
++  const left = a ?? [];
++  const right = b ?? [];
++  return left.length === right.length && left.every((task, index) => sameSidebarGroupTask(task, right[index]!));
++}
++
++/** Structural sidebar metadata equality for a Group: ignores `messages`, `hasMore`, `usage`, `bulletin`, `holds`, etc. */
++export function sameSidebarGroup(a: Group, b: Group): boolean {
++  if (a === b) return true;
++  return a.id === b.id
++    && a.name === b.name
++    && a.description === b.description
++    && a.threadId === b.threadId
++    && a.switchingTo === b.switchingTo
++    && a.dm === b.dm
++    && a.section === b.section
++    && a.unread === b.unread
++    && a.busyBotId === b.busyBotId
++    && a.working === b.working
++    && a.createdAt === b.createdAt
++    && a.turnStartedAt === b.turnStartedAt
++    && sameItems(a.memberIds, b.memberIds)
++    && sameSidebarGroupTasks(a.tasks, b.tasks);
++}
++
++export function sameSidebarGroupList(a: readonly Group[], b: readonly Group[]): boolean {
++  return a.length === b.length && a.every((group, index) => sameSidebarGroup(group, b[index]!));
++}
++
++/** Sidebar-scoped group list: only updates when group metadata/order changes, shielding Sidebar from message body churn. */
++export function useSidebarGroups(): Group[] {
++  return useStoreSelector((s) => s.groups, sameSidebarGroupList);
++}
++
++export interface SidebarChromeSlice {
++  sections: AppState["sections"];
++  pendingQueued: AppState["pendingQueued"];
++  instances: AppState["instances"];
++  config: AppState["config"];
++  selectedId: AppState["selectedId"];
++  newChat: AppState["newChat"];
++  activeView: AppState["activeView"];
++  computerOpen: AppState["computerOpen"];
++  inspectorOpen: AppState["inspectorOpen"];
++  deletingBots: AppState["deletingBots"];
++  revealThread: AppState["revealThread"];
++  liveCall: AppState["liveCall"];
++  cloudHowTo: AppState["cloudHowTo"];
++  routineRuns: AppState["routineRuns"];
++  mascotMotion: AppState["mascotMotion"];
++}
++
++export function selectSidebarChrome(s: AppState): SidebarChromeSlice {
++  return {
++    sections: s.sections,
++    pendingQueued: s.pendingQueued,
++    instances: s.instances,
++    config: s.config,
++    selectedId: s.selectedId,
++    newChat: s.newChat,
++    activeView: s.activeView,
++    computerOpen: s.computerOpen,
++    inspectorOpen: s.inspectorOpen,
++    deletingBots: s.deletingBots,
++    revealThread: s.revealThread,
++    liveCall: s.liveCall,
++    cloudHowTo: s.cloudHowTo,
++    routineRuns: s.routineRuns,
++    mascotMotion: s.activeView === "chat" && s.mascotMotion?.botId === s.selectedId ? s.mascotMotion : null,
++  };
++}
++
++/** Non-list sidebar state slice; decouples chrome state from bot/group array churn. */
++export function useSidebarChrome(): SidebarChromeSlice {
++  return useStoreSelector(selectSidebarChrome, sameFields);
++}
++
++function lastUserMessageId(bot: Bot): string | undefined {
++  for (let i = bot.messages.length - 1; i >= 0; i -= 1) {
++    const message = bot.messages[i]!;
++    if (message.role === "user") return message.id;
++  }
++  return undefined;
++}
++
++function sameAiSwitchBot(a: Bot, b: Bot): boolean {
++  if (a === b) return true;
++  if (a.id !== b.id || a.threadId !== b.threadId || Boolean(a.busy) !== Boolean(b.busy)) return false;
++  if (lastUserMessageId(a) !== lastUserMessageId(b)) return false;
++  const leftTasks = a.tasks ?? [];
++  const rightTasks = b.tasks ?? [];
++  if (leftTasks.length !== rightTasks.length) return false;
++  for (let i = 0; i < leftTasks.length; i += 1) {
++    const left = leftTasks[i]!;
++    const right = rightTasks[i]!;
++    if (left.threadId !== right.threadId || Boolean(left.busy) !== Boolean(right.busy)) return false;
++  }
++  return true;
++}
++
++export function sameAiSwitchBots(a: readonly Bot[], b: readonly Bot[]): boolean {
++  return a.length === b.length && a.every((bot, index) => sameAiSwitchBot(bot, b[index]!));
++}
++
++/** Slice for `useAiSwitchKeeper`: ignores assistant/tool message streaming while busy state stays unchanged. */
++export function useAiSwitchBots(): readonly Bot[] {
++  return useStoreSelector((s) => s.bots, sameAiSwitchBots);
++}

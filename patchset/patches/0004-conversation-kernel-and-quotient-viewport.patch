@@ -556,10 +556,17 @@ index daed1e5..55df840 100644
        )}
      />
 diff --git a/src/components/ChatView.tsx b/src/components/ChatView.tsx
-index fa668b8..209134c 100644
+index fa668b8..cb8d113 100644
 --- a/src/components/ChatView.tsx
 +++ b/src/components/ChatView.tsx
-@@ -55,7 +55,7 @@ import { peerLine, peerPreview, peerRequest } from "@/lib/peer-message"; import
+@@ -1,4 +1,5 @@
+-import { memo, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
++import { memo, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
++import { useVirtualTranscript } from "@/lib/virtual-transcript";
+ import { useAdvancedMode } from "@/lib/interface-mode";
+ import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
+ import { ThreadLinkContext } from "@/components/ThreadLinkMenu";
+@@ -55,7 +56,7 @@ import { peerLine, peerPreview, peerRequest } from "@/lib/peer-message"; import
  import { lastRequests } from "@/lib/automation-note"; import { automationNoteRow } from "./AutomationNoteRow";
  import { showWorkingDots } from "@/lib/turn-tail";
  import { lastNonReceipt } from "@/lib/receipts";
@@ -568,7 +575,7 @@ index fa668b8..209134c 100644
  import { ChatMarkdown } from "./ChatMarkdown";
  import { LiveToolsContext, useLiveToolIds } from "@/hooks/use-live-tool-ids";
  import { VoiceNoteBubble, type VoiceNoteAttachment } from "./VoiceNoteBubble";
-@@ -71,15 +71,13 @@ import { optionsCardRow } from "./OptionsCardRow";
+@@ -71,15 +72,13 @@ import { optionsCardRow } from "./OptionsCardRow";
  import { MessageBoundary } from "./MessageBoundary";
  import { RichMessageRow, UserLineNote, richRowKind } from "./RichMessageRow"; import { SetupOffer } from "./SetupOffer"; import { SavedStepsChip } from "./SavedStepsChip";
  import { Composer } from "./Composer";
@@ -585,7 +592,7 @@ index fa668b8..209134c 100644
  import { ActivityChip, ChatRowsContext, useChatRows, type ChatRows } from "./ChatRows"; import { useMotionBeat } from "./mascot-beat";
  import { AutomationCaption, RoutineRunRow } from "./RoutineRunCard"; import { InboxAnswers, InboxCaption, RelayLabel } from "./InboxLine"; import { InboxCardSlot } from "./inbox/InboxCard";
  import { CallRecordRow } from "./CallRecordRow";
-@@ -92,7 +90,7 @@ import { ELEVATED_FLOAT, ELEVATED_HOVER } from "./elevated"; import { NewThreadH
+@@ -92,7 +91,7 @@ import { ELEVATED_FLOAT, ELEVATED_HOVER } from "./elevated"; import { NewThreadH
  import { ModelPicker } from "./ModelPicker"; import { useFailedTurnFix } from "./FailedTurnFix";
  import { ChatHeaderMenu, ChatMoreMenu } from "./ChatMoreMenu"; import { TeamOwnHelperHeader, TeamPrivateFirstLine, TeamPrivateHeader, TeamSharedHeader } from "./TeamPrivateChatsLine"; import { ownChatStarted } from "@/state/team-chats"; import { isNewChatThread } from "@/state/new-chat";
  import { useChatFindRequests, useChatFindShortcut } from "@/lib/chat-find";
@@ -594,7 +601,7 @@ index fa668b8..209134c 100644
  import { SpeakButton, speakReady } from "./SpeakButton";
  import { CallOverlay } from "./CallView";
  import { LiveCallBar } from "./LiveCallBar";
-@@ -102,7 +100,15 @@ import { effectivePlace, type EffectivePlace } from "@/lib/place";
+@@ -102,7 +101,15 @@ import { effectivePlace, type EffectivePlace } from "@/lib/place";
  import { cn } from "@/lib/cn";
  import { activeLocale, intlLocale, t } from "@/lib/i18n";
  import { COMPACT_BUBBLE } from "@/lib/compact-chip";
@@ -611,7 +618,7 @@ index fa668b8..209134c 100644
  import { StatusActivityRow } from "@/components/StatusActivityRow";
  import { CancelledTurnRow } from "./CancelledTurnRow";
  import { ActivityRun } from "./ActivityRun";
-@@ -112,9 +118,10 @@ import { ReplyBlocks } from "./ReplyBlocks";
+@@ -112,9 +119,10 @@ import { ReplyBlocks } from "./ReplyBlocks";
  import { webhookMessageView } from "@/lib/webhook-message";
  import { splitTranscriptAttachments } from "@/lib/composer-attachments";
  import { useComposerDockPad } from "@/lib/composer-dock";
@@ -623,7 +630,7 @@ index fa668b8..209134c 100644
  import { useUnreadDivider } from "@/hooks/use-unread-divider";
  import { NewMessagesDivider } from "./NewMessagesDivider";
  import { unreadMessageIds } from "@/lib/unread-divider"; import { UnreadContextOverlay } from "./UnreadContextOverlay";
-@@ -129,8 +136,6 @@ import { formattedReplyWidth, isFormattedReply, splitReplyBlocks } from "@/lib/f
+@@ -129,8 +137,6 @@ import { formattedReplyWidth, isFormattedReply, splitReplyBlocks } from "@/lib/f
  import { otherSpeaker } from "@/lib/own-profile"; import { useSharedRun } from "./SharedQueueLine";
  import { latestFailure, latestReply, type TranscriptSnapshot } from "@/lib/transcript-announcer";
  import { pendingApprovals } from "./PendingApproval";
@@ -632,7 +639,7 @@ index fa668b8..209134c 100644
  import { BOT_BUBBLE_FINISH, isBotTextRow, joinedCorners, needsStamp, quietRow, simpleRowLayout, SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_BUBBLE_TEXT, SIMPLE_STACKED, SIMPLE_USER_BUBBLE, type BubbleJoin } from "./chat-bubble";
  
  const USER_COLLAPSE_CHARS = 600;
-@@ -306,9 +311,19 @@ const Bubble = memo(function Bubble({
+@@ -306,9 +312,19 @@ const Bubble = memo(function Bubble({
    const user = message.role === "user" && !peer;
    const speaker = user ? otherSpeaker(message, speakerViewer ?? null) : null;
    const ownBubbleStyle = speaker ? undefined : bubbleStyle;
@@ -654,7 +661,7 @@ index fa668b8..209134c 100644
    const speech = useSpeech();
    const speaking = speech.messageId === message.id && speech.status !== "idle";
    const rawText = peer ? peer.body : botLineText(message);
-@@ -362,7 +377,7 @@ const Bubble = memo(function Bubble({
+@@ -362,7 +378,7 @@ const Bubble = memo(function Bubble({
    useEffect(() => {
      setFolded(false);
      if (focusedSearch && (collapsible || peer)) setExpanded(true);
@@ -663,7 +670,7 @@ index fa668b8..209134c 100644
  
    if (user && editing && !webhookView && !hasAttachments) {
      return (
-@@ -374,7 +389,7 @@ const Bubble = memo(function Bubble({
+@@ -374,7 +390,7 @@ const Bubble = memo(function Bubble({
  
    // A long request from another bot is one line until opened.
    const peerLong = peer ? peerPreview(text) : null;
@@ -672,7 +679,7 @@ index fa668b8..209134c 100644
    const forks = user && versions ? versions : [message];
    const versionIndex = forks.findIndex((v) => v.id === message.id);
    const switchTo = (v: Message | undefined) => {
-@@ -393,7 +408,7 @@ const Bubble = memo(function Bubble({
+@@ -393,7 +409,7 @@ const Bubble = memo(function Bubble({
    );
  
    return (
@@ -681,7 +688,7 @@ index fa668b8..209134c 100644
        {message.relay ? <RelayLabel message={message} /> : peer && <PeerLabel peer={peer} bots={bots} />}
        {speaker && <div className="mb-0.5 px-1 text-right text-[13px] [overflow-wrap:anywhere] font-semibold text-ink-secondary">{speaker}</div>}
        <div className={cn("flex w-full items-center gap-1.5", user ? "justify-end" : "justify-start")}>
-@@ -416,6 +431,7 @@ const Bubble = memo(function Bubble({
+@@ -416,6 +432,7 @@ const Bubble = memo(function Bubble({
            </MessageActions>
          )}
          <div
@@ -689,7 +696,7 @@ index fa668b8..209134c 100644
            data-chat-bubble={simple ? "simple" : ""} data-look={user ? "user-bubble" : "bot-bubble"}
            className={cn(
              tabled ? "w-full" : "w-fit",
-@@ -455,9 +471,19 @@ const Bubble = memo(function Bubble({
+@@ -455,9 +472,19 @@ const Bubble = memo(function Bubble({
                </div>
                <div className="chat-text px-4 py-3 whitespace-pre-wrap">{webhookView.task}</div>
                {webhookView.payload && (
@@ -712,7 +719,7 @@ index fa668b8..209134c 100644
                  </details>
                )}
              </div>
-@@ -466,7 +492,7 @@ const Bubble = memo(function Bubble({
+@@ -466,7 +493,7 @@ const Bubble = memo(function Bubble({
                {attachments && attachments.images.length + attachments.files.length > 0 && <AttachmentGallery images={attachments.images} files={attachments.files} message={{ threadId, messageId: message.id }} eager={eagerAttachments} className={!visibleText ? "mb-0" : undefined} />}
                {visibleText && (
                  <div
@@ -721,7 +728,7 @@ index fa668b8..209134c 100644
                    data-citation-source={message.id}
                    data-citation-owner-type="bot"
                    data-citation-owner={botId}
-@@ -491,12 +517,12 @@ const Bubble = memo(function Bubble({
+@@ -491,12 +518,12 @@ const Bubble = memo(function Bubble({
                {message.quickModel && <QuickModelNote model={message.quickModel} />}
                <UserLineNote message={message} />
                {collapsible && (
@@ -736,7 +743,7 @@ index fa668b8..209134c 100644
                    {t("chat.showLess")}
                  </button>
                )}
-@@ -537,7 +563,7 @@ const Bubble = memo(function Bubble({
+@@ -537,7 +564,7 @@ const Bubble = memo(function Bubble({
          </span>
        </div>
        {Boolean(message.reactions?.length) && <ReactionChips threadId={threadId} message={message} bots={bots} align={user ? "end" : "start"} canReact={canReact} />}
@@ -745,7 +752,7 @@ index fa668b8..209134c 100644
        {forked && <ForkLinks kind="bot" ownerId={botId} threadId={threadId} messageId={message.id} phone={phone} />}
        {forks.length > 1 && (
          <div className="mt-1 flex items-center gap-0.5 pr-1 text-[12px] text-ink-secondary">
-@@ -566,8 +592,10 @@ const Bubble = memo(function Bubble({
+@@ -566,8 +593,11 @@ const Bubble = memo(function Bubble({
    );
  });
  
@@ -754,10 +761,11 @@ index fa668b8..209134c 100644
  const MessagesList = memo(function MessagesList({
 -  messages: saved, drawFrom,
 +  blocks, atTail, drawFrom,
++  scrollRef,
    transcript,
    pinnedSignInIds = NO_PINNED_SIGN_INS,
    lookups,
-@@ -587,8 +615,9 @@ const MessagesList = memo(function MessagesList({
+@@ -587,9 +617,11 @@ const MessagesList = memo(function MessagesList({
    onRegenerate,
    onReply,
  }: {
@@ -767,9 +775,11 @@ index fa668b8..209134c 100644
 +  atTail: boolean;
 +  /** The oldest quotient block or row id this commit draws; earlier blocks keep their places for the next frame. */
    drawFrom?: string;
++  scrollRef?: RefObject<HTMLDivElement | null>;
    transcript: Message[];
    pinnedSignInIds?: ReadonlySet<string>;
-@@ -609,22 +638,30 @@ const MessagesList = memo(function MessagesList({
+   lookups: TranscriptLookups;
+@@ -609,46 +641,90 @@ const MessagesList = memo(function MessagesList({
    onRegenerate: () => void;
    onReply: (message: Message) => void;
  }) {
@@ -798,30 +808,83 @@ index fa668b8..209134c 100644
    }
 -  const focusedId = focus && !focus.consumed ? focus.messageId : null;
 -  const unreadIds = useMemo(() => unreadMessageIds(messages, unreadDividerId), [messages, unreadDividerId]);
+-  let dividerPlaced = false;
 +  const unreadIds = useMemo(() => unreadMessageIds(flatMessages, unreadDividerId), [flatMessages, unreadDividerId]);
-   let dividerPlaced = false;
++  const unreadDividerItemIndex = useMemo(() => {
++    if (!unreadIds || unreadIds.size === 0) return -1;
++    return items.findIndex((item) => {
++      const rows = item.kind === "message" ? [item.message] : item.messages;
++      return rows.some((row) => unreadIds.has(row.id));
++    });
++  }, [items, unreadIds]);
++  const itemKeys = useMemo(
++    () => items.map((item) => (item.kind === "message" ? item.message.id : item.id)),
++    [items],
++  );
++  const pinnedIndices = useMemo(() => {
++    const indices: number[] = [];
++    if (unreadDividerItemIndex >= 0) indices.push(unreadDividerItemIndex);
++    if (editingId) {
++      const editIdx = items.findIndex((item) =>
++        item.kind === "message" ? item.message.id === editingId : item.messages.some((row) => row.id === editingId),
++      );
++      if (editIdx >= 0 && editIdx !== unreadDividerItemIndex) indices.push(editIdx);
++    }
++    return indices;
++  }, [items, editingId, unreadDividerItemIndex]);
++  const { plan: virtualPlan, getRowRef } = useVirtualTranscript({
++    keys: itemKeys,
++    scrollRef,
++    atTail,
++    pinnedIndices,
++    drawnFrom,
++    gapPx: simple ? 16 : 12,
++  });
    const layout = useMemo(() => simple ? simpleRowLayout(items, { botId, showToolCalls, unreadIds }) : null, [simple, items, unreadIds, showToolCalls, botId]);
 -  const durations = useMemo(() => simple ? turnDurations(messages) : null, [messages, simple]);
 -  const stepChip = useCallback((step: Message) => <div key={step.id} className="contents" data-mid={step.id}><ActivityChip message={step} place={place} /></div>, [place]);
+-  const dividerAbove = (rows: readonly Message[]) => {
+-    if (!unreadIds || dividerPlaced || !rows.some((row) => unreadIds.has(row.id))) return null;
+-    dividerPlaced = true;
+-    return <NewMessagesDivider fading={unreadDividerFading} />;
+-  };
 +  const durations = useMemo(() => simple ? turnDurations(transcript) : null, [transcript, simple]);
 +  const stepChip = useCallback((step: Message) => (
 +    <div key={step.id} className="transcript-row" data-mid={step.id}>
 +      <ActivityChip message={step} place={place} />
 +    </div>
 +  ), [place]);
-   const dividerAbove = (rows: readonly Message[]) => {
-     if (!unreadIds || dividerPlaced || !rows.some((row) => unreadIds.has(row.id))) return null;
-     dividerPlaced = true;
-@@ -640,15 +677,15 @@ const MessagesList = memo(function MessagesList({
-         const divider = dividerAbove(item.kind === "message" ? [item.message] : item.messages);
-         if (i < drawnFrom) return null;
+   return (
+     <PeerMessagesContext value={transcript}>
+-      {items.map((item, i) => {
++      {virtualPlan.segments.map((segment) => {
++        if (segment.kind === "spacer") {
++          return (
++            <div
++              key={segment.key}
++              className="w-full shrink-0 pointer-events-none [overflow-anchor:none]"
++              style={{ height: segment.heightPx }}
++              aria-hidden="true"
++            />
++          );
++        }
++        const i = segment.index;
++        const item = items[i]!;
++        const rowRef = virtualPlan.virtualized ? getRowRef(segment.key) : undefined;
+         const previous = items[i - 1];
+         const prev = previous && (previous.kind === "message" ? previous.message : previous.messages.at(-1));
+         const first = item.kind === "message" ? item.message : item.messages[0];
+         const newDay = needsStamp(prev, first, simple);
+-        const divider = dividerAbove(item.kind === "message" ? [item.message] : item.messages);
+-        if (i < drawnFrom) return null;
++        const divider = i === unreadDividerItemIndex ? <NewMessagesDivider fading={unreadDividerFading} /> : null;
          if (item.kind === "turn" || item.kind === "run") {
 -          if (!showToolCalls) return divider && <div key={item.id} className="contents">{divider}</div>;
-+          if (!showToolCalls) return divider && <div key={item.id} className="transcript-row">{divider}</div>;
++          if (!showToolCalls) return divider && <div key={item.id} ref={rowRef} className="transcript-row">{divider}</div>;
            const forceOpen = item.messages.some((step) => step.id === focusedId);
            return (
 -            <div key={item.id} className="contents">
-+            <div key={item.id} className="transcript-row" data-anchor-mid={first?.id} data-fold-id={item.id}>
++            <div key={item.id} ref={rowRef} className="transcript-row" data-anchor-mid={first?.id} data-fold-id={item.id}>
                {newDay && <DaySeparator at={first.at} today={today} simple={simple} />}
                {divider}
                {item.kind === "turn"
@@ -832,7 +895,7 @@ index fa668b8..209134c 100644
              </div>
            );
          }
-@@ -697,7 +734,7 @@ const MessagesList = memo(function MessagesList({
+@@ -697,7 +773,7 @@ const MessagesList = memo(function MessagesList({
              case "digest":
                return showToolCalls ? <DigestChip message={m} /> : null;
              case "compaction":
@@ -841,19 +904,19 @@ index fa668b8..209134c 100644
              case "screen":
                return <ScreenFrame threadId={threadId} message={m} />;
              default: {
-@@ -729,9 +766,9 @@ const MessagesList = memo(function MessagesList({
+@@ -729,9 +805,9 @@ const MessagesList = memo(function MessagesList({
              }
            }
          })();
 -        if (!row) return divider && <div key={m.id} className="contents">{divider}</div>;
-+        if (!row) return divider && <div key={m.id} className="transcript-row">{divider}</div>;
++        if (!row) return divider && <div key={m.id} ref={rowRef} className="transcript-row">{divider}</div>;
          return (
 -          <div key={m.id} className="contents" data-mid={m.id} data-tuck={layout?.tucks[i] ? "" : undefined}>
-+          <div key={m.id} className="transcript-row" data-mid={m.id} data-tuck={layout?.tucks[i] ? "" : undefined}>
++          <div key={m.id} ref={rowRef} className="transcript-row" data-mid={m.id} data-tuck={layout?.tucks[i] ? "" : undefined}>
              {newDay && <DaySeparator at={m.at} today={today} simple={simple} />}
              {divider}
              {m.automation && <AutomationCaption message={m} line={m.automation} botId={botId} />}{m.inbox && <InboxCaption message={m} />}
-@@ -745,7 +782,12 @@ const MessagesList = memo(function MessagesList({
+@@ -745,7 +821,12 @@ const MessagesList = memo(function MessagesList({
  
  const CHATHEAD_PILL = `flex min-w-0 items-center gap-2 rounded-full py-0.5 pl-1.5 text-ink ${ELEVATED_FLOAT}`;
  
@@ -867,7 +930,7 @@ index fa668b8..209134c 100644
    const bot = useMemo(() => currentTaskBot(profile), [profile]);
    const state = useStoreSelector((s) => ({ computerStart: s.computerStarts[profile.id], mascotMotion: s.mascotMotion?.botId === profile.id ? s.mascotMotion : null, instances: s.instances, config: s.config, focusMessage: s.focusMessage, forkPanelOpen: s.forkPanel !== null, settingsOpen: s.settingsOpen, computerOpen: s.computerOpen, error: s.error, notice: s.notice }), sameFields), dispatch = useStoreDispatch(), store = useStoreRef();
    const showThreads = useShowThreads();
-@@ -758,7 +800,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -758,7 +839,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
    const advanced = useAdvancedMode(), activity = useChatActivity(), skillBurger = useFeature("skillBurger");
    const phone = useMediaQuery(PHONE_LAYOUT);
    const phoneMenu = phone && !remoteClient;
@@ -876,7 +939,7 @@ index fa668b8..209134c 100644
    const canWrite = useCanWriteIn(bot.threadId, bot.yourAccess), mayWrite = canWrite !== false;
  
    const computerStarting = computerStartLine(state.computerStart, bot.name); useScreensWhile(Boolean(computerStarting));
-@@ -771,10 +813,13 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -771,10 +852,13 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
    );
    useEffect(() => setFindOpen(false), [bot.threadId]);
    useChatFindRequests(bot.threadId, findOpen, setFindOpen);
@@ -891,7 +954,7 @@ index fa668b8..209134c 100644
    const pinnedSignIns = useMemo(() => messages.filter(isPinnedSignIn).map((m) => ({ message: m, botId: bot.id, botName: bot.name, color: bot.color, threadId: bot.threadId })), [messages, bot.id, bot.name, bot.color, bot.threadId]);
    const pinnedSignInIds = useMemo(() => new Set(pinnedSignIns.map((card) => card.message.id)), [pinnedSignIns]);
    const lookups = useMemo(() => transcriptLookups(allMessages, messages), [allMessages, messages]);
-@@ -785,8 +830,8 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -785,8 +869,8 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
      transcriptRef,
      topSentinelRef,
      transcriptKey,
@@ -902,7 +965,7 @@ index fa668b8..209134c 100644
      hiddenCount,
      laterCount,
      olderPending,
-@@ -796,15 +841,18 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -796,15 +880,18 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
    } = useTranscriptViewport({
      ownerId: bot.id,
      threadId: bot.threadId,
@@ -924,7 +987,7 @@ index fa668b8..209134c 100644
  
    const bots = useStoreSelector((s) => s.bots, sameDrawnBots);
    const teammates = useTeammates(); const mentionPeers = useMemo(() => [...bots.filter((peer) => peer.id !== bot.id), ...teammates.peers], [bots, bot.id, teammates]);
-@@ -812,7 +860,6 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -812,7 +899,6 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
    const showToolCalls = showToolCallsEnabled(state.config) && (!advanced || activity.tools);
    const tts = state.config?.tts;
    const localVoice = localSystemVoiceActive();
@@ -932,7 +995,22 @@ index fa668b8..209134c 100644
    const busy = Boolean(bot.busy);
    const stoppedAt = useStoppedAt(bot.threadId);
    const openedAt = useThreadOpenedAt(bot.threadId);
-@@ -920,11 +967,16 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -917,14 +1003,31 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+   const routineExecution = routineRun && (routineRun.resultsThreadId ?? routineRun.sourceThreadId) !== bot.threadId ? routineRun : undefined;
+   const resultsThreadId = routineExecution?.resultsThreadId ?? routineExecution?.sourceThreadId;
+   const canOpenResults = useStoreSelector((s) => Boolean(resultsThreadId) && [...s.bots, ...s.groups].some((owner) => owner.threadId === resultsThreadId || owner.tasks?.some((task) => task.threadId === resultsThreadId)));
++  const scrollStyle = useMemo<CSSProperties | undefined>(
++    () => (advanced ? undefined : { scrollPaddingBottom: composerDock.pad }),
++    [advanced, composerDock.pad],
++  );
++  const editableLastMessageId =
++    lastTypedMessage && !lastTypedMessageHasAttachments && !bot.busy && !lastTypedMessage.id.startsWith("optimistic-")
++      ? lastTypedMessage.id
++      : null;
++  const handleEditLast = useCallback(() => {
++    if (editableLastMessageId) setEditingId(editableLastMessageId);
++  }, [editableLastMessageId]);
++  const onEditLastProp = editableLastMessageId ? handleEditLast : undefined;
  
    return (
      <ThreadLinkContext value={threadLink}>
@@ -954,7 +1032,7 @@ index fa668b8..209134c 100644
        <div
          {...headerDragProps} data-look="chat-header" data-chathead-tabs={headTabs ? (simpleHead ? "simple" : "advanced") : undefined}
          className={cn(
-@@ -1052,53 +1104,82 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -1052,53 +1155,79 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
          </div>
          </div>
        </div>
@@ -1004,20 +1082,18 @@ index fa668b8..209134c 100644
 +        transcriptRef={transcriptRef}
 +        scrollHandlers={scrollHandlers}
 +        topFade={simpleHead && !headTabs && !splitPane}
-+        scrollStyle={advanced ? undefined : { scrollPaddingBottom: composerDock.pad }}
++        scrollStyle={scrollStyle}
 +        simpleRows={!advanced}
 +        transcriptLabel={t("chat.conversationWith", { name: bot.name })}
 +        composerDockPad={composerDock.pad}
 +        transcriptKey={transcriptKey}
 +        announcement={announcement}
-+        afterScroll={<div ref={setPagePane} data-page-pane-slot className="contents" style={{ "--page-pane-bottom": `${composerDock.box}px` } as CSSProperties} />}
++        afterScroll={<div ref={setPagePane} data-page-pane-slot className="contents" style={{ "--page-pane-bottom": composerDock.boxCss } as CSSProperties} />}
 +        composerDockRef={composerDockRef}
 +        dockPointerEventsNone
 +        showJumpToLatest={showJumpToLatest}
 +        onJumpToLatest={jumpToLatest}
-+        dockBeforeJump={
-+          skillBurger ? <SkillBurgerSlot botId={bot.id} threadId={bot.threadId} busy={Boolean(bot.busy)} canWrite={mayWrite} messages={messages} liveTools={liveTools} transcriptKey={transcriptKey} /> : null
-+        }
++        dockBeforeJump={skillBurger && <SkillBurgerSlot botId={bot.id} threadId={bot.threadId} busy={Boolean(bot.busy)} canWrite={mayWrite} messages={messages} liveTools={liveTools} transcriptKey={transcriptKey} />}
 +        dockAfterJump={
 +          <>
 +            <BotExchangeLine />
@@ -1035,9 +1111,7 @@ index fa668b8..209134c 100644
 +              onClearReply={clearReply}
 +              onConsumeReply={consumeReply}
 +              onRestoreReply={restoreReply}
-+              onEditLast={lastTypedMessage && !lastTypedMessageHasAttachments && !bot.busy && !lastTypedMessage.id.startsWith("optimistic-")
-+                ? () => setEditingId(lastTypedMessage.id)
-+                : undefined}
++              onEditLast={onEditLastProp}
 +            />
 +          )
 +        }
@@ -1071,10 +1145,11 @@ index fa668b8..209134c 100644
              <MessagesList
 -              messages={windowedMessages} drawFrom={drawFrom}
 +              blocks={windowedBlocks} atTail={laterCount === 0} drawFrom={drawFrom}
++              scrollRef={scrollRef}
                transcript={messages}
                pinnedSignInIds={pinnedSignInIds}
                lookups={lookups}
-@@ -1121,7 +1202,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -1121,7 +1250,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
            </PagePaneContext></ChatBusyContext></LiveToolsContext></TeamMemorySavesContext></ChatRowsContext.Provider>
            {stopNoticeDue(messages, stoppedAt, busy) && <CancelledTurnRow name={PERSON_STOPPED_TURN_NAME} />}
            {laterCount > 0 && (
@@ -1083,7 +1158,7 @@ index fa668b8..209134c 100644
                <button
                  onClick={showLater}
                  className="ui-pill"
-@@ -1131,7 +1212,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -1131,7 +1260,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
              </div>
            )}
            {computerStarting && (
@@ -1092,7 +1167,7 @@ index fa668b8..209134c 100644
                <div className="ui-pill">
                  <WorkingDots size={3.5} />
                  {computerStarting}
-@@ -1150,7 +1231,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -1150,7 +1279,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
                />
              }
              simple={!advanced}
@@ -1101,7 +1176,7 @@ index fa668b8..209134c 100644
              label={teammatesWorking ? t("chat.teammatesWorking") : sharedRun.label}
              visible={presenceVisible} threadId={bot.threadId}
              {...now}
-@@ -1159,43 +1240,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -1159,43 +1288,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
              answering={popping !== null}
              since={busySince}
            />{presenceVisible && sharedRun.line}
@@ -1147,9 +1222,18 @@ index fa668b8..209134c 100644
    );
  });
 diff --git a/src/components/Composer.tsx b/src/components/Composer.tsx
-index 27ae7d0..4b05820 100644
+index 27ae7d0..4f51eaa 100644
 --- a/src/components/Composer.tsx
 +++ b/src/components/Composer.tsx
+@@ -2,7 +2,7 @@ import { directMessageSent, roomMessageSent } from "@/lib/product-events";
+ import { TeamAudienceLabel } from "./TeamSideSwitch";
+ import { useComposerDictation } from "@/lib/use-composer-dictation";
+ import { ComposerForkError, useComposerFork } from "./ComposerFork";
+-import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
++import { memo, useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
+ import { Mic, Square } from "lucide-react";
+ import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select"; import { useStoreRef } from "@/state/store-ref"; import { sameDrawnBots } from "@/lib/drawn-bots";
+ import { visibleMessages, currentTaskBot, type Action, type Bot, type Group, type InstanceInfo, type Message } from "@/state/store";
 @@ -28,6 +28,7 @@ import {
    rememberFailedComposerSend,
    restoredSendId,
@@ -1158,6 +1242,15 @@ index 27ae7d0..4b05820 100644
    useComposerDraft,
    useComposerChannelMode,
    useDraftAttachmentPending,
+@@ -110,7 +111,7 @@ interface ComposerDraftSnapshot extends ComposerSendSnapshot {
+   reply: Message | null;
+ }
+ 
+-export function Composer({
++export const Composer = memo(function Composer({
+   bot: profile,
+   group,
+   members,
 @@ -159,7 +160,10 @@ export function Composer({
      state.instances.find((i) => i.instanceId === steerInstanceId)?.capabilities?.queueing === true;
    const composerTask = profile?.tasks?.find((task) => task.threadId === threadId);
@@ -1190,12 +1283,18 @@ index 27ae7d0..4b05820 100644
    const mentionListRef = useRef<HTMLDivElement>(null);
    const commandListRef = useRef<HTMLDivElement>(null);
  
+@@ -980,4 +997,4 @@ export function Composer({
+       </div>
+     </div>
+   );
+-}
++});
 diff --git a/src/components/ConversationShell.tsx b/src/components/ConversationShell.tsx
 new file mode 100644
-index 0000000..5f29e5d
+index 0000000..a1abcf2
 --- /dev/null
 +++ b/src/components/ConversationShell.tsx
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,185 @@
 +import { type CSSProperties, type ReactNode, type RefObject } from "react";
 +import { cn } from "@/lib/cn";
 +import type { CitationAttachment } from "@/lib/citations";
@@ -1355,6 +1454,7 @@ index 0000000..5f29e5d
 +
 +        <div
 +          ref={composerDockRef}
++          style={{ contain: "layout style" }}
 +          className={cn(
 +            "absolute inset-x-0 bottom-0 z-[2] chat-column-dock",
 +            dockPointerEventsNone && "pointer-events-none",
@@ -2088,15 +2188,22 @@ index 3d4a34b..daff559 100644
 -}
 +});
 diff --git a/src/components/HandoffExchange.tsx b/src/components/HandoffExchange.tsx
-index 21d2aad..7f6cda5 100644
+index 21d2aad..7960717 100644
 --- a/src/components/HandoffExchange.tsx
 +++ b/src/components/HandoffExchange.tsx
+@@ -1,5 +1,5 @@
+ // A teammate's hand-off, read in place of the asker's chat: the two bots' exchange, live, with no message box.
+-import { createContext, Fragment, use, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
++import { createContext, Fragment, memo, use, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+ import { ArrowLeftRight, ChevronLeft } from "lucide-react";
+ import { BotAvatar, InitialsAvatar } from "./Avatar";
+ import { BotExchangeStatus } from "./BotExchangeLine";
 @@ -43,7 +43,7 @@ export const OpenExchangeContext = createContext<((exchange: HandoffExchange) =>
  
  /** The main chat column: the chat, or a hand-off's exchange in its place. Back mounts the chat again, which opens
   * where the person was reading. */
 -export function HandoffExchangeHost({ bot, children }: { bot: Bot; children: ReactNode }) {
-+export function HandoffExchangeHost({ bot, nested = false, children }: { bot: Bot; nested?: boolean; children: ReactNode }) {
++export const HandoffExchangeHost = memo(function HandoffExchangeHost({ bot, nested = false, children }: { bot: Bot; nested?: boolean; children: ReactNode }) {
    const chat = `${bot.id}:${bot.threadId}`;
    const [open, setOpen] = useState<{ chat: string; exchange: HandoffExchange } | null>(null);
    if (open && open.chat !== chat) setOpen(null);
@@ -2109,7 +2216,8 @@ index 21d2aad..7f6cda5 100644
          : <OpenExchangeContext value={openExchange}>{children}</OpenExchangeContext>}
      </BotExchangesContext>
    );
- }
+-}
++});
  
 -export function HandoffExchangeView({ exchange: { asker, helper, threadId, id, endedAt }, onBack }: { exchange: HandoffExchange; onBack: () => void }) {
 +export function HandoffExchangeView({ exchange: { asker, helper, threadId, id, endedAt }, nested = false, onBack }: { exchange: HandoffExchange; nested?: boolean; onBack: () => void }) {
@@ -2412,10 +2520,10 @@ index 0000000..8ff7e18
 +  );
 +}
 diff --git a/src/components/MentionTextarea.tsx b/src/components/MentionTextarea.tsx
-index b79430e..f603bc5 100644
+index b79430e..29d8113 100644
 --- a/src/components/MentionTextarea.tsx
 +++ b/src/components/MentionTextarea.tsx
-@@ -14,38 +14,87 @@ export function MentionTextarea({ inputRef, peers, everyone = false, wrapperClas
+@@ -14,38 +14,88 @@ export function MentionTextarea({ inputRef, peers, everyone = false, wrapperClas
  }) {
    const [composing, setComposing] = useState(false);
    const mirrorRef = useRef<HTMLDivElement>(null);
@@ -2496,8 +2604,9 @@ index b79430e..f603bc5 100644
 +    resize(true);
 +  }, [props.className, resize]);
 +  useLayoutEffect(() => {
++    if (composing) return;
 +    resize(false);
-+  }, [props.value, resize]);
++  }, [props.value, composing, resize]);
    useLayoutEffect(() => {
      let width = inputRef.current?.clientWidth;
      const observer = new ResizeObserver(() => {
@@ -2515,7 +2624,7 @@ index b79430e..f603bc5 100644
    return <div data-composing={composing || undefined} className={cn("mention-editor relative min-w-0 flex-1 self-center", wrapperClassName)}>
      <div ref={mirrorRef} dir={props.dir} aria-hidden="true" className="mention-editor-mirror pointer-events-none absolute inset-0 overflow-hidden">
        <MentionText text={String(props.value ?? "")} peers={peers} everyone={everyone} />{"\n"}
-@@ -54,6 +103,6 @@ export function MentionTextarea({ inputRef, peers, everyone = false, wrapperClas
+@@ -54,6 +104,6 @@ export function MentionTextarea({ inputRef, peers, everyone = false, wrapperClas
        onCompositionStart={(event) => { setComposing(true); props.onCompositionStart?.(event); }}
        onCompositionEnd={(event) => { setComposing(false); props.onCompositionEnd?.(event); }}
        onBlur={(event) => { setComposing(false); props.onBlur?.(event); }}
@@ -2793,10 +2902,17 @@ index c87b351..7f9ce06 100644
    );
  }, sameProps);
 diff --git a/src/components/TurnPresence.tsx b/src/components/TurnPresence.tsx
-index 4c4a947..d54e0be 100644
+index 4c4a947..96843d3 100644
 --- a/src/components/TurnPresence.tsx
 +++ b/src/components/TurnPresence.tsx
-@@ -7,6 +7,7 @@ import { quietText, silenceText } from "@/lib/now-steps";
+@@ -1,12 +1,14 @@
+ import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
+ import { ChevronDown } from "lucide-react";
+ import { cn } from "@/lib/cn";
++import { subscribePolling } from "@/lib/runtime-scheduler";
+ import { WorkingTimer } from "@/components/WorkingIndicator";
+ import { phraseAt, phraseHoldMs } from "@/lib/live-activity";
+ import { quietText, silenceText } from "@/lib/now-steps";
  import { silentSince } from "@/state/turn-status";
  import { t } from "@/lib/i18n";
  import { formatElapsed } from "@/lib/working-time";
@@ -2804,7 +2920,7 @@ index 4c4a947..d54e0be 100644
  import type { StepQuiet } from "../../shared/turn-progress";
  
  const FADE_MS = 320;
-@@ -44,12 +45,12 @@ export function useRotatingPhrase(
+@@ -44,12 +46,12 @@ export function useRotatingPhrase(
  
  const SHEEN_PERIOD_MS = 2000;
  
@@ -2819,7 +2935,7 @@ index 4c4a947..d54e0be 100644
      </span>
    );
  }
-@@ -59,24 +60,26 @@ const NOTHING: readonly string[] = [];
+@@ -59,24 +61,24 @@ const NOTHING: readonly string[] = [];
  const Dot = () => <span aria-hidden="true" className="text-[12px] text-ink-tertiary"> · </span>;
  
  /** "last output 2 min ago" counts on by itself; the other states change only with a new frame. */
@@ -2830,9 +2946,10 @@ index 4c4a947..d54e0be 100644
 -    if (quiet.kind !== "output") return;
 +    if (quiet.kind !== "output" || !active) return;
      setNow(Date.now());
-     const timer = setInterval(() => setNow(Date.now()), 15_000);
-     return () => clearInterval(timer);
+-    const timer = setInterval(() => setNow(Date.now()), 15_000);
+-    return () => clearInterval(timer);
 -  }, [quiet]);
++    return subscribePolling("turn-presence:quiet", 15_000, () => setNow(Date.now()), { pauseWhenHidden: true });
 +  }, [quiet, active]);
    return <><Dot /><span data-turn-quiet="" className="text-[12px] text-ink-tertiary">{quietText(quiet, now)}</span></>;
  }
@@ -2842,16 +2959,17 @@ index 4c4a947..d54e0be 100644
 +function SilencePart({ threadId, active = true }: { threadId: string; active?: boolean }) {
    const [now, setNow] = useState(() => Date.now());
    useEffect(() => {
+-    const timer = setInterval(() => setNow(Date.now()), 15_000);
+-    return () => clearInterval(timer);
+-  }, []);
 +    if (!active) return;
 +    setNow(Date.now());
-     const timer = setInterval(() => setNow(Date.now()), 15_000);
-     return () => clearInterval(timer);
--  }, []);
-+  }, [active]);
++    return subscribePolling(`turn-presence:silence:${threadId}`, 15_000, () => setNow(Date.now()), { pauseWhenHidden: true });
++  }, [active, threadId]);
    const text = silenceText(silentSince(threadId), now);
    return text ? <><Dot /><span data-turn-silent="" className="text-[12px] text-ink-tertiary">{text}</span></> : null;
  }
-@@ -172,24 +175,25 @@ export function TurnPresence({
+@@ -172,24 +174,25 @@ export function TurnPresence({
      document.addEventListener("keydown", fold);
      return () => document.removeEventListener("keydown", fold);
    }, [open]);
@@ -2881,7 +2999,7 @@ index 4c4a947..d54e0be 100644
        {since !== null && (
          <>
            <Dot />
-@@ -204,6 +208,7 @@ export function TurnPresence({
+@@ -204,6 +207,7 @@ export function TurnPresence({
              <ShimmerPhrase
                key={`in:${current}`}
                text={current}
@@ -2889,7 +3007,7 @@ index 4c4a947..d54e0be 100644
                className={cn("truncate", previous !== null && "turn-phrase-in")}
              />
            </span>
-@@ -213,10 +218,10 @@ export function TurnPresence({
+@@ -213,10 +217,10 @@ export function TurnPresence({
                <span className="text-[12px] tabular-nums text-ink-tertiary" data-turn-size>{size}</span>
              </>
            )}
@@ -5541,6 +5659,95 @@ index b24606b..c67f7dc 100644
  }
  
  const MAX_NAMES = 3;
+diff --git a/src/lib/chat-width.test.ts b/src/lib/chat-width.test.ts
+index e4c81b8..391f886 100644
+--- a/src/lib/chat-width.test.ts
++++ b/src/lib/chat-width.test.ts
+@@ -61,10 +61,13 @@ describe("chat width", () => {
+   it("centers the transcript and the composer in one column, in a chat and in a room", () => {
+     expect(css).toMatch(/\.chat-column \{[^}]*margin-inline: auto;[^}]*max-width: var\(--chat-column-max\);/);
+     expect(css).toMatch(/\.chat-column-dock \{[^}]*margin-inline: auto;[^}]*max-width: calc\(var\(--chat-column-max\) \+ 2rem\);/);
++    const shellSource = readFileSync(join(root, "components", "ConversationShell.tsx"), "utf8");
++    expect(shellSource, "ConversationShell").toMatch(/className="glass-scroller-content chat-column /);
++    expect(shellSource, "ConversationShell").toMatch(/ref=\{composerDockRef\}[\s\S]*?chat-column-dock/);
+     for (const f of ["ChatView", "GroupView"]) {
+       const source = readFileSync(join(root, "components", `${f}.tsx`), "utf8");
+-      expect(source, f).toMatch(/className="glass-scroller-content chat-column /);
+-      expect(source, f).toMatch(/ref=\{composerDockRef\} className="[^"]* chat-column-dock"/);
++      expect(source, f).toMatch(/<ConversationShell\b/);
++      expect(source, f).toMatch(/composerDockRef=\{composerDockRef\}/);
+     }
+   });
+ 
+diff --git a/src/lib/composer-dock.ts b/src/lib/composer-dock.ts
+index 3d12f8b..2c69b23 100644
+--- a/src/lib/composer-dock.ts
++++ b/src/lib/composer-dock.ts
+@@ -1,4 +1,4 @@
+-import { useLayoutEffect, useState, type RefObject } from "react";
++import { useLayoutEffect, type RefObject } from "react";
+ 
+ /** Must equal Tailwind `gap-3` on the transcript stack. */
+ export const TRANSCRIPT_GAP = "0.75rem";
+@@ -12,26 +12,50 @@ export function transcriptEndPad(composerHeightPx: number): string {
+   return `calc(${height}px + ${TRANSCRIPT_GAP})`;
+ }
+ 
++export const COMPOSER_DOCK_PAD_VAR = `var(--composer-dock-pad, ${transcriptEndPad(FALLBACK_COMPOSER_PX)})`;
++export const COMPOSER_DOCK_BOX_VAR = `var(--composer-dock-box, ${FALLBACK_COMPOSER_PX}px)`;
++
+ export function messageBoxHeight(dock: Pick<DOMRect, "bottom">, box: Pick<DOMRect, "top"> | undefined): number {
+   return box ? Math.max(0, dock.bottom - box.top) : 0;
+ }
+ 
+-export function useComposerDockPad(ref: RefObject<HTMLElement | null>) {
+-  const [height, setHeight] = useState(0);
+-  const [box, setBox] = useState(0);
++const DOCK_RETURN = {
++  pad: COMPOSER_DOCK_PAD_VAR,
++  boxCss: COMPOSER_DOCK_BOX_VAR,
++  height: FALLBACK_COMPOSER_PX,
++  box: FALLBACK_COMPOSER_PX,
++} as const;
++
++export function useComposerDockPad(
++  ref: RefObject<HTMLElement | null>,
++  targetRef?: RefObject<HTMLElement | null>,
++) {
+   useLayoutEffect(() => {
+     const el = ref.current;
+     if (!el) return;
++    let lastPad = "";
++    let lastBox = "";
+     const apply = () => {
++      const target = targetRef?.current ?? el.parentElement;
++      if (!target) return;
+       const dock = el.getBoundingClientRect();
+-      setHeight(dock.height);
+-      setBox(messageBoxHeight(dock, el.querySelector("[data-look=composer]")?.getBoundingClientRect()));
++      const measured = dock.height > 0 ? dock.height : FALLBACK_COMPOSER_PX;
++      const pad = transcriptEndPad(measured);
++      const rawBox = messageBoxHeight(dock, el.querySelector("[data-look=composer]")?.getBoundingClientRect());
++      const boxCss = `${Math.ceil(rawBox > 0 ? rawBox : measured)}px`;
++      if (pad !== lastPad) {
++        lastPad = pad;
++        target.style.setProperty("--composer-dock-pad", pad);
++      }
++      if (boxCss !== lastBox) {
++        lastBox = boxCss;
++        target.style.setProperty("--composer-dock-box", boxCss);
++      }
+     };
+     apply();
+     const observer = new ResizeObserver(apply);
+     observer.observe(el);
+     return () => observer.disconnect();
+-  }, [ref]);
+-  const measured = height > 0 ? height : FALLBACK_COMPOSER_PX;
+-  return { pad: transcriptEndPad(measured), height: measured, box: box > 0 ? box : measured };
++  }, [ref, targetRef]);
++  return DOCK_RETURN;
+ }
 diff --git a/src/lib/computer-panel-view.test.ts b/src/lib/computer-panel-view.test.ts
 index 3dad02b..ae51b2b 100644
 --- a/src/lib/computer-panel-view.test.ts
@@ -5626,13 +5833,616 @@ index 0000000..d776cb9
 +    expect(unified.some(conversationBlockRests((m) => m.id === "b1"))).toBe(true);
 +  });
 +});
+diff --git a/src/lib/event-view-scope.test.ts b/src/lib/event-view-scope.test.ts
+new file mode 100644
+index 0000000..83277d1
+--- /dev/null
++++ b/src/lib/event-view-scope.test.ts
+@@ -0,0 +1,594 @@
++// @vitest-environment happy-dom
++import { createElement } from "react";
++import { flushSync } from "react-dom";
++import { createRoot, type Root } from "react-dom/client";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++
++import { ROOM_HOME_THREAD_ID } from "./room-home";
++import { resetCloudPowerForTests } from "./cloud-power";
++import { setWebPanels } from "./web-panel-preferences";
++import {
++  LIVE_EVENTS_SCOPE_DEBOUNCE_MS,
++  LIVE_EVENTS_SCOPE_PATH,
++  isThreadInSyncedLiveViewScope,
++  liveEventClientId,
++  openLiveEvents,
++  resetLiveEventViewScopeForTests,
++  setLiveEventViewScope,
++  type LiveEventSourceLike,
++  type LiveEventsPlatform,
++} from "./live-events";
++import {
++  StoreProvider,
++  deriveLiveEventViewScope,
++  initialState,
++  reducer,
++  useStore,
++  type Action,
++  type AppState,
++  type Bot,
++  type Group,
++  type Message,
++} from "@/state/store";
++
++class FakeEventSource implements LiveEventSourceLike {
++  onopen: (() => void) | null = null;
++  onerror: (() => void) | null = null;
++  onmessage: ((event: { data: string; lastEventId?: string }) => void) | null = null;
++  close = vi.fn();
++
++  constructor(readonly url: string) {}
++
++  open() {
++    this.onopen?.();
++  }
++
++  error() {
++    this.onerror?.();
++  }
++
++  message<T extends { kind: string }>(frame: T, lastEventId = "") {
++    this.onmessage?.({ data: JSON.stringify(frame), lastEventId });
++  }
++}
++
++function makePlatform() {
++  const sources: FakeEventSource[] = [];
++  const platform: LiveEventsPlatform = {
++    createEventSource: (url) => {
++      const source = new FakeEventSource(url);
++      sources.push(source);
++      return source;
++    },
++    isOnline: () => true,
++    isVisible: () => true,
++    now: () => Date.now(),
++  };
++  return { sources, platform };
++}
++
++const msg = (id: string, at: number, text = id): Message => ({
++  id,
++  role: "bot",
++  kind: "text",
++  text,
++  at,
++});
++
++const makeBot = (overrides: Partial<Bot> = {}): Bot => ({
++  id: "bot-a",
++  name: "Alpha",
++  title: "Assistant",
++  description: "",
++  color: "green",
++  threadId: "t-a",
++  busy: false,
++  unread: false,
++  notifications: false,
++  soul: "",
++  cwd: "/tmp",
++  autoApprove: false,
++  alwaysAllow: [],
++  modelSelection: { instanceId: "inst-1", model: "m-1" },
++  tasks: [{ threadId: "t-a", title: "Thread A", createdAt: 1, updatedAt: 100 }],
++  messages: [msg("m-a1", 100)],
++  hasMore: false,
++  ...overrides,
++});
++
++const makeGroup = (overrides: Partial<Group> = {}): Group => ({
++  id: "grp-1",
++  name: "Room 1",
++  threadId: "g-1",
++  memberIds: ["bot-a", "bot-b"],
++  defaultResponder: { kind: "auto" },
++  bulletin: "",
++  unread: false,
++  createdAt: 1,
++  tasks: [
++    { threadId: "g-1", title: "Topic 1", createdAt: 1, updatedAt: 100 },
++    { threadId: "g-2", title: "Topic 2", createdAt: 2, updatedAt: 100 },
++  ],
++  messages: [msg("gm-1", 100)],
++  hasMore: false,
++  ...overrides,
++});
++
++const flushMicrotasks = async () => {
++  for (let i = 0; i < 6; i++) await Promise.resolve();
++};
++
++describe("live-events view-scope transport", () => {
++  beforeEach(() => {
++    vi.useFakeTimers();
++    resetLiveEventViewScopeForTests();
++    resetCloudPowerForTests();
++  });
++
++  afterEach(() => {
++    resetLiveEventViewScopeForTests();
++    resetCloudPowerForTests();
++    vi.unstubAllGlobals();
++    vi.useRealTimers();
++  });
++
++  it("captures hello clientId, dedups signatures, debounces rapid updates, and replays on reconnect", async () => {
++    const scopePosts: Array<Record<string, unknown>> = [];
++    vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
++      if (String(input) === LIVE_EVENTS_SCOPE_PATH) {
++        scopePosts.push(JSON.parse(String(init?.body ?? "{}")));
++        return new Response(JSON.stringify({ ok: true, matched: 1 }), { status: 200 });
++      }
++      return new Response("{}", { status: 200 });
++    }));
++
++    const { sources, platform } = makePlatform();
++    // Scope declared before hello is buffered and sent immediately once hello supplies clientId.
++    setLiveEventViewScope({ activeThreadIds: ["t-b", "t-a", "t-a", ""], watchingComputerBotIds: [] });
++    const stop = openLiveEvents(
++      { onFrame: vi.fn(), onSnapshotRequired: async () => true, retryMinMs: 50, retryMaxMs: 50 },
++      platform,
++    );
++
++    expect(liveEventClientId()).toBeNull();
++    expect(scopePosts).toHaveLength(0);
++
++    sources[0]!.open();
++    sources[0]!.message({ kind: "hello", cursor: "run1:10", resumed: true, clientId: "cid-1" });
++    await flushMicrotasks();
++
++    expect(liveEventClientId()).toBe("cid-1");
++    expect(scopePosts).toEqual([
++      { clientId: "cid-1", activeThreadIds: ["t-a", "t-b"], watchingComputerBotIds: [] },
++    ]);
++    expect(isThreadInSyncedLiveViewScope("t-a")).toBe(true);
++    expect(isThreadInSyncedLiveViewScope("t-c")).toBe(false);
++
++    // Same scope with different order / duplicates is deduped.
++    setLiveEventViewScope({ activeThreadIds: ["t-a", "t-b"], watchingComputerBotIds: [] });
++    vi.advanceTimersByTime(LIVE_EVENTS_SCOPE_DEBOUNCE_MS + 10);
++    await flushMicrotasks();
++    expect(scopePosts).toHaveLength(1);
++
++    // Rapid switches within the debounce window coalesce into a single POST.
++    setLiveEventViewScope({ activeThreadIds: ["t-2"], watchingComputerBotIds: [] });
++    vi.advanceTimersByTime(Math.floor(LIVE_EVENTS_SCOPE_DEBOUNCE_MS / 2));
++    setLiveEventViewScope({ activeThreadIds: ["t-3"], watchingComputerBotIds: ["bot-3"] });
++    expect(scopePosts).toHaveLength(1);
++    vi.advanceTimersByTime(LIVE_EVENTS_SCOPE_DEBOUNCE_MS);
++    await flushMicrotasks();
++    expect(scopePosts).toEqual([
++      { clientId: "cid-1", activeThreadIds: ["t-a", "t-b"], watchingComputerBotIds: [] },
++      { clientId: "cid-1", activeThreadIds: ["t-3"], watchingComputerBotIds: ["bot-3"] },
++    ]);
++
++    // Disconnect and reconnect with a new clientId: replays latest scope automatically.
++    sources[0]!.error();
++    expect(liveEventClientId()).toBeNull();
++    vi.advanceTimersByTime(50);
++    expect(sources).toHaveLength(2);
++    sources[1]!.open();
++    sources[1]!.message({ kind: "hello", cursor: "run1:11", resumed: true, clientId: "cid-2" });
++    await flushMicrotasks();
++    expect(liveEventClientId()).toBe("cid-2");
++    expect(scopePosts).toEqual([
++      { clientId: "cid-1", activeThreadIds: ["t-a", "t-b"], watchingComputerBotIds: [] },
++      { clientId: "cid-1", activeThreadIds: ["t-3"], watchingComputerBotIds: ["bot-3"] },
++      { clientId: "cid-2", activeThreadIds: ["t-3"], watchingComputerBotIds: ["bot-3"] },
++    ]);
++
++    // Passing null restores full stream on server.
++    setLiveEventViewScope(null);
++    vi.advanceTimersByTime(LIVE_EVENTS_SCOPE_DEBOUNCE_MS);
++    await flushMicrotasks();
++    expect(scopePosts.at(-1)).toEqual({ clientId: "cid-2", scope: null });
++    expect(isThreadInSyncedLiveViewScope("any-thread")).toBe(true);
++
++    stop();
++  });
++
++  it("silently degrades when hello lacks clientId or POST /api/events/scope returns 404", async () => {
++    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ error: "not found" }), { status: 404 }));
++    vi.stubGlobal("fetch", fetchMock);
++
++    const { sources, platform } = makePlatform();
++    const stop = openLiveEvents(
++      { onFrame: vi.fn(), onSnapshotRequired: async () => true, retryMinMs: 50, retryMaxMs: 50 },
++      platform,
++    );
++
++    // Older server without clientId in hello: sends no scope POST.
++    sources[0]!.open();
++    sources[0]!.message({ kind: "hello", cursor: "oldrun:1", resumed: true });
++    setLiveEventViewScope({ activeThreadIds: ["t-1"], watchingComputerBotIds: [] });
++    vi.advanceTimersByTime(LIVE_EVENTS_SCOPE_DEBOUNCE_MS + 10);
++    await flushMicrotasks();
++    expect(fetchMock).not.toHaveBeenCalled();
++
++    // Server sends clientId but /api/events/scope returns 404: disables further POSTs silently.
++    sources[0]!.error();
++    vi.advanceTimersByTime(50);
++    sources[1]!.open();
++    sources[1]!.message({ kind: "hello", cursor: "oldrun:2", resumed: true, clientId: "cid-404" });
++    await flushMicrotasks();
++    expect(fetchMock).toHaveBeenCalledTimes(1);
++    expect(isThreadInSyncedLiveViewScope("t-other")).toBe(true);
++
++    // Further scope updates and reconnects on the same stream prefix do not spam 404.
++    setLiveEventViewScope({ activeThreadIds: ["t-2"], watchingComputerBotIds: ["bot-1"] });
++    vi.advanceTimersByTime(LIVE_EVENTS_SCOPE_DEBOUNCE_MS + 10);
++    await flushMicrotasks();
++    expect(fetchMock).toHaveBeenCalledTimes(1);
++
++    sources[1]!.error();
++    vi.advanceTimersByTime(50);
++    sources[2]!.open();
++    sources[2]!.message({ kind: "hello", cursor: "oldrun:3", resumed: true, clientId: "cid-404-b" });
++    await flushMicrotasks();
++    expect(fetchMock).toHaveBeenCalledTimes(1);
++
++    // Upgraded server with a fresh stream prefix re-enables view-scope sync.
++    fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({ ok: true, matched: 1 }), { status: 200 }));
++    sources[2]!.error();
++    vi.advanceTimersByTime(50);
++    sources[3]!.open();
++    sources[3]!.message({ kind: "hello", cursor: "newrun:1", resumed: false, clientId: "cid-new" });
++    await flushMicrotasks();
++    expect(fetchMock).toHaveBeenCalledTimes(2);
++    expect(isThreadInSyncedLiveViewScope("t-2")).toBe(true);
++    expect(isThreadInSyncedLiveViewScope("t-other")).toBe(false);
++
++    stop();
++  });
++});
++
++describe("deriveLiveEventViewScope", () => {
++  afterEach(() => {
++    setWebPanels([]);
++  });
++
++  it("collects main thread, switchingTo, forkPanel thread, pinned web-panel thread, and panelBot computer watch", () => {
++    const botA = makeBot({ id: "bot-a", threadId: "t-a", switchingTo: "t-a-next" });
++    const botB = makeBot({ id: "bot-b", threadId: "t-b" });
++    const room = makeGroup({ id: "grp-1", threadId: "g-1", switchingTo: "g-2" });
++
++    // Primary bot + switchingTo + forkPanel + computerOpen on left pane
++    const chatState: AppState = {
++      ...initialState,
++      hydrated: true,
++      activeView: "chat",
++      selectedId: "bot-a",
++      bots: [botA, botB],
++      groups: [room],
++      computerOpen: true,
++      config: { features: { threadTabs: true } } as AppState["config"],
++      forkPanel: {
++        kind: "bot",
++        ownerId: "bot-b",
++        threadId: "t-b",
++        loadId: "load-1",
++        messages: [],
++        activeLeafId: null,
++        hasMore: false,
++        loading: false,
++        loadFailed: false,
++      },
++      splitActivePane: "left",
++    };
++    expect(deriveLiveEventViewScope(chatState)).toEqual({
++      activeThreadIds: ["t-a", "t-a-next", "t-b"],
++      watchingComputerBotIds: ["bot-a"],
++    });
++
++    // Split right pane focused with computerOpen watches right pane's panelBot
++    expect(deriveLiveEventViewScope({ ...chatState, splitActivePane: "right" })).toEqual({
++      activeThreadIds: ["t-a", "t-a-next", "t-b"],
++      watchingComputerBotIds: ["bot-b"],
++    });
++
++    // Room chat excludes ROOM_HOME_THREAD_ID and watches no computer bot
++    expect(
++      deriveLiveEventViewScope({
++        ...chatState,
++        selectedId: "grp-1",
++        forkPanel: {
++          kind: "group",
++          ownerId: "grp-1",
++          threadId: ROOM_HOME_THREAD_ID,
++          loadId: "load-2",
++          messages: [],
++          activeLeafId: null,
++          hasMore: false,
++          loading: false,
++          loadFailed: false,
++        },
++        splitActivePane: "left",
++      }),
++    ).toEqual({
++      activeThreadIds: ["g-1", "g-2"],
++      watchingComputerBotIds: [],
++    });
++
++    // Web panel pinned chat page includes its page.threadId only
++    setWebPanels([
++      {
++        id: "panel-pinned",
++        name: "Report",
++        page: { botId: "bot-b", threadId: "t-pinned", messageId: "m-page" },
++      },
++      {
++        id: "panel-url",
++        name: "Docs",
++        url: "https://example.com",
++      },
++    ]);
++    expect(
++      deriveLiveEventViewScope({
++        ...chatState,
++        activeView: "web-panel",
++        webPanelId: "panel-pinned",
++        computerOpen: false,
++      }),
++    ).toEqual({
++      activeThreadIds: ["t-pinned"],
++      watchingComputerBotIds: [],
++    });
++    expect(
++      deriveLiveEventViewScope({
++        ...chatState,
++        activeView: "web-panel",
++        webPanelId: "panel-url",
++        computerOpen: false,
++      }),
++    ).toEqual({
++      activeThreadIds: [],
++      watchingComputerBotIds: [],
++    });
++  });
++});
++
++describe("background summary stale marking & switch-back backfill", () => {
++  beforeEach(() => {
++    resetLiveEventViewScopeForTests();
++  });
++
++  afterEach(() => {
++    resetLiveEventViewScopeForTests();
++    vi.unstubAllGlobals();
++  });
++
++  it("marks background bot and group threads stale on updatedAt/unread summary changes without marking visible threads", () => {
++    const botA = makeBot({ id: "bot-a", threadId: "t-a", tasks: [{ threadId: "t-a", title: "A", createdAt: 1, updatedAt: 100 }] });
++    const botB = makeBot({ id: "bot-b", threadId: "t-b", tasks: [{ threadId: "t-b", title: "B", createdAt: 1, updatedAt: 100 }] });
++    const room = makeGroup({ id: "grp-1", threadId: "g-1" });
++    const dm = makeGroup({ id: "dm-1", threadId: "dm-t1", dm: true, tasks: undefined, unread: false });
++
++    let state: AppState = {
++      ...initialState,
++      hydrated: true,
++      activeView: "chat",
++      selectedId: "bot-a",
++      bots: [botA, botB],
++      groups: [room, dm],
++    };
++
++    // Visible bot summary update does NOT mark t-a stale
++    state = reducer(state, {
++      type: "botPatched",
++      bot: {
++        ...botA,
++        tasks: [{ threadId: "t-a", title: "A", createdAt: 1, updatedAt: 200 }],
++      },
++    });
++    expect(state.staleThreads["t-a"]).toBeUndefined();
++
++    // Background bot partial summary update with bumped updatedAt marks t-b stale
++    state = reducer(state, {
++      type: "botPatched",
++      tasksPartial: true,
++      bot: {
++        ...botB,
++        unread: true,
++        tasks: [{ threadId: "t-b", title: "B", createdAt: 1, updatedAt: 250, unread: true }],
++      },
++    });
++    expect(state.staleThreads["t-b"]).toBe(true);
++    expect(state.threadsById["t-b"]?.stale).toBe(true);
++
++    // Background room summary update marks changed room threads stale
++    state = reducer(state, {
++      type: "groupPatched",
++      group: {
++        id: "grp-1",
++        unread: true,
++        tasks: [
++          { threadId: "g-1", title: "Topic 1", createdAt: 1, updatedAt: 300, unread: true },
++          { threadId: "g-2", title: "Topic 2", createdAt: 2, updatedAt: 100, unread: false },
++        ],
++      },
++    });
++    expect(state.staleThreads["g-1"]).toBe(true);
++    expect(state.staleThreads["g-2"]).toBeUndefined();
++
++    // Background DM group without tasks marks dm-t1 stale when unread flips true
++    state = reducer(state, {
++      type: "groupPatched",
++      group: { id: "dm-1", unread: true },
++    });
++    expect(state.staleThreads["dm-t1"]).toBe(true);
++
++    // While in a non-chat view, selected bot's thread is off-screen so summary update marks it stale too
++    state = reducer({ ...state, activeView: "routines" }, {
++      type: "botPatched",
++      bot: {
++        ...botA,
++        unread: true,
++        tasks: [{ threadId: "t-a", title: "A", createdAt: 1, updatedAt: 400, unread: true }],
++      },
++    });
++    expect(state.staleThreads["t-a"]).toBe(true);
++  });
++
++  it("end-to-end: StoreProvider scopes SSE, marks filtered background thread stale via bot summary, and auto-backfills tail on switch back", async () => {
++    const opened: FixtureEs[] = [];
++    class FixtureEs {
++      onopen: (() => void) | null = null;
++      onerror: (() => void) | null = null;
++      onmessage: ((event: { data: string; lastEventId?: string }) => void) | null = null;
++      constructor(readonly url: string) {
++        opened.push(this);
++      }
++      close() {}
++      open() {
++        this.onopen?.();
++      }
++      send(frame: object, id?: string) {
++        this.onmessage?.({ data: JSON.stringify(frame), lastEventId: id });
++      }
++    }
++
++    const botA = makeBot({
++      id: "bot-a",
++      threadId: "t-a",
++      tasks: [{ threadId: "t-a", title: "A", createdAt: 1, updatedAt: 100 }],
++      messages: [msg("m-a1", 100, "hello A")],
++    });
++    const botB = makeBot({
++      id: "bot-b",
++      name: "Beta",
++      threadId: "t-b",
++      tasks: [{ threadId: "t-b", title: "B", createdAt: 1, updatedAt: 100 }],
++      messages: [msg("m-b1", 100, "old B")],
++    });
++
++    const scopePosts: Array<Record<string, unknown>> = [];
++    const snapshotRequests: string[] = [];
++    vi.stubGlobal("EventSource", FixtureEs);
++    vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
++      const path = String(input);
++      if (path === LIVE_EVENTS_SCOPE_PATH) {
++        scopePosts.push(JSON.parse(String(init?.body ?? "{}")));
++        return new Response(JSON.stringify({ ok: true, matched: 1 }), { status: 200 });
++      }
++      if (path.startsWith("/api/bots?")) {
++        return new Response(JSON.stringify({ bots: [botA, botB], groups: [] }), { status: 200 });
++      }
++      if (path.startsWith("/api/threads/t-b/snapshot")) {
++        snapshotRequests.push(path);
++        return new Response(
++          JSON.stringify({
++            messages: [msg("m-b1", 100, "old B"), msg("m-b2", 200, "missed while in background")],
++            hasMore: false,
++            activeLeafId: "m-b2",
++          }),
++          { status: 200 },
++        );
++      }
++      if (path.startsWith("/api/instances")) return new Response(JSON.stringify({ instances: [] }), { status: 200 });
++      if (path.startsWith("/api/config")) return new Response(JSON.stringify({}), { status: 200 });
++      if (path.startsWith("/api/routines")) return new Response(JSON.stringify({ routines: [], runs: [] }), { status: 200 });
++      if (path.startsWith("/api/webhooks")) return new Response(JSON.stringify({ webhooks: [], attempts: [] }), { status: 200 });
++      if (path.startsWith("/api/notifications")) return new Response(JSON.stringify({ notifications: [] }), { status: 200 });
++      return new Response(JSON.stringify({}), { status: 200 });
++    }));
++
++    let seen!: AppState;
++    let storeDispatch!: React.Dispatch<Action>;
++    function Probe() {
++      const ctx = useStore();
++      seen = ctx.state;
++      storeDispatch = ctx.dispatch;
++      return null;
++    }
++
++    const container = document.createElement("div");
++    document.body.append(container);
++    const root: Root = createRoot(container);
++    const wait = (ms = 60) => new Promise((resolve) => setTimeout(resolve, ms));
++
++    try {
++      flushSync(() => root.render(createElement(StoreProvider, null, createElement(Probe))));
++      await wait(20);
++      opened[0]!.open();
++      opened[0]!.send({ kind: "hello", resumed: false, cursor: "run1:1", clientId: "cid-store" });
++      await wait(80);
++
++      // Initial scope synced for bot-a / t-a
++      expect(seen.selectedId).toBe("bot-a");
++      expect(scopePosts.at(-1)).toEqual({
++        clientId: "cid-store",
++        activeThreadIds: ["t-a"],
++        watchingComputerBotIds: [],
++      });
++
++      // Server filters out message(t-b) and sends ONLY bot summary frame for bot-b
++      opened[0]!.send(
++        {
++          kind: "bot",
++          bot: {
++            ...botB,
++            unread: true,
++            tasks: [{ threadId: "t-b", title: "B", createdAt: 1, updatedAt: 200, unread: true }],
++          },
++        },
++        "run1:2",
++      );
++      await wait(40);
++      expect(seen.staleThreads["t-b"]).toBe(true);
++      expect(snapshotRequests).toHaveLength(0);
++
++      // Switch to bot-b: scope updates to t-b AND followHeldTails automatically fetches tail page
++      flushSync(() => storeDispatch({ type: "select", id: "bot-b" }));
++      await wait(80);
++
++      expect(snapshotRequests.length).toBeGreaterThanOrEqual(1);
++      expect(seen.staleThreads["t-b"]).toBeUndefined();
++      expect(seen.bots.find((b) => b.id === "bot-b")?.messages.map((m) => m.id)).toEqual(["m-b1", "m-b2"]);
++      expect(scopePosts.at(-1)).toEqual({
++        clientId: "cid-store",
++        activeThreadIds: ["t-b"],
++        watchingComputerBotIds: [],
++      });
++
++      // Opening and closing computer panel updates watchingComputerBotIds
++      flushSync(() => storeDispatch({ type: "toggleComputer", open: true }));
++      await wait(80);
++      expect(scopePosts.at(-1)).toEqual({
++        clientId: "cid-store",
++        activeThreadIds: ["t-b"],
++        watchingComputerBotIds: ["bot-b"],
++      });
++
++      flushSync(() => storeDispatch({ type: "toggleComputer", open: false }));
++      await wait(80);
++      expect(scopePosts.at(-1)).toEqual({
++        clientId: "cid-store",
++        activeThreadIds: ["t-b"],
++        watchingComputerBotIds: [],
++      });
++    } finally {
++      root.unmount();
++      container.remove();
++    }
++  });
++});
 diff --git a/src/lib/live-events.ts b/src/lib/live-events.ts
-index 5600f0f..b3003d7 100644
+index 5600f0f..d9d7809 100644
 --- a/src/lib/live-events.ts
 +++ b/src/lib/live-events.ts
-@@ -3,8 +3,8 @@ import type { ServerFrame } from "../../shared/wire";
+@@ -1,12 +1,14 @@
+ // EventSource hides SSE comment keepalives, so liveness comes from the server's visible `ping` frame.
+ import type { ServerFrame } from "../../shared/wire";
  import { cloudAsleep, markCloudAsleep, onCloudPower, sleepingFrame } from "./cloud-power";
- import { relayEventSource, relayLink, type LiveEventSourceLike } from "./relay-server";
+-import { relayEventSource, relayLink, type LiveEventSourceLike } from "./relay-server";
++import { relayEventSource, relayLink, serverFetch, type LiveEventSourceLike } from "./relay-server";
  import { recordBotTextMessage, recordRuntimeEvent } from "./voice-latency-probe";
 -import { noteTurnEvent } from "@/state/turn-status";
 -import { forgetLiveReplies, noteLiveReplyEvent, noteLiveReplyMessage } from "@/state/live-reply";
@@ -5640,8 +6450,231 @@ index 5600f0f..b3003d7 100644
 +import { flushLiveReplyNotifications, forgetLiveReplies, noteLiveReplyEvent, noteLiveReplyMessage } from "@/state/live-reply";
  
  export const LIVE_EVENTS_PATH = "/api/events";
++export const LIVE_EVENTS_SCOPE_PATH = "/api/events/scope";
++export const LIVE_EVENTS_SCOPE_DEBOUNCE_MS = 40;
  export const LIVE_EVENTS_STALE_MS = 40_000;
-@@ -105,7 +105,9 @@ export function publishLiveFrame(frame: ServerFrame): void {
+ export const LIVE_EVENTS_RETRY_MIN_MS = 500;
+ export const LIVE_EVENTS_RETRY_MAX_MS = 10_000;
+@@ -30,9 +32,218 @@ export interface LiveFrame {
+   kind: string;
+   cursor?: string;
+   resumed?: boolean;
++  clientId?: string;
+   event?: unknown;
+ }
+ 
++export interface LiveEventViewScope {
++  activeThreadIds: readonly string[];
++  watchingComputerBotIds: readonly string[];
++}
++
++interface NormalizedLiveEventViewScope {
++  activeThreadIds: string[];
++  watchingComputerBotIds: string[];
++}
++
++let activeClientId: string | null = null;
++let activeStreamPrefix: string | null = null;
++let desiredViewScope: NormalizedLiveEventViewScope | null | undefined = undefined;
++let desiredViewScopeSignature: string | null = null;
++let viewScopeTimer: ReturnType<typeof setTimeout> | null = null;
++let lastSyncedViewScopeKey: string | null = null;
++let inFlightViewScopeKey: string | null = null;
++let syncedActiveThreadIds: ReadonlySet<string> | null = null;
++let viewScopeSyncSeq = 0;
++let viewScopeUnsupported = false;
++let retriedUnmatchedClientId: string | null = null;
++
++function normalizeScopeIds(ids: readonly string[] | undefined): string[] {
++  if (!ids || ids.length === 0) return [];
++  const unique = new Set<string>();
++  for (const id of ids) {
++    if (typeof id === "string" && id.length > 0) unique.add(id);
++  }
++  return [...unique].sort();
++}
++
++function normalizeLiveEventViewScope(
++  scope: LiveEventViewScope | null,
++): { scope: NormalizedLiveEventViewScope | null; signature: string } {
++  if (scope === null) return { scope: null, signature: "null" };
++  const activeThreadIds = normalizeScopeIds(scope.activeThreadIds);
++  const watchingComputerBotIds = normalizeScopeIds(scope.watchingComputerBotIds);
++  return {
++    scope: { activeThreadIds, watchingComputerBotIds },
++    signature: JSON.stringify([activeThreadIds, watchingComputerBotIds]),
++  };
++}
++
++function clearViewScopeTimer(): void {
++  if (viewScopeTimer === null) return;
++  clearTimeout(viewScopeTimer);
++  viewScopeTimer = null;
++}
++
++function cursorStreamPrefix(cursor: string | undefined): string | null {
++  if (typeof cursor !== "string") return null;
++  const colon = cursor.indexOf(":");
++  return colon > 0 ? cursor.slice(0, colon) : null;
++}
++
++function flushLiveEventViewScope(): void {
++  clearViewScopeTimer();
++  if (viewScopeUnsupported || cloudAsleep()) return;
++  const clientId = activeClientId;
++  const signature = desiredViewScopeSignature;
++  const scope = desiredViewScope;
++  if (!clientId || signature === null || scope === undefined) return;
++  const targetKey = `${clientId}|${signature}`;
++  if (targetKey === lastSyncedViewScopeKey || targetKey === inFlightViewScopeKey) return;
++  if (!relayLink() && typeof globalThis.fetch !== "function") return;
++
++  inFlightViewScopeKey = targetKey;
++  const seq = ++viewScopeSyncSeq;
++  const body = scope === null
++    ? { clientId, scope: null }
++    : {
++        clientId,
++        activeThreadIds: scope.activeThreadIds,
++        watchingComputerBotIds: scope.watchingComputerBotIds,
++      };
++  void serverFetch(LIVE_EVENTS_SCOPE_PATH, {
++    method: "POST",
++    headers: { "content-type": "application/json" },
++    body: JSON.stringify(body),
++  })
++    .then(async (res) => {
++      if (inFlightViewScopeKey === targetKey) inFlightViewScopeKey = null;
++      if (res.status === 404 || res.status === 405 || res.status === 501) {
++        viewScopeUnsupported = true;
++        syncedActiveThreadIds = null;
++        clearViewScopeTimer();
++        return;
++      }
++      if (!res.ok) return;
++      let matched: number | undefined;
++      try {
++        const parsed = await res.json();
++        if (parsed && typeof parsed === "object" && typeof (parsed as { matched?: unknown }).matched === "number") {
++          matched = (parsed as { matched: number }).matched;
++        }
++      } catch {
++        // An empty 200 body still counts as acknowledged.
++      }
++      if (matched === 0) {
++        if (
++          activeClientId === clientId &&
++          desiredViewScopeSignature === signature &&
++          retriedUnmatchedClientId !== clientId &&
++          !viewScopeUnsupported
++        ) {
++          retriedUnmatchedClientId = clientId;
++          scheduleViewScopeSync(LIVE_EVENTS_SCOPE_DEBOUNCE_MS);
++        }
++        return;
++      }
++      if (seq === viewScopeSyncSeq && activeClientId === clientId && desiredViewScopeSignature === signature) {
++        lastSyncedViewScopeKey = targetKey;
++        syncedActiveThreadIds = scope === null ? null : new Set(scope.activeThreadIds);
++        return;
++      }
++      if (activeClientId && desiredViewScopeSignature !== null) {
++        const latestKey = `${activeClientId}|${desiredViewScopeSignature}`;
++        if (latestKey !== lastSyncedViewScopeKey && latestKey !== inFlightViewScopeKey && viewScopeTimer === null) {
++          scheduleViewScopeSync(LIVE_EVENTS_SCOPE_DEBOUNCE_MS);
++        }
++      }
++    })
++    .catch(() => {
++      if (inFlightViewScopeKey === targetKey) inFlightViewScopeKey = null;
++    });
++}
++
++function scheduleViewScopeSync(delayMs = LIVE_EVENTS_SCOPE_DEBOUNCE_MS): void {
++  if (viewScopeUnsupported || !activeClientId || desiredViewScopeSignature === null || cloudAsleep()) return;
++  const targetKey = `${activeClientId}|${desiredViewScopeSignature}`;
++  if (targetKey === lastSyncedViewScopeKey || targetKey === inFlightViewScopeKey) return;
++  clearViewScopeTimer();
++  if (delayMs <= 0) {
++    flushLiveEventViewScope();
++    return;
++  }
++  viewScopeTimer = setTimeout(() => {
++    viewScopeTimer = null;
++    flushLiveEventViewScope();
++  }, delayMs);
++}
++
++function noteLiveHelloClientId(clientId: string | null, cursor?: string): void {
++  const prefix = cursorStreamPrefix(cursor);
++  if (prefix !== null && activeStreamPrefix !== null && prefix !== activeStreamPrefix) {
++    // A fresh server run may now support POST /api/events/scope even if an older server returned 404.
++    viewScopeUnsupported = false;
++  }
++  if (prefix !== null) activeStreamPrefix = prefix;
++  if (activeClientId !== clientId) {
++    syncedActiveThreadIds = null;
++    retriedUnmatchedClientId = null;
++  }
++  activeClientId = clientId;
++  if (!clientId) {
++    clearViewScopeTimer();
++    return;
++  }
++  if (desiredViewScopeSignature !== null) {
++    scheduleViewScopeSync(0);
++  }
++}
++
++function clearLiveHelloClientId(clientId: string): void {
++  if (activeClientId !== clientId) return;
++  activeClientId = null;
++  syncedActiveThreadIds = null;
++  retriedUnmatchedClientId = null;
++  clearViewScopeTimer();
++}
++
++export function liveEventClientId(): string | null {
++  return activeClientId;
++}
++
++/** True when the active SSE stream is not filtering `threadId` out (either no scope is enforced, or `threadId` is acknowledged in the server's active set). */
++export function isThreadInSyncedLiveViewScope(threadId: string): boolean {
++  return syncedActiveThreadIds === null || syncedActiveThreadIds.has(threadId);
++}
++
++/** Updates the server-side SSE view scope for the active connection (signature-deduped, lightly debounced, replayed on reconnect, and silently downgraded on 404/older servers). */
++export function setLiveEventViewScope(scope: LiveEventViewScope | null): void {
++  const normalized = normalizeLiveEventViewScope(scope);
++  if (normalized.signature === desiredViewScopeSignature) {
++    const targetKey = activeClientId ? `${activeClientId}|${normalized.signature}` : null;
++    if (!targetKey || targetKey === lastSyncedViewScopeKey || targetKey === inFlightViewScopeKey || viewScopeTimer !== null) {
++      return;
++    }
++  }
++  desiredViewScope = normalized.scope;
++  desiredViewScopeSignature = normalized.signature;
++  scheduleViewScopeSync(LIVE_EVENTS_SCOPE_DEBOUNCE_MS);
++}
++
++export function resetLiveEventViewScopeForTests(): void {
++  clearViewScopeTimer();
++  activeClientId = null;
++  activeStreamPrefix = null;
++  desiredViewScope = undefined;
++  desiredViewScopeSignature = null;
++  lastSyncedViewScopeKey = null;
++  inFlightViewScopeKey = null;
++  syncedActiveThreadIds = null;
++  viewScopeSyncSeq = 0;
++  viewScopeUnsupported = false;
++  retriedUnmatchedClientId = null;
++}
++
+ export type { LiveEventSourceLike };
+ 
+ interface ListenerTarget {
+@@ -105,7 +316,9 @@ export function publishLiveFrame(frame: ServerFrame): void {
  }
  
  export function publishMissedFrames(): void {
@@ -5651,6 +6684,48 @@ index 5600f0f..b3003d7 100644
    for (const listener of liveFrameListeners) listener.onMissedFrames?.();
  }
  
+@@ -133,11 +346,13 @@ function parseLiveFrame(data: string): LiveFrame | null {
+     kind?: unknown;
+     cursor?: unknown;
+     resumed?: unknown;
++    clientId?: unknown;
+     event?: unknown;
+   };
+   if (candidate.kind !== String(candidate.kind)) return null;
+   if (candidate.cursor !== undefined && candidate.cursor !== String(candidate.cursor)) return null;
+   if (candidate.resumed !== undefined && candidate.resumed !== Boolean(candidate.resumed)) return null;
++  if (candidate.clientId !== undefined && candidate.clientId !== String(candidate.clientId)) return null;
+   return candidate as LiveFrame;
+ }
+ 
+@@ -219,6 +434,7 @@ export function openLiveEvents(
+ 
+   let stopped = false;
+   let source: LiveEventSourceLike | null = null;
++  let instanceClientId: string | null = null;
+   let sourceScreens = screensWanted();
+   let retryTimer: ReturnType<typeof setTimeout> | null = null;
+   let retryAttempt = 0;
+@@ -241,6 +457,10 @@ export function openLiveEvents(
+   const closeSource = () => {
+     const current = source;
+     source = null;
++    if (instanceClientId) {
++      clearLiveHelloClientId(instanceClientId);
++      instanceClientId = null;
++    }
+     if (!current) return;
+     if (pendingSnapshot?.source === current) {
+       snapshotGeneration += 1;
+@@ -310,6 +530,8 @@ export function openLiveEvents(
+       }
+ 
+       if (frame.kind === "hello") {
++        instanceClientId = typeof frame.clientId === "string" && frame.clientId.length > 0 ? frame.clientId : null;
++        noteLiveHelloClientId(instanceClientId, frame.cursor);
+         // Replay frames follow `resumed:true`: advancing to hello's cursor now could skip one if the socket dies mid-replay.
+         if (frame.resumed === false) {
+           const generation = ++snapshotGeneration;
 diff --git a/src/lib/transcript-expansion.test.ts b/src/lib/transcript-expansion.test.ts
 new file mode 100644
 index 0000000..842ce9f
@@ -6538,6 +7613,778 @@ index 0000000..95149bd
 +  }, [open]);
 +
 +  return { open, setOpen, toggle, anchorRef };
++}
+diff --git a/src/lib/virtual-transcript.test.ts b/src/lib/virtual-transcript.test.ts
+new file mode 100644
+index 0000000..947a8ed
+--- /dev/null
++++ b/src/lib/virtual-transcript.test.ts
+@@ -0,0 +1,269 @@
++// @vitest-environment happy-dom
++import { createElement } from "react";
++import { flushSync } from "react-dom";
++import { createRoot, type Root } from "react-dom/client";
++import { describe, expect, it } from "vitest";
++import {
++  DEFAULT_VIRTUAL_OVERSCAN_PX,
++  DEFAULT_VIRTUAL_ROW_HEIGHT,
++  VIRTUAL_TRANSCRIPT_THRESHOLD,
++  VirtualHeightCache,
++  computeVirtualWindow,
++  useVirtualTranscript,
++  type VirtualWindowPlan,
++} from "./virtual-transcript";
++
++const makeKeys = (count: number) => Array.from({ length: count }, (_, i) => `msg-${i}`);
++
++describe("VirtualHeightCache", () => {
++  it("returns default height for unseen keys and ignores sub-epsilon updates", () => {
++    const cache = new VirtualHeightCache();
++    expect(cache.get("missing")).toBe(DEFAULT_VIRTUAL_ROW_HEIGHT);
++    expect(cache.set("a", 120.4)).toBe(true);
++    expect(cache.get("a")).toBe(120.4);
++    expect(cache.set("a", 120.6)).toBe(false);
++    expect(cache.set("a", 121.2)).toBe(true);
++    expect(cache.get("a")).toBe(121.2);
++  });
++
++  it("ignores invalid heights and evicts oldest entries past capacity", () => {
++    const cache = new VirtualHeightCache(2);
++    expect(cache.set("bad-0", 0)).toBe(false);
++    expect(cache.set("bad-neg", -10)).toBe(false);
++    expect(cache.set("bad-nan", Number.NaN)).toBe(false);
++
++    cache.set("k1", 100);
++    cache.set("k2", 110);
++    cache.set("k3", 120);
++    expect(cache.size).toBe(2);
++    expect(cache.has("k1")).toBe(false);
++    expect(cache.has("k2")).toBe(true);
++    expect(cache.has("k3")).toBe(true);
++  });
++});
++
++describe("computeVirtualWindow", () => {
++  it("passes through all items without spacers when count <= 30", () => {
++    const keys = makeKeys(VIRTUAL_TRANSCRIPT_THRESHOLD);
++    const plan = computeVirtualWindow({
++      keys,
++      heights: new Map(),
++      scrollTop: 500,
++      viewportHeight: 600,
++    });
++    expect(plan.virtualized).toBe(false);
++    expect(plan.mountedIndices).toEqual(keys.map((_, i) => i));
++    expect(plan.segments.every((s) => s.kind === "item")).toBe(true);
++  });
++
++  it("passes through all items when viewportHeight === 0 (test/headless env)", () => {
++    const keys = makeKeys(80);
++    const plan = computeVirtualWindow({
++      keys,
++      heights: new Map(),
++      scrollTop: 0,
++      viewportHeight: 0,
++    });
++    expect(plan.virtualized).toBe(false);
++    expect(plan.mountedIndices).toHaveLength(80);
++    expect(plan.segments.every((s) => s.kind === "item")).toBe(true);
++  });
++
++  it("mounts only viewport + 800px overscan window with accurate spacers for long chats", () => {
++    const keys = makeKeys(200);
++    const plan = computeVirtualWindow({
++      keys,
++      heights: new Map(),
++      scrollTop: 4800, // item 50 * 96px
++      viewportHeight: 600,
++      overscanPx: DEFAULT_VIRTUAL_OVERSCAN_PX,
++      gapPx: 12,
++    });
++
++    expect(plan.virtualized).toBe(true);
++    expect(plan.mountedIndices.length).toBeLessThan(40);
++    expect(plan.rangeStart).toBeGreaterThan(0);
++    expect(plan.rangeEnd).toBeLessThan(200);
++
++    const topSpacer = plan.segments[0];
++    const bottomSpacer = plan.segments.at(-1);
++    expect(topSpacer?.kind).toBe("spacer");
++    expect(bottomSpacer?.kind).toBe("spacer");
++    expect(totalPlanHeight(plan, 12)).toBe(plan.totalHeightPx);
++  });
++
++  it("uses cached dynamic heights for offsets and spacer sizes", () => {
++    const keys = makeKeys(100);
++    const cache = new VirtualHeightCache();
++    for (let i = 0; i < 40; i++) {
++      cache.set(keys[i]!, 200);
++    }
++
++    const plan = computeVirtualWindow({
++      keys,
++      heights: cache,
++      scrollTop: 8000, // 40 * 200 = 8000
++      viewportHeight: 600,
++      gapPx: 12,
++    });
++
++    expect(plan.virtualized).toBe(true);
++    expect(totalPlanHeight(plan, 12)).toBe(plan.totalHeightPx);
++    const topSpacer = plan.segments[0];
++    expect(topSpacer?.kind).toBe("spacer");
++    if (topSpacer?.kind === "spacer") {
++      expect(topSpacer.heightPx).toBeGreaterThan(2000);
++    }
++  });
++
++  it("force-keeps tail 2 items when atTail=true even while scrolled to top", () => {
++    const keys = makeKeys(100);
++    const plan = computeVirtualWindow({
++      keys,
++      heights: new Map(),
++      scrollTop: 0,
++      viewportHeight: 500,
++      atTail: true,
++      gapPx: 12,
++    });
++
++    expect(plan.virtualized).toBe(true);
++    expect(plan.mountedIndices).toContain(98);
++    expect(plan.mountedIndices).toContain(99);
++    expect(plan.rangeEnd).toBeLessThan(98);
++    expect(totalPlanHeight(plan, 12)).toBe(plan.totalHeightPx);
++  });
++
++  it("force-keeps pinned editingId / unreadDividerId items outside viewport", () => {
++    const keys = makeKeys(120);
++    const plan = computeVirtualWindow({
++      keys,
++      heights: new Map(),
++      scrollTop: 5000,
++      viewportHeight: 500,
++      atTail: false,
++      pinnedIndices: [5, 115],
++      gapPx: 16,
++    });
++
++    expect(plan.virtualized).toBe(true);
++    expect(plan.mountedIndices).toContain(5);
++    expect(plan.mountedIndices).toContain(115);
++    expect(totalPlanHeight(plan, 16)).toBe(plan.totalHeightPx);
++  });
++
++  it("respects drawnFrom by omitting earlier items", () => {
++    const keys = makeKeys(80);
++    const plan = computeVirtualWindow({
++      keys,
++      heights: new Map(),
++      scrollTop: 0,
++      viewportHeight: 500,
++      drawnFrom: 60,
++    });
++    expect(plan.virtualized).toBe(false);
++    expect(plan.mountedIndices[0]).toBe(60);
++    expect(plan.mountedIndices.at(-1)).toBe(79);
++  });
++});
++
++describe("useVirtualTranscript", () => {
++  it("virtualizes when scroll container has clientHeight > 0 and updates heights via ResizeObserver", () => {
++    const observerCallbacks: ResizeObserverCallback[] = [];
++    class MockResizeObserver {
++      constructor(cb: ResizeObserverCallback) {
++        observerCallbacks.push(cb);
++      }
++      observe() {}
++      unobserve() {}
++      disconnect() {}
++    }
++
++    const prevRO = globalThis.ResizeObserver;
++    const prevRAF = globalThis.requestAnimationFrame;
++    globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
++    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
++      cb(0);
++      return 1;
++    }) as typeof requestAnimationFrame;
++
++    const container = document.createElement("div");
++    document.body.append(container);
++    const scrollEl = document.createElement("div");
++    Object.defineProperty(scrollEl, "clientHeight", { value: 600, configurable: true });
++    Object.defineProperty(scrollEl, "scrollTop", { value: 0, writable: true, configurable: true });
++    const scrollRef = { current: scrollEl };
++
++    const keys = makeKeys(60);
++    let latestPlan!: VirtualWindowPlan;
++    let latestGetRowRef!: (key: string) => (el: HTMLElement | null) => void;
++
++    function Harness() {
++      const { plan, getRowRef } = useVirtualTranscript({
++        keys,
++        scrollRef,
++        atTail: true,
++        gapPx: 12,
++      });
++      latestPlan = plan;
++      latestGetRowRef = getRowRef;
++      return createElement(
++        "div",
++        null,
++        plan.segments.map((seg) =>
++          seg.kind === "spacer"
++            ? createElement("div", { key: seg.key, "data-spacer": seg.key, style: { height: `${seg.heightPx}px` } })
++            : createElement("div", { key: seg.key, ref: getRowRef(seg.key), "data-row": seg.key }),
++        ),
++      );
++    }
++
++    const root: Root = createRoot(container);
++    try {
++      flushSync(() => {
++        root.render(createElement(Harness));
++      });
++
++      expect(latestPlan.virtualized).toBe(true);
++      expect(latestPlan.mountedIndices).toContain(58);
++      expect(latestPlan.mountedIndices).toContain(59);
++      const initialTotal = latestPlan.totalHeightPx;
++
++      // Simulate ResizeObserver reporting a 240px row for msg-0.
++      const row0 = container.querySelector('[data-row="msg-0"]') as HTMLElement;
++      expect(row0).not.toBeNull();
++      latestGetRowRef("msg-0")(row0);
++      flushSync(() => {
++        for (const cb of observerCallbacks) {
++          cb(
++            [
++              {
++                target: row0,
++                contentRect: { height: 240 } as DOMRectReadOnly,
++                borderBoxSize: [{ blockSize: 240, inlineSize: 400 }],
++              } as unknown as ResizeObserverEntry,
++            ],
++            {} as ResizeObserver,
++          );
++        }
++      });
++
++      expect(latestPlan.totalHeightPx).toBe(initialTotal + (240 - DEFAULT_VIRTUAL_ROW_HEIGHT));
++    } finally {
++      flushSync(() => root.unmount());
++      container.remove();
++      globalThis.ResizeObserver = prevRO;
++      globalThis.requestAnimationFrame = prevRAF;
++    }
++  });
++});
++
++function totalPlanHeight(plan: VirtualWindowPlan, gapPx: number): number {
++  let sum = 0;
++  for (let i = 0; i < plan.segments.length; i++) {
++    const seg = plan.segments[i]!;
++    sum += seg.heightPx;
++    if (i < plan.segments.length - 1) sum += gapPx;
++  }
++  return sum;
++}
+diff --git a/src/lib/virtual-transcript.ts b/src/lib/virtual-transcript.ts
+new file mode 100644
+index 0000000..b73f43b
+--- /dev/null
++++ b/src/lib/virtual-transcript.ts
+@@ -0,0 +1,491 @@
++import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
++
++export const VIRTUAL_TRANSCRIPT_THRESHOLD = 30;
++export const DEFAULT_VIRTUAL_ROW_HEIGHT = 96;
++export const DEFAULT_VIRTUAL_OVERSCAN_PX = 800;
++export const VIRTUAL_TAIL_KEEP_COUNT = 2;
++
++const MAX_CACHED_ROW_HEIGHTS = 4000;
++const HEIGHT_CHANGE_EPSILON = 0.5;
++
++/**
++ * Bounded per-key height cache for dynamic-height virtualized transcript rows.
++ */
++export class VirtualHeightCache {
++  private readonly heights = new Map<string, number>();
++  private readonly maxEntries: number;
++
++  constructor(maxEntries: number = MAX_CACHED_ROW_HEIGHTS) {
++    this.maxEntries = maxEntries;
++  }
++
++  get size(): number {
++    return this.heights.size;
++  }
++
++  has(key: string): boolean {
++    return this.heights.has(key);
++  }
++
++  get(key: string, fallback: number = DEFAULT_VIRTUAL_ROW_HEIGHT): number {
++    return this.heights.get(key) ?? fallback;
++  }
++
++  /** Records a measured height; returns true when the stored value changed meaningfully. */
++  set(key: string, heightPx: number): boolean {
++    if (!Number.isFinite(heightPx) || heightPx <= 0) return false;
++    const normalized = Math.round(heightPx * 10) / 10;
++    const prev = this.heights.get(key);
++    if (prev !== undefined && Math.abs(prev - normalized) < HEIGHT_CHANGE_EPSILON) {
++      return false;
++    }
++    this.heights.delete(key);
++    this.heights.set(key, normalized);
++    if (this.heights.size > this.maxEntries) {
++      const oldest = this.heights.keys().next().value;
++      if (oldest !== undefined) this.heights.delete(oldest);
++    }
++    return true;
++  }
++
++  asMap(): ReadonlyMap<string, number> {
++    return this.heights;
++  }
++
++  clear(): void {
++    this.heights.clear();
++  }
++}
++
++export interface VirtualWindowInput {
++  keys: readonly string[];
++  heights: ReadonlyMap<string, number> | VirtualHeightCache;
++  scrollTop: number;
++  viewportHeight: number;
++  overscanPx?: number;
++  defaultHeight?: number;
++  gapPx?: number;
++  threshold?: number;
++  atTail?: boolean;
++  pinnedIndices?: Iterable<number>;
++  drawnFrom?: number;
++}
++
++export type VirtualSegment =
++  | {
++      kind: "spacer";
++      key: string;
++      heightPx: number;
++      startIndex: number;
++      endIndex: number;
++    }
++  | {
++      kind: "item";
++      key: string;
++      index: number;
++      topPx: number;
++      heightPx: number;
++    };
++
++export interface VirtualWindowPlan {
++  virtualized: boolean;
++  totalHeightPx: number;
++  rangeStart: number;
++  rangeEnd: number;
++  mountedIndices: number[];
++  segments: VirtualSegment[];
++}
++
++function readHeight(
++  heights: ReadonlyMap<string, number> | VirtualHeightCache,
++  key: string,
++  defaultHeight: number,
++): number {
++  return heights instanceof VirtualHeightCache
++    ? heights.get(key, defaultHeight)
++    : (heights.get(key) ?? defaultHeight);
++}
++
++/** Binary-search the first index `i` in `[from, to)` where `offsets[i] + itemHeights[i] > target`. */
++function findFirstVisibleIndex(
++  offsets: readonly number[],
++  itemHeights: readonly number[],
++  from: number,
++  to: number,
++  target: number,
++): number {
++  let lo = from;
++  let hi = to;
++  while (lo < hi) {
++    const mid = (lo + hi) >>> 1;
++    if (offsets[mid]! + itemHeights[mid]! > target) {
++      hi = mid;
++    } else {
++      lo = mid + 1;
++    }
++  }
++  return lo;
++}
++
++/** Binary-search the first index `i` in `[from, to)` where `offsets[i] >= target`. */
++function findEndVisibleIndex(
++  offsets: readonly number[],
++  from: number,
++  to: number,
++  target: number,
++): number {
++  let lo = from;
++  let hi = to;
++  while (lo < hi) {
++    const mid = (lo + hi) >>> 1;
++    if (offsets[mid]! >= target) {
++      hi = mid;
++    } else {
++      lo = mid + 1;
++    }
++  }
++  return lo;
++}
++
++/**
++ * Computes which transcript items to mount and what `[overflow-anchor:none]` spacers
++ * to place between unmounted ranges.
++ */
++export function computeVirtualWindow(input: VirtualWindowInput): VirtualWindowPlan {
++  const {
++    keys,
++    heights,
++    scrollTop,
++    viewportHeight,
++    overscanPx = DEFAULT_VIRTUAL_OVERSCAN_PX,
++    defaultHeight = DEFAULT_VIRTUAL_ROW_HEIGHT,
++    gapPx = 0,
++    threshold = VIRTUAL_TRANSCRIPT_THRESHOLD,
++    atTail = false,
++    pinnedIndices,
++  } = input;
++
++  const n = keys.length;
++  const drawnFrom = Math.max(0, Math.min(n, input.drawnFrom ?? 0));
++  const activeCount = n - drawnFrom;
++
++  const offsets = Array.from<number>({ length: n });
++  const itemHeights = Array.from<number>({ length: n });
++  let cursor = 0;
++  for (let i = drawnFrom; i < n; i++) {
++    const h = readHeight(heights, keys[i]!, defaultHeight);
++    offsets[i] = cursor;
++    itemHeights[i] = h;
++    cursor += h + (i < n - 1 ? gapPx : 0);
++  }
++  const totalHeightPx = cursor;
++
++  // Passthrough for small conversations or non-scrolling / test environments (`clientHeight === 0`).
++  if (activeCount <= threshold || viewportHeight <= 0) {
++    const mountedIndices: number[] = [];
++    const segments: VirtualSegment[] = [];
++    for (let i = drawnFrom; i < n; i++) {
++      mountedIndices.push(i);
++      segments.push({
++        kind: "item",
++        key: keys[i]!,
++        index: i,
++        topPx: offsets[i]!,
++        heightPx: itemHeights[i]!,
++      });
++    }
++    return {
++      virtualized: false,
++      totalHeightPx,
++      rangeStart: drawnFrom,
++      rangeEnd: n,
++      mountedIndices,
++      segments,
++    };
++  }
++
++  const safeScrollTop = Math.max(0, scrollTop);
++  const topBound = Math.max(0, safeScrollTop - overscanPx);
++  const bottomBound = safeScrollTop + viewportHeight + overscanPx;
++
++  const rangeStart = findFirstVisibleIndex(offsets, itemHeights, drawnFrom, n, topBound);
++  const rangeEnd = findEndVisibleIndex(offsets, rangeStart, n, bottomBound);
++
++  const mountedSet = new Set<number>();
++  for (let i = rangeStart; i < rangeEnd; i++) {
++    mountedSet.add(i);
++  }
++  if (atTail) {
++    const tailStart = Math.max(drawnFrom, n - VIRTUAL_TAIL_KEEP_COUNT);
++    for (let i = tailStart; i < n; i++) {
++      mountedSet.add(i);
++    }
++  }
++  if (pinnedIndices) {
++    for (const idx of pinnedIndices) {
++      if (idx >= drawnFrom && idx < n) {
++        mountedSet.add(idx);
++      }
++    }
++  }
++
++  const mountedIndices = Array.from(mountedSet).sort((a, b) => a - b);
++  const segments: VirtualSegment[] = [];
++
++  let prevIndex = drawnFrom;
++  for (const idx of mountedIndices) {
++    if (idx > prevIndex) {
++      const spacerHeight = sumSpacerHeight(itemHeights, prevIndex, idx, gapPx);
++      if (spacerHeight > 0) {
++        segments.push({
++          kind: "spacer",
++          key: `spacer:${prevIndex}:${idx}`,
++          heightPx: spacerHeight,
++          startIndex: prevIndex,
++          endIndex: idx,
++        });
++      }
++    }
++    segments.push({
++      kind: "item",
++      key: keys[idx]!,
++      index: idx,
++      topPx: offsets[idx]!,
++      heightPx: itemHeights[idx]!,
++    });
++    prevIndex = idx + 1;
++  }
++
++  if (prevIndex < n) {
++    const spacerHeight = sumSpacerHeight(itemHeights, prevIndex, n, gapPx);
++    if (spacerHeight > 0) {
++      segments.push({
++        kind: "spacer",
++        key: `spacer:${prevIndex}:${n}`,
++        heightPx: spacerHeight,
++        startIndex: prevIndex,
++        endIndex: n,
++      });
++    }
++  }
++
++  return {
++    virtualized: true,
++    totalHeightPx,
++    rangeStart,
++    rangeEnd,
++    mountedIndices,
++    segments,
++  };
++}
++
++function sumSpacerHeight(
++  itemHeights: readonly number[],
++  startIndex: number,
++  endIndex: number,
++  gapPx: number,
++): number {
++  let height = 0;
++  for (let i = startIndex; i < endIndex; i++) {
++    height += itemHeights[i]!;
++  }
++  const count = endIndex - startIndex;
++  if (count > 1 && gapPx > 0) {
++    height += (count - 1) * gapPx;
++  }
++  return height;
++}
++
++export interface UseVirtualTranscriptOptions {
++  keys: readonly string[];
++  scrollRef?: RefObject<HTMLDivElement | null>;
++  atTail: boolean;
++  pinnedIndices?: readonly number[];
++  drawnFrom?: number;
++  gapPx?: number;
++  overscanPx?: number;
++  threshold?: number;
++}
++
++export interface UseVirtualTranscriptResult {
++  plan: VirtualWindowPlan;
++  getRowRef: (key: string) => (el: HTMLElement | null) => void;
++}
++
++/**
++ * React hook managing dynamic row height measurements via a shared ResizeObserver
++ * and scroll viewport tracking for virtualized transcript rendering.
++ */
++export function useVirtualTranscript({
++  keys,
++  scrollRef,
++  atTail,
++  pinnedIndices,
++  drawnFrom = 0,
++  gapPx = 0,
++  overscanPx = DEFAULT_VIRTUAL_OVERSCAN_PX,
++  threshold = VIRTUAL_TRANSCRIPT_THRESHOLD,
++}: UseVirtualTranscriptOptions): UseVirtualTranscriptResult {
++  const heightCacheRef = useRef<VirtualHeightCache | null>(null);
++  if (!heightCacheRef.current) {
++    heightCacheRef.current = new VirtualHeightCache();
++  }
++
++  const [viewport, setViewport] = useState<{ scrollTop: number; viewportHeight: number }>({
++    scrollTop: 0,
++    viewportHeight: 0,
++  });
++  const [measureVersion, setMeasureVersion] = useState(0);
++
++  const rowToKeyRef = useRef(new Map<Element, string>());
++  const refCallbacksRef = useRef(new Map<string, (el: HTMLElement | null) => void>());
++  const observerRef = useRef<ResizeObserver | null>(null);
++  const measureRafRef = useRef<number | null>(null);
++
++  const scheduleMeasureFlush = useCallback(() => {
++    if (measureRafRef.current !== null) return;
++    if (typeof requestAnimationFrame === "function") {
++      measureRafRef.current = requestAnimationFrame(() => {
++        measureRafRef.current = null;
++        setMeasureVersion((v) => v + 1);
++      });
++    } else {
++      setMeasureVersion((v) => v + 1);
++    }
++  }, []);
++
++  // Lazily create a single shared ResizeObserver for all mounted rows.
++  if (!observerRef.current && typeof ResizeObserver !== "undefined") {
++    observerRef.current = new ResizeObserver((entries) => {
++      const cache = heightCacheRef.current!;
++      let changed = false;
++      for (const entry of entries) {
++        const key = rowToKeyRef.current.get(entry.target);
++        if (!key) continue;
++        const blockSize = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
++        const measured = blockSize > 0 ? blockSize : entry.target.getBoundingClientRect().height;
++        if (measured > 0 && cache.set(key, measured)) {
++          changed = true;
++        }
++      }
++      if (changed) {
++        scheduleMeasureFlush();
++      }
++    });
++  }
++
++  useEffect(() => {
++    return () => {
++      if (measureRafRef.current !== null && typeof cancelAnimationFrame === "function") {
++        cancelAnimationFrame(measureRafRef.current);
++        measureRafRef.current = null;
++      }
++      observerRef.current?.disconnect();
++      observerRef.current = null;
++      rowToKeyRef.current.clear();
++      refCallbacksRef.current.clear();
++    };
++  }, []);
++
++  // Prune stale ref callbacks when keys shrink/change so the map stays bounded.
++  useEffect(() => {
++    const active = new Set(keys);
++    for (const key of refCallbacksRef.current.keys()) {
++      if (!active.has(key)) refCallbacksRef.current.delete(key);
++    }
++  }, [keys]);
++
++  useLayoutEffect(() => {
++    const el = scrollRef?.current;
++    if (!el || el.clientHeight === 0) {
++      setViewport((prev) =>
++        prev.scrollTop === 0 && prev.viewportHeight === 0 ? prev : { scrollTop: 0, viewportHeight: 0 },
++      );
++      return;
++    }
++
++    const syncViewport = () => {
++      const nextTop = el.scrollTop;
++      const nextHeight = el.clientHeight;
++      setViewport((prev) =>
++        prev.scrollTop === nextTop && prev.viewportHeight === nextHeight
++          ? prev
++          : { scrollTop: nextTop, viewportHeight: nextHeight },
++      );
++    };
++
++    syncViewport();
++
++    let scrollRaf: number | null = null;
++    const onScroll = () => {
++      if (scrollRaf !== null) return;
++      if (typeof requestAnimationFrame === "function") {
++        scrollRaf = requestAnimationFrame(() => {
++          scrollRaf = null;
++          syncViewport();
++        });
++      } else {
++        syncViewport();
++      }
++    };
++
++    el.addEventListener("scroll", onScroll, { passive: true });
++    let containerObserver: ResizeObserver | null = null;
++    if (typeof ResizeObserver !== "undefined") {
++      containerObserver = new ResizeObserver(() => syncViewport());
++      containerObserver.observe(el);
++    }
++
++    return () => {
++      el.removeEventListener("scroll", onScroll);
++      if (scrollRaf !== null && typeof cancelAnimationFrame === "function") {
++        cancelAnimationFrame(scrollRaf);
++      }
++      containerObserver?.disconnect();
++    };
++  }, [scrollRef]);
++
++  const getRowRef = useCallback((key: string) => {
++    let cb = refCallbacksRef.current.get(key);
++    if (cb) return cb;
++    cb = (el: HTMLElement | null) => {
++      const observer = observerRef.current;
++      // Remove any previous element bound to this key if replaced.
++      for (const [existingEl, existingKey] of rowToKeyRef.current.entries()) {
++        if (existingKey === key && existingEl !== el) {
++          observer?.unobserve(existingEl);
++          rowToKeyRef.current.delete(existingEl);
++        }
++      }
++      if (!el) return;
++      rowToKeyRef.current.set(el, key);
++      observer?.observe(el);
++      const rectHeight = el.getBoundingClientRect().height;
++      if (rectHeight > 0 && heightCacheRef.current!.set(key, rectHeight)) {
++        scheduleMeasureFlush();
++      }
++    };
++    refCallbacksRef.current.set(key, cb);
++    return cb;
++  }, [scheduleMeasureFlush]);
++
++  const plan = useMemo(
++    () =>
++      computeVirtualWindow({
++        keys,
++        heights: heightCacheRef.current!,
++        scrollTop: viewport.scrollTop,
++        viewportHeight: viewport.viewportHeight,
++        overscanPx,
++        gapPx,
++        threshold,
++        atTail,
++        pinnedIndices,
++        drawnFrom,
++      }),
++    // measureVersion intentionally invalidates plan when ResizeObserver updates cached heights.
++    [keys, viewport.scrollTop, viewport.viewportHeight, overscanPx, gapPx, threshold, atTail, pinnedIndices, drawnFrom, measureVersion],
++  );
++
++  return { plan, getRowRef };
 +}
 diff --git a/src/state/app-store.ts b/src/state/app-store.ts
 index 4d4a435..9e8e77b 100644
@@ -7664,7 +9511,7 @@ index ef48f0b..8a238bb 100644
  }
  
 diff --git a/src/state/store.tsx b/src/state/store.tsx
-index f12a426..1576de0 100644
+index f12a426..0c1620d 100644
 --- a/src/state/store.tsx
 +++ b/src/state/store.tsx
 @@ -1,11 +1,12 @@
@@ -7701,7 +9548,17 @@ index f12a426..1576de0 100644
  import { readLastBotSection, rememberBotSection } from "@/lib/last-bot-section";
  import { showNotification } from "@/lib/notify";
  import { randomUuid } from "@/lib/random-uuid";
-@@ -188,6 +192,7 @@ export interface Group extends Pick<WireGroup, "memberContext" | "queue" | "chie
+@@ -69,7 +73,8 @@ export { formatTime } from "@/lib/clock-time";
+ import { createBotPatchQueue, flushWhenLeaving, keepaliveFits, type BotUpdatePatch } from "./bot-patch-queue"; import { createNewTaskOnce } from "./new-task-once"; import { createNewChat, reduceNewChat, type MakeNewChatAction, type NewChat } from "./new-chat";
+ import { liveCallFromFrame, nextLiveCallLookup } from "./live-call";
+ import { isNoAiRefusal, useChatErrorClear } from "./chat-error";
+-import { openLiveEvents, publishLiveFrame, publishMissedFrames, withoutScreenPixels } from "@/lib/live-events";
++import { isThreadInSyncedLiveViewScope, openLiveEvents, publishLiveFrame, publishMissedFrames, setLiveEventViewScope, withoutScreenPixels, type LiveEventViewScope } from "@/lib/live-events";
++import { latestWebPanels, WEB_PANELS_KEY } from "@/lib/web-panel-preferences";
+ import { unlessRefused } from "@/lib/admin-scope";
+ import { olderRunsSince, ROUTINE_RUNS_WINDOW_MS, trimRoutineRuns, withOlderRoutineRuns } from "./routine-runs";
+ import { reconcileSnapshotQueues, rememberConsumedQueueId, replaceBotQueues } from "./queue-receipts";
+@@ -188,6 +193,7 @@ export interface Group extends Pick<WireGroup, "memberContext" | "queue" | "chie
    holds?: Record<string, import("../../shared/wire").RoomHold>;
    heldMessages?: Record<string, import("../../shared/wire").RoomHeldMessage[]>;
    tasks?: GroupTask[];
@@ -7709,7 +9566,7 @@ index f12a426..1576de0 100644
    messages: Message[];
    hasMore?: boolean;
  }
-@@ -527,6 +532,8 @@ export interface AppState {
+@@ -527,6 +533,8 @@ export interface AppState {
    computerOpen: boolean;
    inspectorOpen: boolean;
    forkPanel: ForkPanelState | null;
@@ -7718,7 +9575,7 @@ index f12a426..1576de0 100644
    activityOpen: boolean;
    /** Shared across bots. Unpinned, it closes on a chat switch and when another side panel opens; pinned, it stays open. */
    notificationsOpen: boolean;
-@@ -572,6 +579,12 @@ export interface AppState {
+@@ -572,6 +580,12 @@ export interface AppState {
    loadingOlder: Record<string, true>;
    /** Bumped when a transcript is replaced or its branch moves, never on append; stale scrollback pages are dropped. */
    transcriptGeneration: Record<string, number>;
@@ -7731,7 +9588,7 @@ index f12a426..1576de0 100644
  }
  
  export type BotAnnouncement = Omit<Bot, "messages"> & { messages?: Message[] };
-@@ -642,9 +655,38 @@ export type Action =
+@@ -642,9 +656,38 @@ export type Action =
        patch: Partial<Pick<Group, "name" | "bulletin" | "description" | "memberIds" | "defaultResponder" | "turnsPerMember" | "pinnedMessageId" | "section">>;
      }
    | { type: "deleteGroup"; groupId: string }
@@ -7772,7 +9629,7 @@ index f12a426..1576de0 100644
    | { type: "renameGroupTask"; groupId: string; threadId: string; title: string }
    | { type: "pinGroupTask"; groupId: string; threadId: string; pinned: boolean; title: string }
    | { type: "archiveGroupTask"; groupId: string; threadId: string; archivedAt: number | null }
-@@ -658,7 +700,7 @@ export type Action =
+@@ -658,7 +701,7 @@ export type Action =
    /** Applied only if no live.call frame landed and no later lookup answered while it was out. */
    | { type: "liveCallLookup"; call: LiveCallState | null; since: number; seq: number }
    | { type: "profileSaved"; profile: Partial<NonNullable<ConfigStatus["profile"]>> }
@@ -7781,7 +9638,7 @@ index f12a426..1576de0 100644
    | {
        type: "send";
        botId: string;
-@@ -678,8 +720,8 @@ export type Action =
+@@ -678,8 +721,8 @@ export type Action =
    | { type: "editMessage"; botId: string; messageId: string; text: string; threadId?: string; sendId?: string }
    | { type: "switchBranch"; botId: string; messageId: string; threadId?: string }
    | { type: "threadActive"; threadId: string; activeLeafId: string }
@@ -7792,11 +9649,129 @@ index f12a426..1576de0 100644
    | { type: "answerCard"; botId: string; messageId: string; answer: string; threadId?: string; groupId?: string }
    | { type: "answerCardFailed"; botId: string; messageId: string; answer: string; threadId?: string; groupId?: string }
    | { type: "dismissCard"; botId: string; messageId: string; threadId?: string; groupId?: string }
-@@ -859,42 +901,86 @@ function dismissOnboardingCard(state: AppState, botId: string): AppState {
+@@ -859,42 +902,204 @@ function dismissOnboardingCard(state: AppState, botId: string): AppState {
  
  export const CLOUD_LINK_SETTINGS = { type: "toggleAppSettings", open: true, section: "cloudAccount", cloudLink: true } as const satisfies Action;
  
 -export function reducer(state: AppState, action: Action): AppState { return olderThanHeld(state, action) ? state : capHeldInBackground(reduceApp(state, action), action); }
++type ThreadSummaryStamp = {
++  threadId: string;
++  updatedAt?: number;
++  lastThreadOrderAt?: number;
++  unread?: boolean;
++};
++
++/** Computes the active SSE view scope for this window (visible main thread + switching target + split pane + pinned web-panel thread, and the watched computer panel bot). */
++export function deriveLiveEventViewScope(state: AppState): LiveEventViewScope {
++  const activeThreadIds: string[] = [];
++  const addThread = (threadId: string | undefined | null) => {
++    if (isRealThreadId(threadId) && !activeThreadIds.includes(threadId)) {
++      activeThreadIds.push(threadId);
++    }
++  };
++
++  const selectedGroup = state.groups.find((group) => group.id === state.selectedId);
++  const selectedBot = selectedGroup
++    ? undefined
++    : (state.bots.find((bot) => bot.id === state.selectedId) ?? state.bots[0]);
++  const selected = selectedGroup ?? selectedBot;
++
++  if (state.activeView === "chat") {
++    addThread(selected?.threadId);
++    if (selected && "switchingTo" in selected) addThread(selected.switchingTo);
++    addThread(state.forkPanel?.threadId);
++  } else if (state.activeView === "web-panel") {
++    const pinnedThreadId = latestWebPanels().find((panel) => panel.id === state.webPanelId)?.page?.threadId;
++    addThread(pinnedThreadId);
++  }
++
++  const watchingComputerBotIds: string[] = [];
++  if (state.computerOpen) {
++    const useRightPaneBot = Boolean(
++      state.activeView === "chat" &&
++      threadTabsEnabled(state.config) &&
++      state.forkPanel &&
++      state.splitActivePane === "right",
++    );
++    const panelBot = useRightPaneBot
++      ? (state.forkPanel?.kind === "bot"
++        ? state.bots.find((bot) => bot.id === state.forkPanel!.ownerId)
++        : undefined)
++      : selectedBot;
++    if (panelBot?.id) watchingComputerBotIds.push(panelBot.id);
++  }
++
++  return { activeThreadIds, watchingComputerBotIds };
++}
++
++function collectStaleBackgroundThreads(
++  state: AppState,
++  options: {
++    ownerThreadId: string;
++    beforeUnread?: boolean;
++    afterUnread?: boolean;
++    beforeTasks?: readonly ThreadSummaryStamp[];
++    afterTasks?: readonly ThreadSummaryStamp[];
++    freshThreadId?: string;
++    alwaysStaleWhenUnreadWithoutTasks?: boolean;
++  },
++): string[] {
++  const staleIds: string[] = [];
++  const addIfFilteredOut = (threadId: string | undefined) => {
++    if (!isRealThreadId(threadId)) return;
++    if (threadId === options.freshThreadId) return;
++    if (shownThread(state, threadId) && isThreadInSyncedLiveViewScope(threadId)) return;
++    if (state.staleThreads?.[threadId]) return;
++    if (!staleIds.includes(threadId)) staleIds.push(threadId);
++  };
++
++  let anyTaskChanged = false;
++  if (options.afterTasks && options.afterTasks.length > 0) {
++    const prevById = new Map((options.beforeTasks ?? []).map((task) => [task.threadId, task]));
++    for (const nextTask of options.afterTasks) {
++      const prevTask = prevById.get(nextTask.threadId);
++      const updatedAdvanced =
++        typeof nextTask.updatedAt === "number" &&
++        nextTask.updatedAt > (prevTask?.updatedAt ?? 0);
++      const orderAdvanced =
++        typeof nextTask.lastThreadOrderAt === "number" &&
++        nextTask.lastThreadOrderAt > (prevTask?.lastThreadOrderAt ?? 0);
++      const becameUnread = Boolean(nextTask.unread) && !prevTask?.unread;
++      if (updatedAdvanced || orderAdvanced || becameUnread) {
++        anyTaskChanged = true;
++        if (prevTask || nextTask.threadId === options.ownerThreadId || Boolean(state.threadsById?.[nextTask.threadId])) {
++          addIfFilteredOut(nextTask.threadId);
++        }
++      }
++    }
++  }
++
++  if (
++    !anyTaskChanged &&
++    Boolean(options.afterUnread) &&
++    (!options.beforeUnread || (options.alwaysStaleWhenUnreadWithoutTasks && !options.afterTasks?.length))
++  ) {
++    addIfFilteredOut(options.ownerThreadId);
++  }
++
++  return staleIds;
++}
++
++function markThreadsStale(state: AppState, threadIds: readonly string[]): AppState {
++  if (threadIds.length === 0) return state;
++  let staleThreads = state.staleThreads;
++  let threadsById = state.threadsById ?? {};
++  let changed = false;
++  for (const threadId of threadIds) {
++    if (!isRealThreadId(threadId) || staleThreads?.[threadId]) continue;
++    if (!changed) staleThreads = { ...staleThreads };
++    staleThreads[threadId] = true;
++    threadsById = upsertThreadBucket(threadsById, { threadId, stale: true });
++    changed = true;
++  }
++  return changed ? { ...state, staleThreads, threadsById } : state;
++}
++
 +export function reducer(state: AppState, action: Action): AppState {
 +  if (olderThanHeld(state, action)) return state;
 +  const next = capHeldInBackground(reduceApp(state, action), action);
@@ -7887,7 +9862,7 @@ index f12a426..1576de0 100644
          hydrated: true as const,
          backgroundThreadEvents: {},
          loadingOlder: {},
-@@ -908,10 +994,12 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -908,10 +1113,12 @@ function reduceApp(state: AppState, action: Action): AppState {
          [...action.bots, ...action.groups],
        );
      }
@@ -7903,7 +9878,7 @@ index f12a426..1576de0 100644
      case "olderMessages": return reduceOlderMessages(state, action);
      case "trimHeldMessages": return reduceTrimHeldMessages(state, action);
      case "sectionDeleted":
-@@ -943,7 +1031,7 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -943,7 +1150,7 @@ function reduceApp(state: AppState, action: Action): AppState {
      case "showChat":
        return state.activeView === "chat" ? state : { ...state, activeView: "chat" };
      case "forkMessage": case "openForkPanel": case "forkPanelLoaded": case "forkPanelLoadFailed":
@@ -7912,12 +9887,13 @@ index f12a426..1576de0 100644
        return reduceForkPanel(state, action);
      case "showTeamMap":
      case "showFiles": case "showWebPanel": case "showPublishedApps": case "showSkillBurgers": case "showTeamFiles": case "showAnnouncements":
-@@ -1003,18 +1091,38 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1003,18 +1210,59 @@ function reduceApp(state: AppState, action: Action): AppState {
        return { ...state, webhookAttempts: attempts.slice(-2_000) };
      }
      case "groupPatched": {
 -      const fenced = action.group.messages ? bumpTranscriptGeneration(state, action.group.threadId) : state;
 -      const groups = patchedGroups(state.groups, action.group), held = action.group.messages && groups.find((g) => g.id === action.group.id && g.threadId === state.unreadDivider?.threadId);
+-      return { ...fenced, groups, ...(held ? { unreadDivider: placeUnreadDivider(state.unreadDivider, held.threadId, visibleMessages(held), Boolean(held.hasMore)) } : {}) };
 +      const allowThreadSwitch = getPeerWindowCount() <= 1;
 +      const beforeGroup = state.groups.find((g) => g.id === action.group.id);
 +      const groups = patchedGroups(state.groups, action.group, allowThreadSwitch);
@@ -7925,7 +9901,28 @@ index f12a426..1576de0 100644
 +      const messagesApplied = Boolean(action.group.messages && afterGroup && (!beforeGroup || afterGroup.messages !== beforeGroup.messages));
 +      const fenced = messagesApplied ? bumpTranscriptGeneration(state, afterGroup?.threadId) : state;
 +      const held = messagesApplied && afterGroup?.threadId === state.unreadDivider?.threadId ? afterGroup : undefined;
-       return { ...fenced, groups, ...(held ? { unreadDivider: placeUnreadDivider(state.unreadDivider, held.threadId, visibleMessages(held), Boolean(held.hasMore)) } : {}) };
++      let nextState: AppState = { ...fenced, groups, ...(held ? { unreadDivider: placeUnreadDivider(state.unreadDivider, held.threadId, visibleMessages(held), Boolean(held.hasMore)) } : {}) };
++      if (messagesApplied && afterGroup && isRealThreadId(afterGroup.threadId) && nextState.staleThreads?.[afterGroup.threadId]) {
++        const { [afterGroup.threadId]: _fresh, ...staleThreads } = nextState.staleThreads;
++        nextState = {
++          ...nextState,
++          staleThreads,
++          threadsById: upsertThreadBucket(nextState.threadsById ?? {}, { threadId: afterGroup.threadId, stale: false }),
++        };
++      }
++      if (beforeGroup) {
++        const staleIds = collectStaleBackgroundThreads(state, {
++          ownerThreadId: afterGroup?.threadId ?? beforeGroup.threadId,
++          beforeUnread: beforeGroup.unread,
++          afterUnread: action.group.unread,
++          beforeTasks: beforeGroup.tasks,
++          afterTasks: action.group.tasks,
++          freshThreadId: messagesApplied ? afterGroup?.threadId : undefined,
++          alwaysStaleWhenUnreadWithoutTasks: true,
++        });
++        nextState = markThreadsStale(nextState, staleIds);
++      }
++      return nextState;
      }
      case "groupSnapshot": {
        const group = snapshotPatch(state, action);
@@ -7955,7 +9952,7 @@ index f12a426..1576de0 100644
      }
      case "instances":
        return { ...state, instances: action.instances };
-@@ -1034,6 +1142,13 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1034,6 +1282,13 @@ function reduceApp(state: AppState, action: Action): AppState {
      case "select": {
        const room = state.groups.find((g) => g.id === action.id);
        if (room) {
@@ -7969,7 +9966,7 @@ index f12a426..1576de0 100644
          return {
            ...(action.id === state.selectedId && state.activeView === "chat" ? state : closeUnpinnedTray(state)),
            unreadDivider: openedUnreadDivider(state, room.threadId,
-@@ -1041,15 +1156,25 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1041,15 +1296,25 @@ function reduceApp(state: AppState, action: Action): AppState {
              room.messages, room.lastReadMessageId, room.hasMore),
            activeView: "chat",
            selectedId: action.id,
@@ -7997,7 +9994,7 @@ index f12a426..1576de0 100644
        return updateBot(
          withMascotMotion(
            {
-@@ -1059,7 +1184,8 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1059,7 +1324,8 @@ function reduceApp(state: AppState, action: Action): AppState {
                : state.unreadDivider,
              activeView: "chat",
              selectedId: action.id,
@@ -8007,7 +10004,7 @@ index f12a426..1576de0 100644
            },
            action.id,
            "switch",
-@@ -1097,8 +1223,20 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1097,8 +1363,20 @@ function reduceApp(state: AppState, action: Action): AppState {
        const bots = state.bots.filter((b) => b.id !== action.botId);
        const selectedId =
          state.selectedId === action.botId ? (bots.find((b) => !b.hidden)?.id ?? bots[0]?.id ?? "") : state.selectedId;
@@ -8029,7 +10026,26 @@ index f12a426..1576de0 100644
      }
      case "botDeletionPending": {
        if (action.on) {
-@@ -1220,17 +1358,20 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1163,8 +1441,17 @@ function reduceApp(state: AppState, action: Action): AppState {
+         messages: switchedThread ? [] : b.messages,
+         hasMore: switchedThread ? undefined : b.hasMore,
+       }));
++      const staleIds = collectStaleBackgroundThreads(state, {
++        ownerThreadId: before.threadId,
++        beforeUnread: before.unread,
++        afterUnread: action.bot.unread,
++        beforeTasks: before.tasks,
++        afterTasks: action.bot.tasks,
++        freshThreadId: switchedThread ? action.bot.threadId : undefined,
++      });
++      const marked = markThreadsStale(patched, staleIds);
+       const demoted = Boolean(before.defaultBot) && !action.bot.defaultBot;
+-      return reconcileModelVariantSessions(demoted ? { ...patched, notice: { kind: "note" as const, botName: null, text: t("defaultBot.demoted", { name: action.bot.name }) } } : patched);
++      return reconcileModelVariantSessions(demoted ? { ...marked, notice: { kind: "note" as const, botName: null, text: t("defaultBot.demoted", { name: action.bot.name }) } } : marked);
+     }
+     case "messageAdded": {
+       const bot = state.bots.find((b) => b.threadId === action.threadId);
+@@ -1220,17 +1507,20 @@ function reduceApp(state: AppState, action: Action): AppState {
          const adoptsLeaf = (action.message.parentId ?? null) === (b.activeLeafId ?? null);
          return { ...b, messages: [...b.messages, action.message], activeLeafId: adoptsLeaf ? action.message.id : b.activeLeafId };
        });
@@ -8055,7 +10071,7 @@ index f12a426..1576de0 100644
              : action.message.role === "bot" && action.message.kind === "text"
                ? "blink"
                : null;
-@@ -1274,21 +1415,46 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1274,21 +1564,46 @@ function reduceApp(state: AppState, action: Action): AppState {
      }
      case "messagePatched": {
        const stamped = movesThreadToTop(action.message) ? bumpThreadUpdatedAt(state, action.threadId, action.message.at, true, action.message.turnCompletedAt ?? action.message.at) : state;
@@ -8104,7 +10120,7 @@ index f12a426..1576de0 100644
            ? action.message.tool?.ok === false
              ? "failure"
              : action.message.tool?.ok === true
-@@ -1298,7 +1464,7 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1298,7 +1613,7 @@ function reduceApp(state: AppState, action: Action): AppState {
        const next = motion ? withMascotMotion(stamped, bot.id, motion) : stamped;
        return updateBot(next, bot.id, (b) => ({
          ...b,
@@ -8113,7 +10129,7 @@ index f12a426..1576de0 100644
        }));
      }
      case "computerStart": {
-@@ -1367,13 +1533,22 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1367,13 +1682,22 @@ function reduceApp(state: AppState, action: Action): AppState {
        };
      case "toggleSettings": {
        if (action.botId !== undefined && !state.bots.some((bot) => bot.id === action.botId && !bot.hidden)) return state;
@@ -8137,7 +10153,7 @@ index f12a426..1576de0 100644
          settingsOpen: open,
          activityOpen: open ? false : state.activityOpen,
          botSettingsSection: action.section ?? state.botSettingsSection,
-@@ -1647,6 +1822,9 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1647,6 +1971,9 @@ function reduceApp(state: AppState, action: Action): AppState {
        if (!action.sendId) return animated;
        const bot = animated.bots.find((candidate) => candidate.id === action.botId);
        const threadId = action.threadId ?? bot?.threadId;
@@ -8147,7 +10163,7 @@ index f12a426..1576de0 100644
        if (!bot || threadId !== bot.threadId) return animated;
        if (bot.messages.some((message) => message.sendId === action.sendId)) return animated;
        const source = bot.messages.find((message) => message.id === action.messageId);
-@@ -1664,9 +1842,152 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1664,9 +1991,152 @@ function reduceApp(state: AppState, action: Action): AppState {
          activeLeafId: message.id,
        })), threadId, message.at, true);
      }
@@ -8302,7 +10318,7 @@ index f12a426..1576de0 100644
        return state.selectedId === action.groupId && state.activeView === "chat" ? closeUnpinnedTray(state) : state;
      case "deleteTask":
      case "deleteGroupTask":
-@@ -1676,11 +1997,13 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1676,11 +2146,13 @@ function reduceApp(state: AppState, action: Action): AppState {
        return action.cwd !== undefined ? state : { ...closeUnpinnedTray(state), selectedId: action.botId, activeView: "chat" };
      case "switchTask": {
        const { [action.threadId]: _old, ...backgroundThreadEvents } = state.backgroundThreadEvents;
@@ -8318,7 +10334,7 @@ index f12a426..1576de0 100644
      case "renameTask":
        return updateBot(state, action.botId, (bot) => ({
          ...bot,
-@@ -1698,7 +2021,8 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1698,7 +2170,8 @@ function reduceApp(state: AppState, action: Action): AppState {
        if (!action.dm) return patchGroupTask(state, action.groupId, action.threadId, { turnTimeoutMinutes: action.minutes ?? undefined });
        return { ...state, groups: state.groups.map((group) => group.id === action.groupId ? { ...group, turnTimeoutMinutes: action.minutes ?? undefined } : group) };
      case "taskSwitched": {
@@ -8328,7 +10344,7 @@ index f12a426..1576de0 100644
          ...bot,
          ...action.bot,
          computer: action.bot.computer,
-@@ -1800,6 +2124,9 @@ export const initialState: AppState = {
+@@ -1800,6 +2273,9 @@ export const initialState: AppState = {
    backgroundThreadEvents: {},
    loadingOlder: {},
    transcriptGeneration: {},
@@ -8338,7 +10354,7 @@ index f12a426..1576de0 100644
    bots: [],
    groups: [],
    sections: [],
-@@ -1825,6 +2152,8 @@ export const initialState: AppState = {
+@@ -1825,6 +2301,8 @@ export const initialState: AppState = {
    computerOpen: false,
    inspectorOpen: false,
    forkPanel: null,
@@ -8347,7 +10363,7 @@ index f12a426..1576de0 100644
    activityOpen: false,
    notificationsOpen: false,
    notificationsPinned: false,
-@@ -2089,6 +2418,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -2089,6 +2567,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
      const navigation = new Map<string, number>();
      const roomAnswer = roomAnswers(() => stateRef.current, rawDispatch);
      const olderPagesInFlight = new Set<string>();
@@ -8355,7 +10371,7 @@ index f12a426..1576de0 100644
      const newTaskOnce = createNewTaskOnce(), runNewChat = createNewChat({ state: () => store.getState(), rawDispatch, dispatch: (action) => wrapped(action), showError: (error) => showError(error),
        settled: (botId, threadId) => waitForExecutionSettings(stateRef.current.bots.filter((bot) => bot.id === botId), threadId), navigated: (botId) => navigation.set(botId, (navigation.get(botId) ?? 0) + 1), create: (botId, projectId) => botPatchQueue.flush(botId).then(() => api<{ bot: Bot }>(`/api/bots/${botId}/tasks`, { method: "POST", body: JSON.stringify({ projectId }) })) });
      let creatingBot = false;
-@@ -2205,7 +2535,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -2205,7 +2684,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
            ? stateRef.current.bots.find((candidate) => candidate.id === action.botId)
            : undefined;
        const botBeforeSend = action.type === "send" ? stateRef.current.bots.find((candidate) => candidate.id === action.botId) : undefined;
@@ -8368,7 +10384,7 @@ index f12a426..1576de0 100644
        const executionBotsBeforeAction = (() => {
          if (action.type === "editMessage" || action.type === "answerCard") {
            const bot = stateRef.current.bots.find((candidate) => candidate.id === action.botId);
-@@ -2253,6 +2587,39 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -2253,6 +2736,39 @@ export function StoreProvider({ children }: { children: ReactNode }) {
            loadOlderPage(action, store.getState(), olderPagesInFlight, rawDispatch, showError);
            break;
          }
@@ -8408,7 +10424,7 @@ index f12a426..1576de0 100644
          case "notice":
            if (noticeTimer !== undefined) clearTimeout(noticeTimer);
            noticeTimer = action.notice ? setTimeout((shown) => { if (store.getState().notice === shown) rawDispatch({ type: "notice", notice: null }); }, action.notice.kind === "note" ? 20_000 : 6000, action.notice) : undefined;
-@@ -2305,6 +2672,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -2305,6 +2821,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                if (body?.steered === true && Array.isArray(body.messages) && typeof body.threadId === "string") {
                  for (const message of body.messages) {
                    rawDispatch({ type: "messageAdded", threadId: body.threadId, message });
@@ -8416,7 +10432,7 @@ index f12a426..1576de0 100644
                  }
                  for (const queueId of body.queueIds ?? []) {
                    rawDispatch({ type: "consumePendingQueued", threadId: body.threadId, queueId });
-@@ -2380,6 +2748,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -2380,6 +2897,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
              .then((body) => {
                if (body?.message && threadId) {
                  rawDispatch({ type: "messageAdded", threadId, message: body.message });
@@ -8424,7 +10440,7 @@ index f12a426..1576de0 100644
                }
              })
              .catch((error) => {
-@@ -2544,7 +2913,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -2544,7 +3062,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
            if (bot?.unread) {
              api(`/api/bots/${id}/read`, { method: "POST", body: JSON.stringify({ threadId: bot.threadId }) }).catch(() => {});
            } else if (!roomFeedShows(stateRef.current.config, group) && (group?.tasks?.find((task) => task.threadId === group.threadId)?.unread ?? group?.unread)) {
@@ -8433,7 +10449,7 @@ index f12a426..1576de0 100644
            }
            break;
          }
-@@ -2716,12 +3085,60 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -2716,12 +3234,60 @@ export function StoreProvider({ children }: { children: ReactNode }) {
          case "switchTask": {
            const settle: ((failure: string | null) => void) | null = action.type === "newTask" ? newTaskOnce(action, () => dispatch(action)) : () => {};
            if (!settle) break;
@@ -8494,7 +10510,7 @@ index f12a426..1576de0 100644
            void ready.then(() => api<{ bot: Bot }>(action.type === "newTask"
              ? `/api/bots/${action.botId}/tasks`
              : `/api/bots/${action.botId}/tasks/${action.threadId}${action.whole ? "" : `?messages=${SWITCH_MESSAGE_COUNT}`}`, { method: "POST", body: JSON.stringify(action.type === "newTask" ? { projectId: action.projectId, cwd: action.cwd } : {}) }))
-@@ -2731,6 +3148,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -2731,6 +3297,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                if (!r?.bot) { if (action.type === "switchTask") rawDispatch({ type: "switchTaskFailed", botId: action.botId, threadId: action.threadId }); return; }
                const selectsAfterCreation = action.type === "newTask" && action.cwd !== undefined;
                if (selectsAfterCreation && selectionRevision.current !== selectedAtStart) return;
@@ -8502,7 +10518,7 @@ index f12a426..1576de0 100644
                dispatch({ type: "taskSwitched", bot: r.bot });
                if (selectsAfterCreation) rawDispatch({ type: "select", id: action.botId });
              })
-@@ -2770,11 +3188,77 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -2770,11 +3337,77 @@ export function StoreProvider({ children }: { children: ReactNode }) {
              .then(roomAnswer(action.groupId, true))
              .catch(showError);
            break;
@@ -8570,7 +10586,7 @@ index f12a426..1576de0 100644
 +              }
 +              showError(error);
 +            });
-+          break;
+           break;
 +        }
 +        case "pinGroupMessage": {
 +          const group = stateRef.current.groups.find((g) => g.id === action.groupId);
@@ -8578,12 +10594,58 @@ index f12a426..1576de0 100644
 +            ? api(`/api/groups/${action.groupId}`, { method: "PATCH", body: JSON.stringify({ pinnedMessageId: action.messageId ?? "" }) })
 +            : api(`/api/groups/${action.groupId}/tasks/${action.threadId}`, { method: "PATCH", body: JSON.stringify({ pinnedMessageId: action.messageId }) });
 +          req.catch(showSavedState({ groupId: action.groupId }));
-           break;
++          break;
 +        }
          case "renameGroupTask":
          case "pinGroupTask":
          case "archiveGroupTask":
-@@ -2826,9 +3310,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -2822,13 +3455,56 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+   }, [botPatchQueue]);
+   useEffect(() => followHeldTails(store, dispatch), [store, dispatch]);
+ 
++  useEffect(() => {
++    let prev: Pick<AppState, "hydrated" | "selectedId" | "activeView" | "webPanelId" | "computerOpen" | "forkPanel" | "splitActivePane" | "bots" | "groups" | "config"> | null = null;
++    const syncScope = (force = false) => {
++      const current = store.getState();
++      if (!current.hydrated) return;
++      if (
++        !force &&
++        prev &&
++        prev.hydrated === current.hydrated &&
++        prev.selectedId === current.selectedId &&
++        prev.activeView === current.activeView &&
++        prev.webPanelId === current.webPanelId &&
++        prev.computerOpen === current.computerOpen &&
++        prev.forkPanel === current.forkPanel &&
++        prev.splitActivePane === current.splitActivePane &&
++        prev.bots === current.bots &&
++        prev.groups === current.groups &&
++        prev.config === current.config
++      ) {
++        return;
++      }
++      prev = current;
++      setLiveEventViewScope(deriveLiveEventViewScope(current));
++    };
++    syncScope();
++    const stopStore = store.subscribe(() => syncScope(false));
++    const onStorage = (event: StorageEvent) => {
++      if ((event.key === null || event.key === WEB_PANELS_KEY) && store.getState().activeView === "web-panel") {
++        syncScope(true);
++      }
++    };
++    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
++      window.addEventListener("storage", onStorage);
++    }
++    return () => {
++      stopStore();
++      if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
++        window.removeEventListener("storage", onStorage);
++      }
++    };
++  }, [store]);
++
+   const launched = useRef(false);
    useEffect(() => {
      if (!state.hydrated || !state.config || launched.current) return;
      launched.current = true;
@@ -8596,14 +10658,14 @@ index f12a426..1576de0 100644
  
    useEffect(() => {
      let alive = true;
-@@ -3039,8 +3524,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -3039,8 +3715,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
            rawDispatch({ type: "botQueues", queues: frame.queues });
            break;
          case "message": {
 -          rawDispatch({ type: "messageAdded", threadId: frame.threadId, message: frame.message as Message });
 -          rawDispatch({ type: "forkPanelMessage", threadId: frame.threadId, message: frame.message as Message });
 +          const peerCount = getPeerWindowCount();
-+          const shownInWindow = peerCount <= 1 || (() => {
++          const shownInWindow = (() => {
 +            const cur = stateRef.current;
 +            if (cur.forkPanel?.threadId === frame.threadId) return true;
 +            const activeGroup = cur.groups.find((g) => g.id === cur.selectedId);
@@ -8620,7 +10682,7 @@ index f12a426..1576de0 100644
            if (frame.message?.role === "user" && typeof frame.message.queueId === "string") {
              rawDispatch({
                type: "consumePendingQueued",
-@@ -3048,21 +3546,53 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -3048,21 +3737,51 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                queueId: frame.message.queueId,
              });
            }
@@ -8639,8 +10701,7 @@ index f12a426..1576de0 100644
 -          rawDispatch({ type: "messagePatched", threadId: frame.threadId, message: frame.message as Message });
 -          rawDispatch({ type: "forkPanelMessage", threadId: frame.threadId, message: frame.message as Message, patch: true });
 +        case "message.patch": {
-+          const peerCount = getPeerWindowCount();
-+          const shownInWindow = peerCount <= 1 || (() => {
++          const shownInWindow = (() => {
 +            const cur = stateRef.current;
 +            if (cur.forkPanel?.threadId === frame.threadId) return true;
 +            const activeGroup = cur.groups.find((g) => g.id === cur.selectedId);
@@ -8661,9 +10722,8 @@ index f12a426..1576de0 100644
 -          rawDispatch({ type: "forkPanelActive", threadId: frame.threadId, activeLeafId: frame.activeLeafId });
 +        }
 +        case "thread": {
-+          const peerCount = getPeerWindowCount();
 +          const cur = stateRef.current;
-+          const shownInWindow = peerCount <= 1 || (() => {
++          const shownInWindow = (() => {
 +            if (cur.forkPanel?.threadId === frame.threadId) return true;
 +            const activeGroup = cur.groups.find((g) => g.id === cur.selectedId);
 +            if (activeGroup) return activeGroup.threadId === frame.threadId || activeGroup.switchingTo === frame.threadId;
@@ -8681,6 +10741,32 @@ index f12a426..1576de0 100644
          case "bot": {
            const bot = frame.bot as BotAnnouncement, serverUnread = bot.unread;
            markVisibleBotThreadsRead(stateRef.current, bot, document.hasFocus(), (_path, threadId, newest, reason) => {
+@@ -3186,9 +3905,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+         return hydrate();
+       },
+       onFrame: (frame) => {
+-        publishLiveFrame(frame as ServerFrame);
+-        const queued = withoutScreenPixels(frame as ServerFrame); // the store reads only a screen frame's botId
+-        if (hydrated) store.enqueueFrame(queued, frame.kind === "live.call"); else pendingFrames.push(queued);
++        const serverFrame = frame as ServerFrame;
++        publishLiveFrame(serverFrame);
++        if (hydrated) {
++          if (serverFrame.kind === "screen" && !stateRef.current.computerStarts[serverFrame.botId]) return;
++          if (serverFrame.kind === "runtime") {
++            const type = serverFrame.event.type;
++            const needsStoreAction = type === "turn.started" || type === "session.model-variants" || type === "turn.completed";
++            if (!needsStoreAction && !stateRef.current.bots.some((b) => b.speakReplies)) {
++              spokenReplyStream.onRuntimeEvent(serverFrame.event, null);
++              noteRuntimeTurn(serverFrame.event);
++              return;
++            }
++          }
++        }
++        const queued = withoutScreenPixels(serverFrame); // the store reads only a screen frame's botId
++        if (hydrated) store.enqueueFrame(queued, serverFrame.kind === "live.call"); else pendingFrames.push(queued);
+       },
+     });
+     return () => {
 diff --git a/src/state/thread-navigation.test.ts b/src/state/thread-navigation.test.ts
 index e90671a..3f623ae 100644
 --- a/src/state/thread-navigation.test.ts

@@ -1,30 +1,3 @@
-From 74f1ca6435709be9836e533dfc691650e01685d7 Mon Sep 17 00:00:00 2001
-From: OpenMausBot Patchset Builder <patchset-builder@local>
-Date: Mon, 30 Nov 2026 01:31:44 +0800
-Subject: [PATCH] =?UTF-8?q?TOPIC-01:=20UI=20=E4=B8=BB=E9=A2=98=E3=80=81?=
- =?UTF-8?q?=E6=8E=92=E7=89=88=E3=80=81KaTeX=20=E5=85=AC=E5=BC=8F=E4=B8=8E?=
- =?UTF-8?q?=20Markdown/=E9=A2=84=E8=A7=88=E5=A2=9E=E5=BC=BA?=
-MIME-Version: 1.0
-Content-Type: text/plain; charset=UTF-8
-Content-Transfer-Encoding: 8bit
-
----
- src/components/ChatMarkdown.test.ts |  86 +++
- src/components/ChatMarkdown.tsx     | 362 +++++++-----
- src/components/CodeBlock.tsx        |  88 ++-
- src/components/HtmlFilePreview.tsx  |  20 +-
- src/components/TableFilePreview.tsx |  11 +-
- src/lib/latex-markdown.ts           | 863 ++++++++++++++++++++++++++++
- src/lib/markdown-anchors.test.ts    | 239 ++++++++
- src/lib/markdown-anchors.ts         | 246 ++++++++
- src/lib/markdown-render-cache.ts    |  10 +-
- src/lib/markdown-stream-blocks.ts   |  12 +-
- src/styles.css                      | 177 ++++++
- 11 files changed, 1961 insertions(+), 153 deletions(-)
- create mode 100644 src/lib/latex-markdown.ts
- create mode 100644 src/lib/markdown-anchors.test.ts
- create mode 100644 src/lib/markdown-anchors.ts
-
 diff --git a/src/components/ChatMarkdown.test.ts b/src/components/ChatMarkdown.test.ts
 index cdb2f14..56bcc79 100644
 --- a/src/components/ChatMarkdown.test.ts
@@ -137,10 +110,10 @@ index cdb2f14..56bcc79 100644
      "R$ 120.\n\n![receipt](/workspace/receipt.png)",
      "Pay $5.\n\n![receipt][image]\n\n[image]: /workspace/receipt.png",
 diff --git a/src/components/ChatMarkdown.tsx b/src/components/ChatMarkdown.tsx
-index 8274b34..0683923 100644
+index 8274b34..8c3f51b 100644
 --- a/src/components/ChatMarkdown.tsx
 +++ b/src/components/ChatMarkdown.tsx
-@@ -1,16 +1,26 @@
+@@ -1,16 +1,27 @@
  // Security: model output never reaches the DOM as raw HTML (no rehype-raw); Shiki's output is generator-escaped.
 -import { createContext, Fragment, memo, use, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 +import { createContext, Fragment, memo, use, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactElement, type ReactNode } from "react";
@@ -165,11 +138,20 @@ index 8274b34..0683923 100644
 +} from "@/lib/latex-markdown";
 +export type { LatexAuditReport, LatexFormulaIssue, LatexNormalizeOptions } from "@/lib/latex-markdown";
  import { createMarkdownRenderCache } from "@/lib/markdown-render-cache";
++import { enforceMemoryBudget, registerCache } from "@/lib/runtime-scheduler";
 +import { extractFootnotePreviewText, navigateInPageAnchor } from "@/lib/markdown-anchors";
  import { closedFence, mayHoldMath, openFence, splitMarkdownBlocks, splitStreamPieces, type StreamPieces } from "@/lib/markdown-stream-blocks";
  import { drawStreamPieces, type ItemScope, type ParsePiece } from "@/lib/markdown-stream-pieces";
  import { StreamingReplyContext } from "@/state/live-reply";
-@@ -222,10 +232,37 @@ export interface MermaidDiagramProps {
+@@ -39,6 +50,7 @@ import { useRevealOriginalMenu } from "./RevealOriginalMenu";
+ 
+ const mermaidCache = new Map<string, string>();
+ const MERMAID_CACHE_MAX = 50;
++let mermaidCacheChars = 0;
+ // mermaid.render() needs an id no earlier call used, failed calls included (they can leave an orphan element).
+ let mermaidRenderId = 0;
+ const mermaidKey = (scheme: "dark" | "light", code: string) => `${scheme}:${codeHash(code)}`;
+@@ -222,10 +234,37 @@ export interface MermaidDiagramProps {
  
  const MERMAID_FONT = '"Inter", -apple-system, BlinkMacSystemFont, "SF UI Text", "Segoe UI", system-ui, sans-serif';
  
@@ -208,7 +190,7 @@ index 8274b34..0683923 100644
    const [svg, setSvg] = useState<string | null>(() =>
      mermaidCache.get(mermaidKey(mermaidScheme(typeof document === "undefined" ? null : document.documentElement), code)) ?? null);
    const markup = useMemo(() => (svg ? { __html: svg } : null), [svg]);
-@@ -234,13 +271,6 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
+@@ -234,13 +273,6 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
    const { state: copied, copy } = useCopyFeedback(code);
    const simple = !useAdvancedMode();
  
@@ -222,7 +204,24 @@ index 8274b34..0683923 100644
    useEffect(() => {
      const scheme = mermaidScheme(frame.current);
      const key = mermaidKey(scheme, code);
-@@ -363,7 +393,7 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
+@@ -267,9 +299,15 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
+         if (!alive) return;
+         if (mermaidCache.size >= MERMAID_CACHE_MAX) {
+           const first = mermaidCache.keys().next().value;
+-          if (first) mermaidCache.delete(first);
++          if (first) {
++            const evicted = mermaidCache.get(first);
++            if (evicted) mermaidCacheChars = Math.max(0, mermaidCacheChars - evicted.length);
++            mermaidCache.delete(first);
++          }
+         }
+         mermaidCache.set(key, out.svg);
++        mermaidCacheChars += out.svg.length;
++        enforceMemoryBudget();
+         setSvg(out.svg);
+         setError(null);
+       })
+@@ -363,7 +401,7 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
  // source: the original a delivered copy came from, offered on right-click (Show in Finder) like in the gallery.
  function LocalFileLink({ filePath, shownPath, shownName, name, source, children, message }: { filePath: string; shownPath: string; shownName: string; name?: string; source?: string; children?: ReactNode; message?: MessageAttachmentContext }) {
    const save = useLocalFileSave(filePath, name, message);
@@ -231,7 +230,7 @@ index 8274b34..0683923 100644
    const revealMenu = useRevealOriginalMenu();
    const fileOutsideWorkspace = useMessageFileOutsideWorkspace(filePath, message);
    const revealHere = typeof window !== "undefined" && Boolean(window.ogb?.revealInFolder) && !window.ogb?.remoteClient?.active;
-@@ -489,107 +519,41 @@ const NO_MENTION_PEERS: readonly MentionPeer[] = [];
+@@ -489,125 +527,77 @@ const NO_MENTION_PEERS: readonly MentionPeer[] = [];
  
  const MARKDOWN_IMAGE = "![";
  
@@ -270,8 +269,15 @@ index 8274b34..0683923 100644
 -    escaped = escaped.split(`\u0000OMB_MATH_${index}\u0000`).join(math);
 -  });
 -  return escaped;
--}
--
++export function normalizeMathDelimiters(
++  text: string,
++  imageOffsets?: Map<number, number>,
++  options: LatexNormalizeOptions = {},
++): string {
++  if (!imageOffsets && !options.renderLatexFences && !mayHoldMath(text)) return text;
++  return normalizeMarkdownLatex(text, normalizationParseOptions, options, imageOffsets);
+ }
+ 
 -export function normalizeMathDelimiters(text: string, imageOffsets?: Map<number, number>): string {
 -  if (!imageOffsets && !mayHoldMath(text)) return text;
 -  const protectedCode: Array<{ value: string; sourceOffset: number }> = [];
@@ -320,17 +326,14 @@ index 8274b34..0683923 100644
 -    return value;
 -  });
 -  return normalized;
-+export function normalizeMathDelimiters(
-+  text: string,
-+  imageOffsets?: Map<number, number>,
-+  options: LatexNormalizeOptions = {},
-+): string {
-+  if (!imageOffsets && !options.renderLatexFences && !mayHoldMath(text)) return text;
-+  return normalizeMarkdownLatex(text, normalizationParseOptions, options, imageOffsets);
- }
- 
- const normalizedCache = new Map<string, Pick<MessageScope, "imageOffsets"> & { source: string }>();
+-}
+-
+-const normalizedCache = new Map<string, Pick<MessageScope, "imageOffsets"> & { source: string }>();
++const normalizedCache = new Map<string, Pick<MessageScope, "imageOffsets"> & { source: string; chars: number }>();
  const NORMALIZED_CACHE_MAX = TRANSCRIPT_WINDOW_SIZE * 2;
++const NORMALIZED_CACHE_MAX_CHARS = 2 * 1024 * 1024;
++const NORMALIZED_CACHE_ENTRY_MAX_CHARS = 128 * 1024;
++let normalizedCacheChars = 0;
  
  /** Tables are repaired only in a message without images; `repair` carries that choice to a block of the message. */
 -function normalizeMarkdown(text: string, repair = !text.includes(MARKDOWN_IMAGE)) {
@@ -354,16 +357,33 @@ index 8274b34..0683923 100644
 +  repair = !text.includes(MARKDOWN_IMAGE),
 +  options: LatexNormalizeOptions = {},
 +) {
++  if (text.length > NORMALIZED_CACHE_ENTRY_MAX_CHARS) {
++    return normalizeMarkdown(text, repair, options);
++  }
 +  const modeTag = `${repair ? "r" : "n"}${options.fullLatex ? "F" : "s"}${options.renderLatexFences ? "L" : "c"}\u0000`;
 +  const key = `${modeTag}${text}`;
    const cached = normalizedCache.get(key);
    if (cached) return cached;
 -  const normalized = normalizeMarkdown(text, repair);
+-  if (normalizedCache.size >= NORMALIZED_CACHE_MAX) {
 +  const normalized = normalizeMarkdown(text, repair, options);
-   if (normalizedCache.size >= NORMALIZED_CACHE_MAX) {
++  const chars = key.length + normalized.source.length;
++  while (
++    normalizedCache.size >= NORMALIZED_CACHE_MAX ||
++    (normalizedCache.size > 0 && normalizedCacheChars + chars > NORMALIZED_CACHE_MAX_CHARS)
++  ) {
      const first = normalizedCache.keys().next().value;
-     if (first !== undefined) normalizedCache.delete(first);
-@@ -599,15 +563,18 @@ function normalizeMessageMarkdown(text: string, repair = !text.includes(MARKDOWN
+-    if (first !== undefined) normalizedCache.delete(first);
++    if (first === undefined) break;
++    const evicted = normalizedCache.get(first);
++    if (evicted) normalizedCacheChars = Math.max(0, normalizedCacheChars - evicted.chars);
++    normalizedCache.delete(first);
+   }
+-  normalizedCache.set(key, normalized);
++  normalizedCache.set(key, { ...normalized, chars });
++  normalizedCacheChars += chars;
++  enforceMemoryBudget();
+   return normalized;
  }
  
  type KatexPlugin = (typeof import("rehype-katex"))["default"];
@@ -385,7 +405,7 @@ index 8274b34..0683923 100644
    }).catch(error => {
      katexLoad = null;
      throw error;
-@@ -615,6 +582,44 @@ export function ensureChatKatex(): Promise<void> {
+@@ -615,6 +605,44 @@ export function ensureChatKatex(): Promise<void> {
    return katexLoad;
  }
  
@@ -430,7 +450,7 @@ index 8274b34..0683923 100644
  function normalizedSourceHasMath(source: string): boolean {
    for (let i = 0; i < source.length; i++) {
      if (source.charCodeAt(i) === 92) {
-@@ -721,6 +726,47 @@ function MarkdownLink({ href, children, ...rest }: { href?: string; children?: R
+@@ -721,6 +749,47 @@ function MarkdownLink({ href, children, ...rest }: { href?: string; children?: R
      const shownName = copy ? fileName(localPath) : fileName(shownPath);
      return <LocalFileLink filePath={copy ?? localPath} shownPath={shownPath} shownName={shownName} name={copy ? fileName(localPath) : undefined} source={copy ? original : shownPath} message={message}>{children}</LocalFileLink>;
    }
@@ -478,7 +498,7 @@ index 8274b34..0683923 100644
    if (!/^https?:\/\//i.test(href)) {
      return (
        <a href={href} target="_blank" rel="noreferrer" dir="auto" className={LINK_CLASS}>
-@@ -782,23 +828,32 @@ const MARKDOWN_COMPONENTS: Components = {
+@@ -782,23 +851,32 @@ const MARKDOWN_COMPONENTS: Components = {
    ol({ node, children }: BlockProps) {
      return <ol dir={blockDirection(node)} className="list-decimal space-y-1 ps-5">{children}</ol>;
    },
@@ -523,7 +543,7 @@ index 8274b34..0683923 100644
    },
    blockquote({ node, children }: BlockProps) {
      return (
-@@ -821,10 +876,27 @@ const NO_THREAD_REFS: ThreadRefsValue = { threads: [] };
+@@ -821,14 +899,62 @@ const NO_THREAD_REFS: ThreadRefsValue = { threads: [] };
  // links only when it may name one, so most messages render the same way whatever the bot list holds.
  const BASE_REMARK_PLUGINS: NonNullable<MarkdownOptions["remarkPlugins"]> = [[remarkGfm, GFM_OPTIONS], remarkMath, remarkWindowsPathDestinations, remarkPlainPaths, unwrapLinkedImages, remarkSoftBreaks, remarkGithubRefs];
  const NO_REHYPE_PLUGINS: NonNullable<MarkdownOptions["rehypePlugins"]> = [];
@@ -553,7 +573,42 @@ index 8274b34..0683923 100644
    return katexPlugins.list;
  };
  
-@@ -847,11 +919,19 @@ const threadListId = (threads: object) => {
+ const markdownCache = createMarkdownRenderCache();
++const LATEX_AUDIT_ENTRY_BYTES = 1024;
++
++function chatMarkdownCacheBytes(): number {
++  return (
++    markdownCache.bytes +
++    normalizedCacheChars * 2 +
++    mermaidCacheChars * 2 +
++    latexAuditCache.size * LATEX_AUDIT_ENTRY_BYTES
++  );
++}
++
++registerCache("chat-markdown", {
++  bytes: chatMarkdownCacheBytes,
++  evictTo(targetBytes: number) {
++    const target = Math.max(0, targetBytes);
++    if (chatMarkdownCacheBytes() <= target) return;
++    latexAuditCache.clear();
++    for (const [first, svg] of mermaidCache) {
++      if (chatMarkdownCacheBytes() <= target) break;
++      mermaidCache.delete(first);
++      mermaidCacheChars = Math.max(0, mermaidCacheChars - svg.length);
++    }
++    for (const [first, entry] of normalizedCache) {
++      if (chatMarkdownCacheBytes() <= target) break;
++      normalizedCache.delete(first);
++      normalizedCacheChars = Math.max(0, normalizedCacheChars - entry.chars);
++    }
++    const remaining = Math.max(0, target - (normalizedCacheChars * 2 + mermaidCacheChars * 2));
++    markdownCache.evictTo(remaining);
++  },
++});
+ const peerSignatures = new WeakMap<readonly MentionPeer[], string>();
+ const peerSignature = (peers: readonly MentionPeer[]) => {
+   let signature = peerSignatures.get(peers);
+@@ -847,11 +973,21 @@ const threadListId = (threads: object) => {
    return id;
  };
  
@@ -567,14 +622,16 @@ index 8274b34..0683923 100644
 +export function evictChatMarkdownMemoryCaches(): void {
 +  markdownCache.clear();
 +  normalizedCache.clear();
++  normalizedCacheChars = 0;
 +  mermaidCache.clear();
++  mermaidCacheChars = 0;
 +  latexAuditCache.clear();
 +}
 +
  interface MarkdownPart {
    text: string;
    source: string;
-@@ -874,31 +954,49 @@ function remarkLooseList() {
+@@ -874,31 +1010,49 @@ function remarkLooseList() {
  
  /** A finished message is one part. A streaming one is its blocks: the finished ones are parsed once and kept, and only
   * the last is parsed again as text arrives. */
@@ -630,7 +687,7 @@ index 8274b34..0683923 100644
    // One answer for the whole text, as a finished message gets: a block alone may hold half of a pair.
    const needsMath = useMemo(() => normalizedSourceHasMath(parts.length === 1 ? parts[0]!.source : parts.map((part) => part.source).join("")), [parts]);
    const [katexReady, setKatexReady] = useState(() => katexPlugin !== null);
-@@ -921,17 +1019,18 @@ function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS,
+@@ -921,17 +1075,18 @@ function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS,
    const linksThreads = threads.length > 0;
    const parse = (source: string, cacheKey: string | null, loose = false, joined?: () => ReactElement | null) => {
      const mentions = source.includes("@");
@@ -653,7 +710,7 @@ index 8274b34..0683923 100644
    };
    const piece: ParsePiece = (source, cacheKey, loose) => parse(source, cacheKey, loose);
    const itemScope: ItemScope = (nodes, index, open) => <StreamSourceContext key={index} value={open}>{nodes}</StreamSourceContext>;
-@@ -946,7 +1045,7 @@ function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS,
+@@ -946,7 +1101,7 @@ function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS,
      }
      const joined = pieces && drawStreamPieces(pieces, true, piece, itemScope);
      if (joined) return <StreamSourceContext value={null}><>{joined}</></StreamSourceContext>;
@@ -662,7 +719,7 @@ index 8274b34..0683923 100644
      return <StreamSourceContext value={whole}>{parse(whole, null)}</StreamSourceContext>;
    };
    // A message still streaming has no saved files to fetch yet.
-@@ -974,6 +1073,9 @@ export function samePeers(previous: readonly MentionPeer[], next: readonly Menti
+@@ -974,6 +1129,9 @@ export function samePeers(previous: readonly MentionPeer[], next: readonly Menti
  
  export const ChatMarkdown = memo(ChatMarkdownComponent, (previous, next) => (
    previous.text === next.text
@@ -673,7 +730,7 @@ index 8274b34..0683923 100644
    && previous.everyone === next.everyone && sameMentionPerson(previous.mentionPerson, next.mentionPerson)
    && previous.message?.threadId === next.message?.threadId
 diff --git a/src/components/CodeBlock.tsx b/src/components/CodeBlock.tsx
-index 60ac6be..6da3d02 100644
+index 60ac6be..c4a5ed2 100644
 --- a/src/components/CodeBlock.tsx
 +++ b/src/components/CodeBlock.tsx
 @@ -1,5 +1,5 @@
@@ -683,17 +740,60 @@ index 60ac6be..6da3d02 100644
  import type { HighlighterCore } from "shiki/core";
  import { Check, Copy, Download, MoreHorizontal, WrapText, X } from "lucide-react";
  
-@@ -14,6 +14,9 @@ import { SidebarPopoverMenu, type SidebarMenuItem } from "./SidebarPopoverMenu";
+@@ -8,22 +8,48 @@ import { useCopyFeedback } from "@/lib/copy-text";
+ import { t } from "@/lib/i18n";
+ import { useAdvancedMode } from "@/lib/interface-mode";
+ import { useNearScreen } from "@/lib/on-screen";
++import { enforceMemoryBudget, registerCache } from "@/lib/runtime-scheduler";
+ import { countLines, downloadSnippetFile, formatLineCount, getLanguageDisplayName, getSnippetFileName } from "../lib/code-block";
+ import { SidebarPopoverMenu, type SidebarMenuItem } from "./SidebarPopoverMenu";
+ 
  const highlightCache = new Map<string, string>();
  export const HIGHLIGHT_CACHE_MAX = 200;
  export const HIGHLIGHT_CACHE_MAX_CHARS = 4 * 1024 * 1024;
++let highlightCacheChars = 0;
++
++function evictHighlightCacheToChars(targetChars: number): void {
++  const limit = Math.max(0, targetChars);
++  for (const [oldest, oldestHtml] of highlightCache) {
++    if (highlightCacheChars <= limit) break;
++    highlightCache.delete(oldest);
++    highlightCacheChars = Math.max(0, highlightCacheChars - oldestHtml.length);
++  }
++}
++
++registerCache("code-highlight", {
++  bytes: () => highlightCacheChars * 2,
++  evictTo: (targetBytes) => evictHighlightCacheToChars(Math.floor(targetBytes / 2)),
++});
++
 +export function clearCodeHighlightCache(): void {
 +  highlightCache.clear();
++  highlightCacheChars = 0;
 +}
  function rememberHighlight(key: string, html: string) {
    if (html.length > HIGHLIGHT_CACHE_MAX_CHARS) return;
++  const previous = highlightCache.get(key);
++  if (previous !== undefined) {
++    highlightCacheChars = Math.max(0, highlightCacheChars - previous.length);
++    highlightCache.delete(key);
++  }
    highlightCache.set(key, html);
-@@ -162,6 +165,32 @@ async function highlightFence(code: string, lang: string): Promise<string> {
+-  let chars = 0;
+-  for (const cached of highlightCache.values()) chars += cached.length;
++  highlightCacheChars += html.length;
+   for (const [oldest, oldestHtml] of highlightCache) {
+-    if (highlightCache.size <= HIGHLIGHT_CACHE_MAX && chars <= HIGHLIGHT_CACHE_MAX_CHARS) break;
++    if (highlightCache.size <= HIGHLIGHT_CACHE_MAX && highlightCacheChars <= HIGHLIGHT_CACHE_MAX_CHARS) break;
+     highlightCache.delete(oldest);
+-    chars -= oldestHtml.length;
++    highlightCacheChars = Math.max(0, highlightCacheChars - oldestHtml.length);
+   }
++  enforceMemoryBudget();
+ }
+ 
+ /** A short stable hash for cache keys. */
+@@ -162,6 +188,32 @@ async function highlightFence(code: string, lang: string): Promise<string> {
  const highlightKey = (lang: string, code: string) => `${lang}:${codeHash(code)}`;
  // Shiki tokenizes on the renderer's main thread: 100 KB of TypeScript took 1.1 s, 1 MB took 12 s.
  export const HIGHLIGHT_MAX_CHARS = 100_000;
@@ -726,7 +826,7 @@ index 60ac6be..6da3d02 100644
  
  export interface CodeBlockProps {
    code: string;
-@@ -169,6 +198,8 @@ export interface CodeBlockProps {
+@@ -169,6 +221,8 @@ export interface CodeBlockProps {
    initialWrap?: boolean;
    /** The fence is still being written: no colouring and no actions until it closes. */
    open?: boolean;
@@ -735,7 +835,7 @@ index 60ac6be..6da3d02 100644
  }
  
  const PLATE_BUTTON = "inline-flex size-7 touch:size-11 items-center justify-center rounded-full text-ink-secondary transition-colors hover:bg-ink/[0.06] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60";
-@@ -198,7 +229,7 @@ export function CodePlate({ copied, onCopy, copyLabel, items }: {
+@@ -198,7 +252,7 @@ export function CodePlate({ copied, onCopy, copyLabel, items }: {
    );
  }
  
@@ -744,7 +844,7 @@ index 60ac6be..6da3d02 100644
    const simple = !useAdvancedMode();
    const frame = useRef<HTMLDivElement>(null);
    // A long chat can hold dozens of blocks: coloured ones are thousands of spans to style and lay out on every switch,
-@@ -221,14 +252,27 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
+@@ -221,14 +275,27 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
      const cached = highlightCache.get(key);
      if (cached) return setHtml(cached);
      let alive = true;
@@ -780,7 +880,7 @@ index 60ac6be..6da3d02 100644
      return () => {
        alive = false;
      };
-@@ -245,18 +289,25 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
+@@ -245,18 +312,25 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
      <div
        className={cn(`text-[13px] [&_pre]:!bg-transparent [&_pre]:m-0 ${pad}`, wrapLines
          ? "whitespace-pre-wrap break-words overflow-x-hidden [&_pre]:!whitespace-pre-wrap [&_pre]:!break-words [&_code]:!whitespace-pre-wrap [&_code]:!break-words"
@@ -809,7 +909,7 @@ index 60ac6be..6da3d02 100644
          {!open && <CodePlate copied={copied} onCopy={copy} copyLabel={t("code.copyTitle")} items={[
            { key: "wrap", label: t("code.wrapLines"), icon: <WrapText size={14} aria-hidden="true" />, active: wrapLines, onSelect: () => setWrapLines((wrap) => !wrap) },
            { key: "save", label: t("code.saveAsFile"), icon: <Download size={14} aria-hidden="true" />, onSelect: download },
-@@ -268,7 +319,14 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
+@@ -268,7 +342,14 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
    }
  
    return (
@@ -825,7 +925,7 @@ index 60ac6be..6da3d02 100644
        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline/30 bg-raised/30 px-3 py-1.5 text-xs">
          <div className="flex min-w-0 flex-1 items-center gap-2">
            <span title={displayLanguage} className="min-w-0 truncate rounded border border-hairline/40 bg-raised px-1.5 py-0.5 text-[11px] font-medium tracking-wide text-ink select-none">
-@@ -326,4 +384,4 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
+@@ -326,4 +407,4 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
        {body("leading-relaxed [&_pre]:p-3", "text-ink")}
      </div>
    );
@@ -2274,7 +2374,7 @@ index 0000000..67e2908
 +  return true;
 +}
 diff --git a/src/lib/markdown-render-cache.ts b/src/lib/markdown-render-cache.ts
-index 2c2a948..d0f74f6 100644
+index 2c2a948..0f60452 100644
 --- a/src/lib/markdown-render-cache.ts
 +++ b/src/lib/markdown-render-cache.ts
 @@ -8,9 +8,13 @@ import type { ReactElement } from "react";
@@ -2291,7 +2391,15 @@ index 2c2a948..d0f74f6 100644
  
  interface Entry {
    variant: string;
-@@ -44,8 +48,10 @@ export function createMarkdownRenderCache(limit = MARKDOWN_CACHE_BYTES, maxChars
+@@ -23,6 +27,7 @@ export interface MarkdownRenderCache {
+   render(text: string, variant: string, render: () => ReactElement): ReactElement;
+   readonly size: number;
+   readonly bytes: number;
++  evictTo(targetBytes: number): void;
+   clear(): void;
+ }
+ 
+@@ -44,8 +49,10 @@ export function createMarkdownRenderCache(limit = MARKDOWN_CACHE_BYTES, maxChars
        }
        if (cached) drop(text, cached);
        const element = render();
@@ -2304,6 +2412,20 @@ index 2c2a948..d0f74f6 100644
        entries.set(text, { variant, element, bytes });
        held += bytes;
        for (const [oldest, entry] of entries) {
+@@ -56,6 +63,13 @@ export function createMarkdownRenderCache(limit = MARKDOWN_CACHE_BYTES, maxChars
+     },
+     get size() { return entries.size; },
+     get bytes() { return held; },
++    evictTo(targetBytes: number) {
++      const target = Math.max(0, targetBytes);
++      for (const [oldest, entry] of entries) {
++        if (held <= target) break;
++        drop(oldest, entry);
++      }
++    },
+     clear() {
+       entries.clear();
+       held = 0;
 diff --git a/src/lib/markdown-stream-blocks.ts b/src/lib/markdown-stream-blocks.ts
 index 594ed52..e024ca6 100644
 --- a/src/lib/markdown-stream-blocks.ts
@@ -2330,10 +2452,10 @@ index 594ed52..e024ca6 100644
  
  /** A line whose only math delimiters are `\(…\)` pairs that open and close on it. */
 diff --git a/src/styles.css b/src/styles.css
-index 81fdb75..abc48ba 100644
+index 81fdb75..cc6ea81 100644
 --- a/src/styles.css
 +++ b/src/styles.css
-@@ -1328,6 +1328,18 @@
+@@ -1328,6 +1328,20 @@
  [data-reply-bubble] > [data-reply-table] + * .chat-md > .md-heading:first-child {
    margin-top: 6px;
  }
@@ -2345,6 +2467,8 @@ index 81fdb75..abc48ba 100644
 +  width: 100%;
 +  min-width: 0;
 +  gap: var(--transcript-gap, 0.75rem);
++  content-visibility: auto;
++  contain-intrinsic-size: auto 88px;
 +}
 +[data-simple-rows] {
 +  --transcript-gap: 1rem;
@@ -2352,7 +2476,7 @@ index 81fdb75..abc48ba 100644
  /* A card under its own bot's bubble (and a bubble under its card) sits 12px below it, not the 16px between senders. */
  [data-simple-rows] > [data-tuck] > :first-child {
    margin-top: -4px;
-@@ -3939,6 +3951,12 @@ button:disabled.bg-danger {
+@@ -3939,6 +3953,12 @@ button:disabled.bg-danger {
    [data-chathead-tabs]::before { left: 0; background: radial-gradient(circle at 100% 100%, transparent calc(var(--chat-card-radius) - 0.5px), var(--color-edge) calc(var(--chat-card-radius) - 0.5px), var(--color-edge) var(--chat-card-radius), var(--color-panel) calc(var(--chat-card-radius) + 0.5px)); }
    [data-chathead-tabs]::after { right: 0; background: radial-gradient(circle at 0 100%, transparent calc(var(--chat-card-radius) - 0.5px), var(--color-edge) calc(var(--chat-card-radius) - 0.5px), var(--color-edge) var(--chat-card-radius), var(--color-panel) calc(var(--chat-card-radius) + 0.5px)); }
    [data-chathead-tabs]:has([data-panel-beside])::after { display: none; }
@@ -2365,7 +2489,7 @@ index 81fdb75..abc48ba 100644
    :root:has([data-chathead-tabs="simple"]) [data-sidebar] { border-image: linear-gradient(to bottom, transparent 60px, var(--color-edge) 60px) 1; }
    :root:has([data-chathead-tabs="advanced"]) [data-sidebar] { border-image: linear-gradient(to bottom, transparent 54px, var(--color-edge) 54px) 1; }
    :root[data-skin="midnight"]:has([data-chathead-tabs]) { --color-frame: #0a0a0a; }
-@@ -3947,6 +3965,9 @@ button:disabled.bg-danger {
+@@ -3947,6 +3967,9 @@ button:disabled.bg-danger {
    :root:has([data-chathead-tabs="simple"]) [data-sidebar-top-row="simple"] :is([data-rail-toggle], [data-sidebar-top-buttons] button.size-9) { width: 32px; height: 32px; }
    [data-chathead-tabs] [data-chathead-row] { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; height: 100%; }
    [data-chathead-tabs] [data-chathead-identity] { grid-column: 2; justify-self: stretch; align-self: stretch; -webkit-app-region: drag !important; }
@@ -2375,7 +2499,7 @@ index 81fdb75..abc48ba 100644
    [data-chathead-tabs] [data-chathead-identity] > :not([data-thread-tabs], [data-chathead-status]) { display: none; }
    [data-chathead-tabs="advanced"] [data-chathead-identity] { margin-inline-start: 8px; }
    [data-chathead-tabs] [data-chathead-controls] { grid-column: 3; margin-inline-start: 8px; gap: 10px; }
-@@ -3971,6 +3992,8 @@ button:disabled.bg-danger {
+@@ -3971,6 +3994,8 @@ button:disabled.bg-danger {
  }
  .thread-tab[aria-selected="true"]::before,
  .thread-tab[aria-selected="true"] + .thread-tab::before,
@@ -2384,7 +2508,7 @@ index 81fdb75..abc48ba 100644
  .thread-tab:hover::before,
  .thread-tab:hover + .thread-tab::before { opacity: 0; }
  .thread-tab[data-entering] { animation: thread-tab-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both; }
-@@ -3983,3 +4006,157 @@ button:disabled.bg-danger {
+@@ -3983,3 +4008,157 @@ button:disabled.bg-danger {
  :root[data-reduced-motion="true"] .thread-tab,
  :root[data-reduced-motion="true"] .thread-tab::before,
  :root[data-reduced-motion="true"] .thread-tab-indicator { animation: none !important; transition: none !important; }
@@ -2542,6 +2666,3 @@ index 81fdb75..abc48ba 100644
 +:root[data-reduced-motion="true"] .chat-md section[data-footnotes] li {
 +  transition: none !important;
 +}
--- 
-2.50.1 (Apple Git-155)
-

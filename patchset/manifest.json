@@ -145,16 +145,17 @@
         "patches/0001-ui-theme-typography-and-katex.patch"
       ],
       "sha256": {
-        "patches/0001-ui-theme-typography-and-katex.patch": "fc4b91398e0c739c97e50cb34e1ad7e7d9e634630ac2a187bfff43da92a3dfab"
+        "patches/0001-ui-theme-typography-and-katex.patch": "3f12166f92931a90b514735c761699b2d472ec9ca641ef871524da01504b1085"
       },
       "fileCount": 11,
-      "bytes": 112594,
+      "bytes": 117339,
       "coversLinearPatches": [
         "PATCH-001",
         "PATCH-032",
         "PATCH-033",
         "PATCH-034",
-        "PATCH-035"
+        "PATCH-035",
+        "PATCH-054"
       ],
       "dependsOn": []
     },
@@ -211,10 +212,10 @@
         "patches/0003-split-tabs-and-navigation.patch"
       ],
       "sha256": {
-        "patches/0003-split-tabs-and-navigation.patch": "da0cb61096d9856f0cdd2597a2b1f8a368ae5ea5228d81b79d39b101b45292da"
+        "patches/0003-split-tabs-and-navigation.patch": "b08c340ed361d2904a2243354231dc6802142327e2c7a4f34dac0b78d5c811f6"
       },
-      "fileCount": 37,
-      "bytes": 287459,
+      "fileCount": 49,
+      "bytes": 382149,
       "coversLinearPatches": [
         "PATCH-011",
         "PATCH-013",
@@ -229,7 +230,8 @@
         "PATCH-048",
         "PATCH-051",
         "PATCH-052",
-        "PATCH-053"
+        "PATCH-053",
+        "PATCH-054"
       ],
       "dependsOn": [
         "TOPIC-02"
@@ -248,10 +250,10 @@
         "patches/0004-conversation-kernel-and-quotient-viewport.patch"
       ],
       "sha256": {
-        "patches/0004-conversation-kernel-and-quotient-viewport.patch": "8a96fbc3a7933821b2b4278d60ceb7b69d8336225b4be7b7585ee9f1065b0e46"
+        "patches/0004-conversation-kernel-and-quotient-viewport.patch": "e6b6a9767be7e2c0b913749d6bf389390c8b41ef72f07e62e1b90dd849036e50"
       },
-      "fileCount": 65,
-      "bytes": 470633,
+      "fileCount": 70,
+      "bytes": 547435,
       "coversLinearPatches": [
         "PATCH-009",
         "PATCH-012",
@@ -268,7 +270,8 @@
         "PATCH-042",
         "PATCH-051",
         "PATCH-052",
-        "PATCH-053"
+        "PATCH-053",
+        "PATCH-054"
       ],
       "dependsOn": [
         "TOPIC-03"
@@ -446,10 +449,10 @@
         "patches/0011-desktop-packaging-and-wiring-integration.patch"
       ],
       "sha256": {
-        "patches/0011-desktop-packaging-and-wiring-integration.patch": "4425ace56a2e3f9ef46c873505d3783a37993b2360e72660d2f4ba2b6e25c558"
+        "patches/0011-desktop-packaging-and-wiring-integration.patch": "bbb396d218213940e6b451742d003000daf9ae1cdeba5f819a9f61af3e255128"
       },
-      "fileCount": 7,
-      "bytes": 87083,
+      "fileCount": 9,
+      "bytes": 99674,
       "coversLinearPatches": [
         "PATCH-001",
         "PATCH-008",
@@ -461,14 +464,15 @@
         "PATCH-044",
         "PATCH-045",
         "PATCH-046",
-        "PATCH-048"
+        "PATCH-048",
+        "PATCH-054"
       ],
       "dependsOn": [
         "TOPIC-10"
       ]
     }
   ],
-  "patchLevel": 53,
+  "patchLevel": 54,
   "patchsetLayout": "orthogonal-topics-v1",
   "linearArchiveDir": "archive/linear-0001-0044",
   "verifiedTreeSha": "582341461597e337f0e6bfa8b4ddd90935acd223"
