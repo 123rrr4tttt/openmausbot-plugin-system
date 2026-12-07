@@ -1,6 +1,6 @@
 diff --git a/server/context-domain.test.ts b/server/context-domain.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..651bf34f474658694d80f74bb83993e6abe83efe
+index 0000000..651bf34
 --- /dev/null
 +++ b/server/context-domain.test.ts
 @@ -0,0 +1,161 @@
@@ -167,7 +167,7 @@ index 0000000000000000000000000000000000000000..651bf34f474658694d80f74bb83993e6
 +});
 diff --git a/server/context-domain.ts b/server/context-domain.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..886e72a311b15c2a12f200e8feaed8b71aee6ac6
+index 0000000..886e72a
 --- /dev/null
 +++ b/server/context-domain.ts
 @@ -0,0 +1,254 @@
@@ -427,7 +427,7 @@ index 0000000000000000000000000000000000000000..886e72a311b15c2a12f200e8feaed8b7
 +}
 diff --git a/server/context-scope.test.ts b/server/context-scope.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..7bf1b11c21dca6a369d35a7319646e9934030eb2
+index 0000000..7bf1b11
 --- /dev/null
 +++ b/server/context-scope.test.ts
 @@ -0,0 +1,313 @@
@@ -745,7 +745,7 @@ index 0000000000000000000000000000000000000000..7bf1b11c21dca6a369d35a7319646e99
 +  });
 +});
 diff --git a/server/recall.ts b/server/recall.ts
-index e529332453cdc8bc6890e3d647758041034ca08d..b9f4d2d29afc9509ec2a9a67b33e982b030e98e9 100644
+index e529332..b9f4d2d 100644
 --- a/server/recall.ts
 +++ b/server/recall.ts
 @@ -1,6 +1,7 @@
@@ -905,7 +905,7 @@ index e529332453cdc8bc6890e3d647758041034ca08d..b9f4d2d29afc9509ec2a9a67b33e982b
  }
  
 diff --git a/server/recent-work.ts b/server/recent-work.ts
-index d72dae77667caeab3565d43b96a330a7f22dd87b..ac3a48448dbe711f8b5719342d725381cba911ba 100644
+index d72dae7..ac3a484 100644
 --- a/server/recent-work.ts
 +++ b/server/recent-work.ts
 @@ -48,6 +48,8 @@ export interface RecentWorkLine {

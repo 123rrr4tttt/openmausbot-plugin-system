@@ -1,30 +1,3 @@
-From 8f2cbde7fcef2529eda58241566cbdd78e814dbd Mon Sep 17 00:00:00 2001
-From: OpenMausBot Patchset Builder <patchset-builder@local>
-Date: Mon, 30 Nov 2026 01:31:46 +0800
-Subject: [PATCH] =?UTF-8?q?TOPIC-10:=20L2=E2=86=92L1=E2=86=92L0=20?=
- =?UTF-8?q?=E5=87=A0=E4=BD=95=E8=AE=B0=E5=BF=86=E5=8D=87=E6=A0=BC=E3=80=81?=
- =?UTF-8?q?=E6=A8=A1=E5=9E=8B=E8=AF=AD=E4=B9=89=E6=95=B4=E7=90=86=E3=80=81?=
- =?UTF-8?q?=E5=85=A8=E5=B1=80=20L0=20=E9=97=A8=E7=A6=81=E4=B8=8E=E5=9B=A2?=
- =?UTF-8?q?=E9=98=9F=E8=AE=B0=E5=BF=86=E8=B7=A8=20key=20=E5=8F=96=E4=BB=A3?=
-MIME-Version: 1.0
-Content-Type: text/plain; charset=UTF-8
-Content-Transfer-Encoding: 8bit
-
----
- server/memory-capture.ts        |  48 +++-
- server/memory-forget.ts         |  20 +-
- server/memory-organize.ts       |  26 +-
- server/memory-promotion.test.ts | 342 +++++++++++++++++++++++
- server/memory-promotion.ts      | 481 ++++++++++++++++++++++++++++++++
- server/memory-topics.ts         | 130 +++++++--
- server/memory-upkeep.ts         | 361 ++++++++++++++++++++++--
- server/routes/team-context.ts   |  20 +-
- server/team-memory-requests.ts  |  19 +-
- server/team-memory.ts           |  50 +++-
- 10 files changed, 1428 insertions(+), 69 deletions(-)
- create mode 100644 server/memory-promotion.test.ts
- create mode 100644 server/memory-promotion.ts
-
 diff --git a/server/memory-capture.ts b/server/memory-capture.ts
 index 21c4fb1..e7919eb 100644
 --- a/server/memory-capture.ts
@@ -2081,6 +2054,3 @@ index ea3ece8..b673d02 100644
    /** Undoes an addition that applied on its own: the entry goes and any fact it replaced comes back, unless either changed since. */
    undoAccept(section: string | null | undefined, id: string, revision: string): boolean {
      const entries = this.entries(section, true);
--- 
-2.50.1 (Apple Git-155)
-

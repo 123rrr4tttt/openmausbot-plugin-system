@@ -1119,3 +1119,16 @@
   - 隔离仓 `perf-059-src` 提交 `d035ec6`（Tree SHA `9a8713df`）：`oxlint --deny-warnings`、`pnpm typecheck`、`i18n:check`、`check-store-usage.mjs` 与 29 套核心前端测试（376 项）全绿，合契独立复验 `PASS`；
   - 修改前备份留存于 `patch-059-backup-058/`；架构与实证文档见 [patch-059-frontend-perf.md](file:///Users/wangyiliang/.openmausbot/task-workspaces/536d3607-1320-48ee-8b94-92bd0b69a61b/b4e16215-57b3-46a2-b750-661ee6b24f56/patch-059-frontend-perf.md)；
   - 因 `v0.1.181-hotupdate-059` 构建期间并发并入 `TOPIC-12`（`PATCH-060`），`PATCH-059` 已随 `v0.1.181-hotupdate-060` 一次性完成纯净基线全量构建、激活并同步至远端仓（中断残留空目录 `updates/v0.1.181-hotupdate-059` 已清理）。
+
+### PATCH-061（2026-12-07 · `v0.1.181-hotupdate-061` · 全栈架构系统性重构 Wave 1：合成止血、状态核分片、超大视图拆解、SSE 实体增量、存储异步化与冷启动并行化）
+- **归属正交专题**：`TOPIC-01`（T1 合成与动画止血）、`TOPIC-02`（T2 `WorkspaceExplorer` + T3 `ComputerPanel` 模块化拆解）、`TOPIC-03`（T5 侧栏 8 子组件清零）、`TOPIC-04`（T4 状态核按频道/实体键分片 + `mascotMotion` 外置 + T5 14 类内联卡片清零 + T6 SSE 增量帧与 `/api/bootstrap`）、`TOPIC-05`（T7 持久化批量合并与 SQLite 只读 Worker）、`TOPIC-06`（T8 `desktop-server-entry.mjs` 并行异步验签）、`TOPIC-11`（T8 Electron 并行启动 + 异步 `codesign` + T6 广播接线）。12 份正交专题共 394 个文件严格零交集，纯净 `4556df2` 重放树哈希 `1aaa4732ad7f5b5c3a7df75c3f96aff88d8f212a` 逐字节一致。
+- **8 路并行研发与合契双批独立门禁（全绿 PASS）**：
+  1. **T1（绘境 · 合成与动画止血）**：默认移除 `.glass-bar::before` 与 Aurora 残留面板/输入框 `backdrop-filter`（保留 `[data-glass-blur="on"]` 开关）及 `background-attachment: fixed`，清理 `halloween-bat` 非合成 Paint 动画；`mascot-clock.ts` 新增滚动与失焦停帧，非选中头像降频至 10–12fps。
+  2. **T2（绘境 · `WorkspaceExplorer` 拆解）**：3,260 行拆至 1,473 行 + `src/components/workspace-explorer/` 下 7 个 `React.memo` 隔离模块，消除 `filter`/`cursorPos`/`draggingSplit` 跨面板重渲染瀑布。
+  3. **T3（绘境 + 拓维 · `ComputerPanel` 拆解与除误订阅）**：1,844 行拆至 `src/components/computer-panel/` 下 13 个子模块，解除顶层对 `routines`/`routineRuns` 误订阅并补齐隔离单测。
+  4. **T4（枢接 · 状态核分片与 `mascotMotion` 外置）**：新增 `src/state/mascot-motion.ts` 彻底移出主 Store；`app-store.ts` 升级按领域频道与实体键分片通知（实测 90 次无关 dispatch 期间目标 selector 调用增量 = `0`）；分屏双实例 `HeaderThreadTabs` 共享投影扫描。
+  5. **T5（枢接 · 22 组件清零 `useStore()`）**：Sidebar 8 个常驻子组件 + 14 类消息/输入区内联卡片彻底清零 32 处 `useStore()`，`check-store-usage.mjs` 生产上限锁定收紧至 `178/131`（54 个核心入口 `0` 泄漏）。
+  6. **T6（Koda · SSE 实体增量帧与轻量 `/api/bootstrap`）**：新增 `entity-patch-frames.ts`（`bot.status`/`task.meta`/房间 `tasksPartial`、`summarizeBot` 体积缩减 >90%）、`GET /api/bootstrap` & `GET /api/bots?summary=1`、收拢 `server/index.ts` 旁路全量广播并修复 `ReplayBuffer` 3 倍计费。
+  7. **T7（Koda · 持久化异步合并与 SQLite 只读 Worker）**：放开 `groups.json` `"later"` 合并窗口与浅层快照替代全量 `structuredClone`；移除 `writeFollowups()` 动态 `PRAGMA synchronous = FULL` 锁表抖动，新增 `message-read-worker.ts` 异步只读查询通道。
+  8. **T8（Koda · Electron 冷启动并行化与异步验签）**：`desktop-server-entry.mjs` 35+ 脚本 `Promise.all` 并发异步 Fail-Closed 验签；`updater.mjs` 移除同步 `execFileSync("codesign")` 改为异步缓存并保留 `PATCH-044` 守卫；`main.mjs` 并发化缓存清理、凭据加固与云/组织入口恢复。
+- **备份与文档**：修改前 `060` 补丁集完整备份留存于 `patch-061-backup-060/`；系统性调查与重构方案见 [openmausbot-systematic-refactor-plan.md](file:///Users/wangyiliang/.openmausbot/task-workspaces/536d3607-1320-48ee-8b94-92bd0b69a61b/b4e16215-57b3-46a2-b750-661ee6b24f56/openmausbot-systematic-refactor-plan.md)。

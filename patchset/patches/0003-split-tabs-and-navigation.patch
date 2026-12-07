@@ -1,5 +1,5 @@
 diff --git a/packages/phone-protocol/src/open-bot-avatar/dom/clock.ts b/packages/phone-protocol/src/open-bot-avatar/dom/clock.ts
-index 6129e6a523ea57f75d2ce06b9111a7767aff4372..12e99c11991f0a3420f24df8ba1c5d9d5cdcf6c8 100644
+index 6129e6a..12e99c1 100644
 --- a/packages/phone-protocol/src/open-bot-avatar/dom/clock.ts
 +++ b/packages/phone-protocol/src/open-bot-avatar/dom/clock.ts
 @@ -25,33 +25,99 @@ export interface FrameSubscriber {
@@ -121,7 +121,7 @@ index 6129e6a523ea57f75d2ce06b9111a7767aff4372..12e99c11991f0a3420f24df8ba1c5d9d
    };
  }
 diff --git a/packages/phone-protocol/src/open-bot-avatar/dom/mount.ts b/packages/phone-protocol/src/open-bot-avatar/dom/mount.ts
-index e1700b78e0890c3b890ae31694d6cc84b5c8ce41..b3ce73a983f606e6d612386b5f3bd96ec978e2cf 100644
+index e1700b7..b3ce73a 100644
 --- a/packages/phone-protocol/src/open-bot-avatar/dom/mount.ts
 +++ b/packages/phone-protocol/src/open-bot-avatar/dom/mount.ts
 @@ -247,16 +247,30 @@ export function mountAvatar(host: HTMLElement, initial: AvatarOptions): MountedA
@@ -170,10 +170,10 @@ index e1700b78e0890c3b890ae31694d6cc84b5c8ce41..b3ce73a983f606e6d612386b5f3bd96e
        requestFrame();
 diff --git a/scripts/check-store-usage.mjs b/scripts/check-store-usage.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..6d5d4d0f1162519c684c9c70ee0a9a0882cc83b1
+index 0000000..5ed8fe2
 --- /dev/null
 +++ b/scripts/check-store-usage.mjs
-@@ -0,0 +1,342 @@
+@@ -0,0 +1,383 @@
 +// Architecture gate: prevent regressions back to full `useStore()` subscriptions.
 +//
 +// Core entry points (Shell, Sidebar, store-slices) must have 0 `useStore()` calls,
@@ -190,7 +190,10 @@ index 0000000000000000000000000000000000000000..6d5d4d0f1162519c684c9c70ee0a9a08
 +const CORE_ZERO_FILES = [
 +  "src/App.tsx",
 +  "src/components/Sidebar.tsx",
++  "src/components/ChatView.tsx",
++  "src/components/HeaderThreadTabs.tsx",
 +  "src/state/store-slices.ts",
++  "src/state/mascot-motion.ts",
 +  "src/hooks/use-read-shown-chat.ts",
 +  "src/hooks/use-usage-snapshot.ts",
 +  "src/lib/app-load.ts",
@@ -217,6 +220,28 @@ index 0000000000000000000000000000000000000000..6d5d4d0f1162519c684c9c70ee0a9a08
 +  "src/components/CloudHowTo.tsx",
 +  "src/components/CloudSetup.tsx",
 +  "src/components/cloud-welcome/WelcomeKeeper.tsx",
++  "src/components/SidebarTiles.tsx",
++  "src/components/SidebarConnectApps.tsx",
++  "src/components/SidebarProfileMenu.tsx",
++  "src/components/SidebarTeamMenu.tsx",
++  "src/components/SidebarPhoneBar.tsx",
++  "src/components/SidebarBotMenu.tsx",
++  "src/components/SidebarGroupThreadList.tsx",
++  "src/components/InboxLine.tsx",
++  "src/components/ComposerPlusMenu.tsx",
++  "src/components/OptionCard.tsx",
++  "src/components/QuestionCard.tsx",
++  "src/components/SecretRequestCard.tsx",
++  "src/components/SignInRequestCard.tsx",
++  "src/components/RoutineRunCard.tsx",
++  "src/components/GoalRunCard.tsx",
++  "src/components/BurstCard.tsx",
++  "src/components/TemplateCard.tsx",
++  "src/components/PublishedPageCard.tsx",
++  "src/components/StatusActivityRow.tsx",
++  "src/components/app/AppMessage.tsx",
++  "src/components/widget/WidgetMessage.tsx",
++  "src/components/data/InlineDataChart.tsx",
 +];
 +
 +/** Entry shells checked for transitive `useStore()` leaks via directly imported hooks/modules. */
@@ -239,12 +264,19 @@ index 0000000000000000000000000000000000000000..6d5d4d0f1162519c684c9c70ee0a9a08
 +  ["src/state/store-ref.ts", 1],
 +]);
 +
-+/** Locked PATCH-059 ceiling for remaining production callers outside the store kernel. */
-+const MAX_PROD_CALLS = 210;
-+const MAX_PROD_FILES = 153;
++/** Locked ceiling for remaining production callers outside the store kernel (tightened after Wave 1 T5). */
++const MAX_PROD_CALLS = 178;
++const MAX_PROD_FILES = 131;
++
++/** Core view/slice modules that must never subscribe to `AppState.mascotMotion` (use `src/state/mascot-motion.ts` at avatar leaves). */
++const MASCOT_ISOLATION_FILES = [
++  "src/state/store-slices.ts",
++  "src/components/ChatView.tsx",
++];
 +
 +const TEST_FILE_PATTERN = /\.(?:test|spec)\.tsx?$/;
 +const USE_STORE_CALL_PATTERN = /\buseStore\s*\(/g;
++const STATE_MASCOT_READ_PATTERN = /\b[a-zA-Z_$][\w$]*\.mascotMotion\b/g;
 +const HOOK_NAME_PATTERN = /^use[A-Z]/;
 +const IMPORT_STATEMENT_PATTERN = /import\s+(?!type\b)([\s\S]*?)\s+from\s+["']([^"']+)["']/g;
 +
@@ -436,6 +468,15 @@ index 0000000000000000000000000000000000000000..6d5d4d0f1162519c684c9c70ee0a9a08
 +  }
 +}
 +
++for (const file of MASCOT_ISOLATION_FILES) {
++  const cleaned = cleanedByFile.get(file);
++  if (!cleaned) continue;
++  const mascotReads = cleaned.match(STATE_MASCOT_READ_PATTERN);
++  if (mascotReads && mascotReads.length > 0) {
++    failures.push(`${file} reads AppState.mascotMotion (${mascotReads.length}x); use src/state/mascot-motion.ts at avatar leaves instead.`);
++  }
++}
++
 +for (const entryFile of TRANSITIVE_ENTRY_FILES) {
 +  const entryCleaned = cleanedByFile.get(entryFile);
 +  if (!entryCleaned) continue;
@@ -517,7 +558,7 @@ index 0000000000000000000000000000000000000000..6d5d4d0f1162519c684c9c70ee0a9a08
 +  process.exit(1);
 +}
 diff --git a/src/App.tsx b/src/App.tsx
-index bd8a45f0aa0eb77b654d8c9088cb42ff5931abbe..146fb9de717d4e1d096bdb0d36bc254ed9d2b549 100644
+index bd8a45f..146fb9d 100644
 --- a/src/App.tsx
 +++ b/src/App.tsx
 @@ -1,6 +1,18 @@
@@ -986,7 +1027,7 @@ index bd8a45f0aa0eb77b654d8c9088cb42ff5931abbe..146fb9de717d4e1d096bdb0d36bc254e
        {notificationTray && state.notificationsOpen && <NotificationsPanel />}
        {notificationTray && !framed && <NotificationRail />}
 diff --git a/src/components/AccountMenu.tsx b/src/components/AccountMenu.tsx
-index d94d1de197755fee9e2cca593972c03dcb00ecff..dac00ae93779af9bef7ee026b6be5b7a67c06dd6 100644
+index d94d1de..dac00ae 100644
 --- a/src/components/AccountMenu.tsx
 +++ b/src/components/AccountMenu.tsx
 @@ -5,6 +5,7 @@ import { cn } from "@/lib/cn";
@@ -1010,7 +1051,7 @@ index d94d1de197755fee9e2cca593972c03dcb00ecff..dac00ae93779af9bef7ee026b6be5b7a
    const send = () => {
      if (busy || !bridge) return;
 diff --git a/src/components/AppGrantPrompt.tsx b/src/components/AppGrantPrompt.tsx
-index 5f37536e46f9efef2517b0bd84a3e9c1097f5e79..4d6859af23e66ae8d98f5a83830850ff5a345df2 100644
+index 5f37536..4d6859a 100644
 --- a/src/components/AppGrantPrompt.tsx
 +++ b/src/components/AppGrantPrompt.tsx
 @@ -5,7 +5,7 @@ import { appSwitchPatch, botAppScope } from "@/lib/bot-app-access";
@@ -1032,7 +1073,7 @@ index 5f37536e46f9efef2517b0bd84a3e9c1097f5e79..4d6859af23e66ae8d98f5a83830850ff
    const done = useCallback(() => showAppGrantNotice(null), []);
    if (!shown) return null;
 diff --git a/src/components/AppNotices.test.ts b/src/components/AppNotices.test.ts
-index 814314b2b1aaa380da12b70ab50b3f4de5150c9b..f4092269a8c06b7124eeffe32468c3539ef7fa62 100644
+index 814314b..f409226 100644
 --- a/src/components/AppNotices.test.ts
 +++ b/src/components/AppNotices.test.ts
 @@ -25,6 +25,7 @@ vi.mock("react", async original => ({ ...await original<typeof import("react")>(
@@ -1044,7 +1085,7 @@ index 814314b2b1aaa380da12b70ab50b3f4de5150c9b..f4092269a8c06b7124eeffe32468c353
  vi.mock("@/lib/updater", () => ({ useUpdaterState: () => f.updater }));
  vi.mock("./cloud-buy/NightCard", () => ({ NightCard: ({ children }: { children: unknown }) => children }));
 diff --git a/src/components/AppNotices.tsx b/src/components/AppNotices.tsx
-index 0902418248cc8036b2c853450ce19966e7af6032..c4e4ddfe83f1d134b3748104374c28f69785cbe1 100644
+index 0902418..c4e4ddf 100644
 --- a/src/components/AppNotices.tsx
 +++ b/src/components/AppNotices.tsx
 @@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
@@ -1269,7 +1310,7 @@ index 0902418248cc8036b2c853450ce19966e7af6032..c4e4ddfe83f1d134b3748104374c28f6
        onHowTo={() => { done("howto"); dispatch({ type: "cloudHowTo", open: true }); }}
        onSignIn={view?.kind === "signed-out" ? () => { track("cloud_card_action", { action: "signin" }); close(); dispatch({ type: "openCloudAdd", source: "app_card", signIn: true }); } : undefined}
 diff --git a/src/components/BotLimitPopup.tsx b/src/components/BotLimitPopup.tsx
-index 8bc6c996062ee08cd49b5ee31f370caaa91f70e8..924a27a7e61772a1315299684f39390cc8202575 100644
+index 8bc6c99..924a27a 100644
 --- a/src/components/BotLimitPopup.tsx
 +++ b/src/components/BotLimitPopup.tsx
 @@ -6,7 +6,7 @@ import { botRoom, closeBotLimit, planRefusal, showBotLimit, useBotLimitReason, u
@@ -1341,7 +1382,7 @@ index 8bc6c996062ee08cd49b5ee31f370caaa91f70e8..924a27a7e61772a1315299684f39390c
      : reason === "created" ? t("botLimit.created.body", { count: awake ?? 5 }) : null;
    // A person's other Cloud reads its plan but upgrades on its Plan page; a browser tab or a paired device has no bridge at all.
 diff --git a/src/components/CloudHowTo.tsx b/src/components/CloudHowTo.tsx
-index f3b16dab77fce893fc6598e4b651db26cf97c22d..ee91fdd3bc164e939729b89483b66955a290f418 100644
+index f3b16da..ee91fdd 100644
 --- a/src/components/CloudHowTo.tsx
 +++ b/src/components/CloudHowTo.tsx
 @@ -1,7 +1,7 @@
@@ -1367,7 +1408,7 @@ index f3b16dab77fce893fc6598e4b651db26cf97c22d..ee91fdd3bc164e939729b89483b66955
      if (!open) return;
      const found = switcherPlacement();
 diff --git a/src/components/CloudSetup.tsx b/src/components/CloudSetup.tsx
-index ba0fb7a75ac17bbf04be7e3c5af5ceacd424def1..5a0f9bd1ed84f1a4ddef85b1d8ee366c9ebbea2d 100644
+index ba0fb7a..5a0f9bd 100644
 --- a/src/components/CloudSetup.tsx
 +++ b/src/components/CloudSetup.tsx
 @@ -15,7 +15,9 @@ import { hintSeen, type WelcomeViewer } from "@/lib/onboarding";
@@ -1473,7 +1514,7 @@ index ba0fb7a75ac17bbf04be7e3c5af5ceacd424def1..5a0f9bd1ed84f1a4ddef85b1d8ee366c
      const here = onScreen(id);
      const { body, act } = here ? { body: null, act: null } : details(id);
 diff --git a/src/components/CloudTimeZone.tsx b/src/components/CloudTimeZone.tsx
-index 63a68ce57b8705ac12205dcb8f22dd2b2de136c2..0093eaa9baca5ded18cf2da3d56e3a8312beac39 100644
+index 63a68ce..0093eaa 100644
 --- a/src/components/CloudTimeZone.tsx
 +++ b/src/components/CloudTimeZone.tsx
 @@ -4,7 +4,8 @@
@@ -1498,7 +1539,7 @@ index 63a68ce57b8705ac12205dcb8f22dd2b2de136c2..0093eaa9baca5ded18cf2da3d56e3a83
      if (due) void syncCloudTimeZone(deviceTimeZone()).catch(() => {});
    }, [due]);
 diff --git a/src/components/ForkPanel.tsx b/src/components/ForkPanel.tsx
-index 8e2588344d0813dbf6fe71aece23f5e7166cdabe..88a07c0a2135ff35c94a442403eb40e90bba518a 100644
+index 8e25883..88a07c0 100644
 --- a/src/components/ForkPanel.tsx
 +++ b/src/components/ForkPanel.tsx
 @@ -1,9 +1,11 @@
@@ -1561,10 +1602,10 @@ index 8e2588344d0813dbf6fe71aece23f5e7166cdabe..88a07c0a2135ff35c94a442403eb40e9
              className="ui-icon-button shrink-0" onClick={close}><X size={16} aria-hidden="true" /></button>
          </header>
 diff --git a/src/components/HeaderThreadTabs.dom.test.ts b/src/components/HeaderThreadTabs.dom.test.ts
-index 5dc8d5db020bc1296141540cb2d8cb5f945d6059..4852c86b7307c1f1151b511bf945143fb2ff9802 100644
+index 5dc8d5d..ed5684e 100644
 --- a/src/components/HeaderThreadTabs.dom.test.ts
 +++ b/src/components/HeaderThreadTabs.dom.test.ts
-@@ -7,43 +7,137 @@ import { newChatThreadId } from "@/state/new-chat";
+@@ -7,43 +7,146 @@ import { newChatThreadId } from "@/state/new-chat";
  
  const feature = vi.hoisted(() => ({ on: true }));
  const dispatch = vi.hoisted(() => vi.fn());
@@ -1572,15 +1613,24 @@ index 5dc8d5db020bc1296141540cb2d8cb5f945d6059..4852c86b7307c1f1151b511bf945143f
 +const store = vi.hoisted(() => ({ state: { bots: [] as unknown[], selectedId: "kiwi", newChat: null, settingsOpen: false, computerOpen: false, inspectorOpen: false, forkPanel: null, splitActivePane: "left" as "left" | "right" } as { bots: unknown[]; selectedId?: string; newChat: null; settingsOpen: boolean; computerOpen: boolean; inspectorOpen: boolean; forkPanel?: null | { kind: "bot" | "group"; ownerId: string; threadId: string }; splitActivePane?: "left" | "right" } }));
  vi.mock("@/lib/use-feature", () => ({ useFeature: (name: string) => name === "threadTabs" && feature.on }));
 -vi.mock("@/state/store-select", () => ({ useStoreDispatch: () => dispatch, useStoreSelector: (select: (state: unknown) => unknown) => select(store.state) }));
-+vi.mock("@/state/store-select", () => ({
-+  useStoreDispatch: () => dispatch,
-+  useStoreSelector: (select: (state: unknown) => unknown) => {
++const storeActions = vi.hoisted(() => ({ dispatch }));
++vi.mock("@/state/store-select", async (importOriginal) => {
++  const actual = await importOriginal<typeof import("@/state/store-select")>();
++  const selectWithStability = (select: (state: unknown) => unknown, equal: (a: unknown, b: unknown) => boolean = Object.is) => {
 +    const first = select(store.state);
 +    const second = select(store.state);
-+    if (!Object.is(first, second)) throw new Error("useStoreSelector returned an unstable snapshot reference");
++    if (!equal(first, second)) throw new Error("useStoreSelector returned an unstable snapshot reference");
 +    return first;
-+  },
-+}));
++  };
++  return {
++    ...actual,
++    useStoreDispatch: () => dispatch,
++    useStoreActions: () => storeActions,
++    useStoreSelector: selectWithStability,
++    useStoreChannelSelector: (_channels: unknown, select: (state: unknown) => unknown, equal?: (a: unknown, b: unknown) => boolean) => selectWithStability(select, equal),
++    useStoreEntitySelector: (_channel: unknown, select: (state: unknown) => unknown, equal?: (a: unknown, b: unknown) => boolean) => selectWithStability(select, equal),
++  };
++});
  
  import { HeaderThreadTabs } from "./HeaderThreadTabs";
  
@@ -1712,7 +1762,7 @@ index 5dc8d5db020bc1296141540cb2d8cb5f945d6059..4852c86b7307c1f1151b511bf945143f
    });
  
    it("lists pinned threads first, then by recent use, with the open one selected", () => {
-@@ -73,7 +167,7 @@ describe("thread tab strip", () => {
+@@ -73,7 +176,7 @@ describe("thread tab strip", () => {
    });
  
    it("closes the blank New thread tab by going back to the thread open before it, archiving nothing", () => {
@@ -1721,7 +1771,7 @@ index 5dc8d5db020bc1296141540cb2d8cb5f945d6059..4852c86b7307c1f1151b511bf945143f
      render(kiwi(FIVE, newChatThreadId("kiwi")));
      expect(tab("New thread").getAttribute("aria-selected")).toBe("true");
      act(() => closeOf("New thread").click());
-@@ -86,11 +180,11 @@ describe("thread tab strip", () => {
+@@ -86,11 +189,11 @@ describe("thread tab strip", () => {
      expect(sent()).toEqual([expect.objectContaining({ type: "updateTask", threadId: "notes", patch: { archivedAt: expect.any(Number) } })]);
    });
  
@@ -1737,7 +1787,7 @@ index 5dc8d5db020bc1296141540cb2d8cb5f945d6059..4852c86b7307c1f1151b511bf945143f
      expect(sent()).toEqual([{ type: "toggleSettings", open: true }]);
    });
  
-@@ -110,4 +204,104 @@ describe("thread tab strip", () => {
+@@ -110,4 +213,104 @@ describe("thread tab strip", () => {
      act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
      expect(sent()).toEqual([{ type: "renameTask", botId: "kiwi", threadId: "notes", title: "Call with Dana" }]);
    });
@@ -1843,10 +1893,10 @@ index 5dc8d5db020bc1296141540cb2d8cb5f945d6059..4852c86b7307c1f1151b511bf945143f
 +  });
  });
 diff --git a/src/components/HeaderThreadTabs.tsx b/src/components/HeaderThreadTabs.tsx
-index 8e27fa1dfcb0807ce3489932f28fe02b8dc598e4..2173a4f82737bb042826088ef6bcfccba51934c4 100644
+index 8e27fa1..fc88747 100644
 --- a/src/components/HeaderThreadTabs.tsx
 +++ b/src/components/HeaderThreadTabs.tsx
-@@ -1,27 +1,144 @@
+@@ -1,40 +1,137 @@
 -import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type WheelEvent as ReactWheelEvent } from "react";
 -import { Pin, Plus, X } from "lucide-react";
 +import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type WheelEvent as ReactWheelEvent } from "react";
@@ -1860,10 +1910,13 @@ index 8e27fa1dfcb0807ce3489932f28fe02b8dc598e4..2173a4f82737bb042826088ef6bcfccb
  import { localizedTaskTitle } from "@/lib/task-title";
  import { useFeature } from "@/lib/use-feature";
 -import type { Bot } from "@/state/store";
+-import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 +import { canOpenWorkspaceWindow, openWorkspaceWindow } from "@/lib/window-peers";
 +import { isNewChatThread } from "@/state/new-chat";
++import { type StoreChannel } from "@/state/app-store";
 +import type { Bot, Group } from "@/state/store";
- import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
++import { sameFields, useStoreChannelSelector, useStoreDispatch, useStoreEntitySelector } from "@/state/store-select";
++import { useTabBarBots, useTabBarGroups } from "@/state/store-slices";
  import { BotAvatar } from "./Avatar";
  import { reducedMotion } from "./MenuMotion";
 -import { botShowsTabs, neighbourOf, openTabId, showsTabs, threadTabs, type ThreadTab } from "./thread-tabs";
@@ -1918,53 +1971,8 @@ index 8e27fa1dfcb0807ce3489932f28fe02b8dc598e4..2173a4f82737bb042826088ef6bcfccb
 +  return entry.bot.yourAccess !== "view";
 +}
 +
-+function sameTabBarBots(a: readonly Bot[] | undefined, b: readonly Bot[] | undefined): boolean {
-+  if (a === b) return true;
-+  if (!a || !b || a.length !== b.length) return false;
-+  for (let i = 0; i < a.length; i += 1) {
-+    const x = a[i]!;
-+    const y = b[i]!;
-+    if (x === y) continue;
-+    if (
-+      x.id !== y.id ||
-+      x.name !== y.name ||
-+      x.hidden !== y.hidden ||
-+      x.busy !== y.busy ||
-+      x.activity !== y.activity ||
-+      x.unread !== y.unread ||
-+      x.threadId !== y.threadId ||
-+      x.mainThreadId !== y.mainThreadId ||
-+      x.switchingTo !== y.switchingTo ||
-+      x.yourAccess !== y.yourAccess ||
-+      x.color !== y.color ||
-+      x.avatarUrl !== y.avatarUrl ||
-+      x.tasks !== y.tasks
-+    ) return false;
-+  }
-+  return true;
-+}
-+
-+function sameTabBarGroups(a: readonly Group[] | undefined, b: readonly Group[] | undefined): boolean {
-+  if (a === b) return true;
-+  if (!a || !b || a.length !== b.length) return false;
-+  for (let i = 0; i < a.length; i += 1) {
-+    const x = a[i]!;
-+    const y = b[i]!;
-+    if (x === y) continue;
-+    if (
-+      x.id !== y.id ||
-+      x.name !== y.name ||
-+      x.dm !== y.dm ||
-+      x.working !== y.working ||
-+      x.busyBotId !== y.busyBotId ||
-+      x.unread !== y.unread ||
-+      x.threadId !== y.threadId ||
-+      x.tasks !== y.tasks ||
-+      x.memberIds !== y.memberIds
-+    ) return false;
-+  }
-+  return true;
-+}
++const BOT_HAS_THREADS_EXTRA_CHANNELS: readonly StoreChannel[] = ["newChat"];
++const HEADER_TABS_CHROME_CHANNELS: readonly StoreChannel[] = ["chrome", "config"];
 +
 +function RoomCapsuleBadge({ members }: { members: readonly Bot[] }) {
 +  if (members.length === 0) {
@@ -2002,8 +2010,15 @@ index 8e27fa1dfcb0807ce3489932f28fe02b8dc598e4..2173a4f82737bb042826088ef6bcfccb
  }
  
  /** Whether this bot has two threads or more to switch between, its blank New thread chat counted. */
-@@ -29,12 +146,29 @@ export function useBotHasThreads(botId: string): boolean {
-   return useStoreSelector((state) => botShowsTabs(state.bots.find((bot) => bot.id === botId), state.newChat));
+ export function useBotHasThreads(botId: string): boolean {
+-  return useStoreSelector((state) => botShowsTabs(state.bots.find((bot) => bot.id === botId), state.newChat));
++  return useStoreEntitySelector(
++    "bot",
++    botId,
++    (state) => botShowsTabs(state.bots.find((bot) => bot.id === botId), state.newChat),
++    Object.is,
++    BOT_HAS_THREADS_EXTRA_CHANNELS,
++  );
  }
  
 -/** A bot's threads as tabs in the chat header, once Thread tabs is on and the bot has two threads or more. */
@@ -2037,7 +2052,7 @@ index 8e27fa1dfcb0807ce3489932f28fe02b8dc598e4..2173a4f82737bb042826088ef6bcfccb
  }
  
  /** The mask that fades a sideways-scrolling row's edges where more of it is hidden, none when it all fits. */
-@@ -48,158 +182,990 @@ export function edgeFade(element: HTMLElement, fade = FADE): string | undefined
+@@ -48,158 +145,1003 @@ export function edgeFade(element: HTMLElement, fade = FADE): string | undefined
    return `linear-gradient(to right, ${left}, ${right})`;
  }
  
@@ -2045,16 +2060,31 @@ index 8e27fa1dfcb0807ce3489932f28fe02b8dc598e4..2173a4f82737bb042826088ef6bcfccb
 +const FlatGroupedStrip = memo(function FlatGroupedStrip({ activeTarget, pane }: { activeTarget: ActiveHeaderTabTarget; pane: TabStripPane }) {
 +  const isRightPane = pane === "right";
    const dispatch = useStoreDispatch();
-+  const allBots = useStoreSelector((state) => state.bots, sameTabBarBots) ?? [];
-+  const allGroups = useStoreSelector((state) => state.groups, sameTabBarGroups) ?? [];
-+  const roomViewByGroup = useStoreSelector((state) => state.roomViewByGroup);
-+  const config = useStoreSelector((state) => state.config);
-+  const newChat = useStoreSelector((state) => state.newChat);
-   const panelOpen = useStoreSelector((state) => state.settingsOpen);
-   const panelBeside = useStoreSelector((state) => state.settingsOpen || state.computerOpen || state.inspectorOpen);
-+  // Select stable store primitives/references directly (never allocate a fresh object inside useStoreSelector!).
-+  const forkPanel = useStoreSelector((state) => state.forkPanel);
-+  const primarySelectedId = useStoreSelector((state) => state.selectedId);
+-  const panelOpen = useStoreSelector((state) => state.settingsOpen);
+-  const panelBeside = useStoreSelector((state) => state.settingsOpen || state.computerOpen || state.inspectorOpen);
++  const allBots = useTabBarBots() ?? [];
++  const allGroups = useTabBarGroups() ?? [];
++  const {
++    roomViewByGroup,
++    config,
++    newChat,
++    panelOpen,
++    panelBeside,
++    forkPanel,
++    primarySelectedId,
++  } = useStoreChannelSelector(
++    HEADER_TABS_CHROME_CHANNELS,
++    (state) => ({
++      roomViewByGroup: state.roomViewByGroup,
++      config: state.config,
++      newChat: state.newChat,
++      panelOpen: state.settingsOpen,
++      panelBeside: state.settingsOpen || state.computerOpen || state.inspectorOpen,
++      forkPanel: state.forkPanel,
++      primarySelectedId: state.selectedId,
++    }),
++    sameFields,
++  );
 +  const splitPane: PaneTarget | null = forkPanel
 +    ? { kind: forkPanel.kind, ownerId: forkPanel.ownerId, threadId: forkPanel.threadId }
 +    : null;
@@ -2362,7 +2392,9 @@ index 8e27fa1dfcb0807ce3489932f28fe02b8dc598e4..2173a4f82737bb042826088ef6bcfccb
 +    }
 +    dispatch({ type: "switchTask", botId: entry.bot.id, threadId: tab.threadId });
 +  };
-+
+ 
+-  const open = (tab: ThreadTab) => {
+-    if (tab.threadId !== active) dispatch({ type: "switchTask", botId: bot.id, threadId: tab.threadId });
 +  const openInRightPane = (entry: HeaderTabGroup, tab: FlatGroupTab) => {
 +    if (tab.draft) return;
 +    const kind = entryKindOf(entry);
@@ -2372,15 +2404,22 @@ index 8e27fa1dfcb0807ce3489932f28fe02b8dc598e4..2173a4f82737bb042826088ef6bcfccb
 +      return;
 +    }
 +    dispatch({ type: "openForkPanel", kind, ownerId: id, threadId: tab.threadId });
-+  };
+   };
+-  const close = (tab: ThreadTab) => {
+-    if (!tab.closable) return;
+-    if (tab.draft) {
+-      if (behindDraft) dispatch({ type: "switchTask", botId: bot.id, threadId: behindDraft });
 +
 +  // Strict per-pane selection: clicking a tab in the left bar ALWAYS switches the left pane;
 +  // clicking a tab in the right side bar ALWAYS switches the right side pane.
 +  const selectTab = (entry: HeaderTabGroup, tab: FlatGroupTab) => {
 +    if (isRightPane) {
 +      openInRightPane(entry, tab);
-+      return;
-+    }
+       return;
+     }
+-    if (tab.threadId === active) {
+-      const next = neighbourOf(tabs, tab.threadId);
+-      if (next) dispatch({ type: "switchTask", botId: bot.id, threadId: next });
 +    openInLeftPane(entry, tab);
 +  };
 +
@@ -2390,7 +2429,9 @@ index 8e27fa1dfcb0807ce3489932f28fe02b8dc598e4..2173a4f82737bb042826088ef6bcfccb
 +    if (isRightPane) {
 +      openInLeftPane(entry, tab);
 +      return;
-+    }
+     }
+-    dispatch({ type: "updateTask", botId: bot.id, threadId: tab.threadId, patch: { archivedAt: Date.now() } });
+-    setToast({ text: t("sidebar.threads.hidden"), undo: () => dispatch({ type: "updateTask", botId: bot.id, threadId: tab.threadId, patch: { archivedAt: null } }) });
 +    const kind = entryKindOf(entry);
 +    const id = entryIdOf(entry);
 +    const isOpenRight = Boolean(splitPane && splitPane.kind === kind && splitPane.ownerId === id && splitPane.threadId === tab.threadId);
@@ -2399,7 +2440,11 @@ index 8e27fa1dfcb0807ce3489932f28fe02b8dc598e4..2173a4f82737bb042826088ef6bcfccb
 +      return;
 +    }
 +    dispatch({ type: "openForkPanel", kind, ownerId: id, threadId: tab.threadId });
-+  };
+   };
+-  const focusTab = (threadId: string) =>
+-    requestAnimationFrame(() => scroller.current?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(threadId)}"]`)?.focus());
+-  const startRename = (tab: ThreadTab) => {
+-    if (!tab.renamable || !canWrite) return;
 +
 +  const toggleSplitView = () => {
 +    if (splitPane) {
@@ -2426,9 +2471,7 @@ index 8e27fa1dfcb0807ce3489932f28fe02b8dc598e4..2173a4f82737bb042826088ef6bcfccb
 +    }
 +    dispatch({ type: "switchTask", botId: target.ownerId, threadId: target.threadId });
 +  };
- 
--  const open = (tab: ThreadTab) => {
--    if (tab.threadId !== active) dispatch({ type: "switchTask", botId: bot.id, threadId: tab.threadId });
++
 +  const swapSplitWithPrimary = () => {
 +    const leftTarget: PaneTarget | null = isRightPane
 +      ? leftPane
@@ -2437,11 +2480,7 @@ index 8e27fa1dfcb0807ce3489932f28fe02b8dc598e4..2173a4f82737bb042826088ef6bcfccb
 +    if (leftTarget.kind === splitPane.kind && leftTarget.ownerId === splitPane.ownerId && leftTarget.threadId === splitPane.threadId) return;
 +    dispatchLeftTarget(splitPane);
 +    dispatch({ type: "openForkPanel", kind: leftTarget.kind, ownerId: leftTarget.ownerId, threadId: leftTarget.threadId });
-   };
--  const close = (tab: ThreadTab) => {
--    if (!tab.closable) return;
--    if (tab.draft) {
--      if (behindDraft) dispatch({ type: "switchTask", botId: bot.id, threadId: behindDraft });
++  };
 +
 +  const closeTab = (entry: HeaderTabGroup, tab: FlatGroupTab) => {
 +    const canWrite = entryCanWrite(entry);
@@ -2459,11 +2498,8 @@ index 8e27fa1dfcb0807ce3489932f28fe02b8dc598e4..2173a4f82737bb042826088ef6bcfccb
 +    if (tab.draft && entry.kind !== "group") {
 +      const behind = allBots.find((each) => each.id === entry.bot.id)?.threadId;
 +      if (behind) dispatch({ type: "switchTask", botId: entry.bot.id, threadId: behind });
-       return;
-     }
--    if (tab.threadId === active) {
--      const next = neighbourOf(tabs, tab.threadId);
--      if (next) dispatch({ type: "switchTask", botId: bot.id, threadId: next });
++      return;
++    }
 +
 +    const isSelectedHere = entry.hasSelectedTab && tab.threadId === selectedThreadId;
 +    if (isRightPane) {
@@ -2505,20 +2541,14 @@ index 8e27fa1dfcb0807ce3489932f28fe02b8dc598e4..2173a4f82737bb042826088ef6bcfccb
 +        undo: () => dispatch({ type: "archiveGroupTask", groupId: entry.group.id, threadId: tab.threadId, archivedAt: null }),
 +      });
 +      return;
-     }
--    dispatch({ type: "updateTask", botId: bot.id, threadId: tab.threadId, patch: { archivedAt: Date.now() } });
--    setToast({ text: t("sidebar.threads.hidden"), undo: () => dispatch({ type: "updateTask", botId: bot.id, threadId: tab.threadId, patch: { archivedAt: null } }) });
++    }
 +
 +    dispatch({ type: "updateTask", botId: entry.bot.id, threadId: tab.threadId, patch: { archivedAt: Date.now() } });
 +    setToast({
 +      text: t("sidebar.threads.hidden"),
 +      undo: () => dispatch({ type: "updateTask", botId: entry.bot.id, threadId: tab.threadId, patch: { archivedAt: null } }),
 +    });
-   };
--  const focusTab = (threadId: string) =>
--    requestAnimationFrame(() => scroller.current?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(threadId)}"]`)?.focus());
--  const startRename = (tab: ThreadTab) => {
--    if (!tab.renamable || !canWrite) return;
++  };
 +
 +  const focusTab = (key: string) =>
 +    requestAnimationFrame(() => scroller.current?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(key)}"]`)?.focus());
@@ -2616,13 +2646,10 @@ index 8e27fa1dfcb0807ce3489932f28fe02b8dc598e4..2173a4f82737bb042826088ef6bcfccb
 +    if (event.deltaY === 0) return;
 +    event.preventDefault();
 +    el.scrollLeft += event.deltaY;
-   };
--  const onAuxClick = (event: ReactMouseEvent, tab: ThreadTab) => {
--    if (event.button !== 1 || !canWrite) return;
++  };
 +
 +  const openTabContextMenu = (event: ReactMouseEvent<HTMLDivElement>, group: HeaderTabGroup, tab: FlatGroupTab) => {
-     event.preventDefault();
--    close(tab);
++    event.preventDefault();
 +    event.stopPropagation();
 +    menuReturnFocusRef.current = event.currentTarget;
 +    const menuWidth = 196;
@@ -2630,11 +2657,14 @@ index 8e27fa1dfcb0807ce3489932f28fe02b8dc598e4..2173a4f82737bb042826088ef6bcfccb
 +    const x = Math.max(8, Math.min(event.clientX, (typeof window !== "undefined" ? window.innerWidth : 1024) - menuWidth - 8));
 +    const y = Math.max(8, Math.min(event.clientY, (typeof window !== "undefined" ? window.innerHeight : 768) - menuHeight - 8));
 +    setContextMenu({ x, y, group, tab });
-+  };
+   };
+-  const onAuxClick = (event: ReactMouseEvent, tab: ThreadTab) => {
+-    if (event.button !== 1 || !canWrite) return;
 +
 +  const onAuxClick = (event: ReactMouseEvent, group: HeaderTabGroup, tab: FlatGroupTab) => {
 +    if (event.button !== 1 || !entryCanWrite(group)) return;
-+    event.preventDefault();
+     event.preventDefault();
+-    close(tab);
 +    closeTab(group, tab);
    };
  
@@ -3122,7 +3152,7 @@ index 8e27fa1dfcb0807ce3489932f28fe02b8dc598e4..2173a4f82737bb042826088ef6bcfccb
 -}
 +});
 diff --git a/src/components/HomeLine.tsx b/src/components/HomeLine.tsx
-index 17bcc5e6bf22f184f2302e597a2c6c06212cfbc1..630120928a71bca1b3391003b9e3b8544153d909 100644
+index 17bcc5e..6301209 100644
 --- a/src/components/HomeLine.tsx
 +++ b/src/components/HomeLine.tsx
 @@ -9,7 +9,8 @@ import { HOME_LINE_NOTICE, homeLineShown, homeLineStage } from "@/lib/notices";
@@ -3158,8 +3188,97 @@ index 17bcc5e6bf22f184f2302e597a2c6c06212cfbc1..630120928a71bca1b3391003b9e3b854
    if (!words && !aiMissing) return null;
    return <div role="status" data-home-line={line.kind} className={`relative flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-hairline/40 bg-panel ${informational ? "px-8" : "px-3"} py-1.5 text-[13px] text-ink-secondary`}>
      {line.kind === "clean" ? <Cloud size={14} aria-hidden="true" /> : line.kind === "profile" ? <Laptop size={14} aria-hidden="true" /> : <Users size={14} aria-hidden="true" />}
+diff --git a/src/components/InboxLine.tsx b/src/components/InboxLine.tsx
+index c12345b..61a0685 100644
+--- a/src/components/InboxLine.tsx
++++ b/src/components/InboxLine.tsx
+@@ -1,33 +1,60 @@
+ // On a Team Cloud: a line in the person's inbox says who it is from and where it came from, with the way back there, and
+ // what their assistant answered for them. An answer that came back from someone's inbox says who answered.
+-import { useStore, openThread, type Message } from "@/state/store";
++import { openThread, type Bot, type Message } from "@/state/store";
++import { useStoreRef } from "@/state/store-ref";
++import { sameFields, useStoreSelector } from "@/state/store-select";
+ import { isQuestionCard } from "@/lib/question-card";
+ import { t } from "@/lib/i18n";
+ import { useShowThreads } from "@/lib/thread-preferences";
+ import type { TeamPerson } from "@/state/team-people";
+-import { BotAvatar } from "./Avatar";
++import { BotAvatar, type BotAvatarProps } from "./Avatar";
+ import { PersonFace } from "./TeamOwner";
+ 
+ const face = (person: { name: string; email: string }): TeamPerson => ({ email: person.email, name: person.name, role: "member" });
+ 
++type AvatarBot = BotAvatarProps["bot"];
++
++function projectAvatarBot(bot: Bot | undefined): AvatarBot | null {
++  if (!bot) return null;
++  return {
++    name: bot.name,
++    color: bot.color,
++    avatarUrl: bot.avatarUrl,
++    avatarCrop: bot.avatarCrop,
++    avatarZoom: bot.avatarZoom,
++    avatarFocusX: bot.avatarFocusX,
++    avatarFocusY: bot.avatarFocusY,
++    mascotBody: bot.mascotBody,
++    mascotFaceColor: bot.mascotFaceColor,
++    mascotBodyColor: bot.mascotBodyColor,
++    mascotMaterial: bot.mascotMaterial,
++  };
++}
++
++function sameAvatarBot(a: AvatarBot | null, b: AvatarBot | null): boolean {
++  if (a === b) return true;
++  if (!a || !b) return false;
++  return sameFields(a, b);
++}
++
+ /** The face of who a line is from: a teammate's picture, or the bot's avatar. */
+ export function InboxSender({ from, size = 16 }: { from: NonNullable<Message["inbox"]>["from"]; size?: number }) {
+-  const { state } = useStore();
++  const botId = from.email ? undefined : from.botId;
++  const bot = useStoreSelector((s) => (botId ? projectAvatarBot(s.bots.find((one) => one.id === botId)) : null), sameAvatarBot);
+   if (from.email) return <PersonFace person={face({ name: from.name, email: from.email })} size={size} />;
+-  const bot = state.bots.find((one) => one.id === from.botId);
+   return <BotAvatar bot={bot ?? { name: from.name, color: "blue" }} state="happy" size={size} motion="none" motionKey={0} animated={false} />;
+ }
+ 
+ /** Where an inbox line came from, as a link that opens it there; none for a line from a conversation the person can't read. */
+ export function useInboxOrigin(message: Pick<Message, "inbox">): { label: string; hint: string; open(): void } | undefined {
+-  const { state, dispatch } = useStore();
++  const storeRef = useStoreRef();
+   const showThreads = useShowThreads();
+   const origin = message.inbox?.origin;
+   if (!origin) return undefined;
+   return {
+     label: t("inbox.in", { title: origin.title }),
+     hint: t("inbox.openOrigin", { title: origin.title }),
+-    open: () => openThread(dispatch, { botId: origin.botId, threadId: origin.threadId }, state, showThreads),
++    open: () => openThread(storeRef.dispatch, { botId: origin.botId, threadId: origin.threadId }, storeRef.state(), showThreads),
+   };
+ }
+ 
+@@ -40,7 +67,7 @@ function headedByItsCard({ inbox, card }: Message): boolean {
+ 
+ /** Above an inbox line: from whom, through which bot, and the conversation it came from. */
+ export function InboxCaption({ message }: { message: Message }) {
+-  const { state, dispatch } = useStore();
++  const storeRef = useStoreRef();
+   const showThreads = useShowThreads();
+   const item = message.inbox;
+   if (!item || headedByItsCard(message)) return null;
+@@ -52,7 +79,7 @@ export function InboxCaption({ message }: { message: Message }) {
+       <span className="truncate font-medium text-ink-secondary">{who}</span>
+       {item.via && <span className="shrink-0">· {t("inbox.via", { name: item.via.name })}</span>}
+       {origin && (
+-        <button type="button" onClick={() => openThread(dispatch, { botId: origin.botId, threadId: origin.threadId }, state, showThreads)}
++        <button type="button" onClick={() => openThread(storeRef.dispatch, { botId: origin.botId, threadId: origin.threadId }, storeRef.state(), showThreads)}
+           aria-label={t("inbox.openOrigin", { title: origin.title })} title={t("inbox.openOrigin", { title: origin.title })}
+           className="min-w-0 truncate rounded px-1 hover:bg-inset hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+           · {t("inbox.in", { title: origin.title })}
 diff --git a/src/components/MausBotWelcome.tsx b/src/components/MausBotWelcome.tsx
-index 3b8b43bb5b6278e97b908ebedcd60825e87945f1..e92e252afa1fd3b7886d286cb0bb7b6e94ea9931 100644
+index 3b8b43b..e92e252 100644
 --- a/src/components/MausBotWelcome.tsx
 +++ b/src/components/MausBotWelcome.tsx
 @@ -12,7 +12,8 @@ import { landInSidebar } from "@/lib/mausbot-landing";
@@ -3232,7 +3351,7 @@ index 3b8b43bb5b6278e97b908ebedcd60825e87945f1..e92e252afa1fd3b7886d286cb0bb7b6e
    const reduced = usePrefersReducedMotion();
    const [draft, setDraft] = useState<WelcomeDraft>(() => draftOf(bot));
 diff --git a/src/components/ObjectAvatar.tsx b/src/components/ObjectAvatar.tsx
-index be8ce266d00aa1486a4b9407a64ab6292e03ac57..b3c98cf9397b61b16626d39746e27ee20adf4744 100644
+index be8ce26..b3c98cf 100644
 --- a/src/components/ObjectAvatar.tsx
 +++ b/src/components/ObjectAvatar.tsx
 @@ -90,7 +90,19 @@ function ObjectAvatarComponent({ definition, fill, faceColor, material, size = 4
@@ -3257,7 +3376,7 @@ index be8ce266d00aa1486a4b9407a64ab6292e03ac57..b3c98cf9397b61b16626d39746e27ee2
      <span
        {...avatarMarks(kind, "mascot")}
 diff --git a/src/components/PinnedCircleThreads.tsx b/src/components/PinnedCircleThreads.tsx
-index 2dde2a22a6ae492fa20baf4a6c241a6b66fbba91..cfedce7d55c262452516f5d92cb50768f66a808e 100644
+index 2dde2a2..cfedce7 100644
 --- a/src/components/PinnedCircleThreads.tsx
 +++ b/src/components/PinnedCircleThreads.tsx
 @@ -227,7 +227,7 @@ export const PinnedBotCircle = memo(function PinnedBotCircle({
@@ -3270,7 +3389,7 @@ index 2dde2a22a6ae492fa20baf4a6c241a6b66fbba91..cfedce7d55c262452516f5d92cb50768
            </span>
            {unread && (
 diff --git a/src/components/RoomHeader.test.ts b/src/components/RoomHeader.test.ts
-index f0be52fc2b67d454dcb9cd2ef68c841c5115169f..647bb38a449aace7c7466b6a918ca34774ff361c 100644
+index f0be52f..647bb38 100644
 --- a/src/components/RoomHeader.test.ts
 +++ b/src/components/RoomHeader.test.ts
 @@ -155,7 +155,7 @@ describe("the Simple header's buttons", () => {
@@ -3292,7 +3411,7 @@ index f0be52fc2b67d454dcb9cd2ef68c841c5115169f..647bb38a449aace7c7466b6a918ca347
    });
  });
 diff --git a/src/components/RoomHeader.tsx b/src/components/RoomHeader.tsx
-index 8dd5b0485320b94669708d8a2ea0dd355f689c61..855e091dbaa1c0161a65782bf3ca5a5aed8907f0 100644
+index 8dd5b04..855e091 100644
 --- a/src/components/RoomHeader.tsx
 +++ b/src/components/RoomHeader.tsx
 @@ -1,25 +1,32 @@
@@ -3520,7 +3639,7 @@ index 8dd5b0485320b94669708d8a2ea0dd355f689c61..855e091dbaa1c0161a65782bf3ca5a5a
 -}
 +});
 diff --git a/src/components/Sidebar.perf-polish.dom.test.ts b/src/components/Sidebar.perf-polish.dom.test.ts
-index ee5fb45988614714235ca091c64fb727514fce46..8a3e427a8ce6599b556f851c3510df692421ae56 100644
+index ee5fb45..8a3e427 100644
 --- a/src/components/Sidebar.perf-polish.dom.test.ts
 +++ b/src/components/Sidebar.perf-polish.dom.test.ts
 @@ -129,7 +129,7 @@ describe("sidebar rendering and timer polish", () => {
@@ -3533,7 +3652,7 @@ index ee5fb45988614714235ca091c64fb727514fce46..8a3e427a8ce6599b556f851c3510df69
  
    it("registers zero 30s relative-clock intervals and skips crossBotAttentionThreads when Sidebar has no pinned threads and attention panel is unpinned", async () => {
 diff --git a/src/components/Sidebar.tsx b/src/components/Sidebar.tsx
-index 09ec7866e4b74ff25fc650716d412bdae917689c..1a5fd32346dfad9eba32bf3dda3375381b58bd0f 100644
+index 09ec786..e4ce645 100644
 --- a/src/components/Sidebar.tsx
 +++ b/src/components/Sidebar.tsx
 @@ -2,7 +2,7 @@ import { OrganizationIdentity } from "./OrganizationIdentity";
@@ -3541,29 +3660,95 @@ index 09ec7866e4b74ff25fc650716d412bdae917689c..1a5fd32346dfad9eba32bf3dda337538
  import { createPortal } from "react-dom";
  import { Archive, Bot as BotIcon, Check, ChevronRight, ClipboardCopy, Crown, FolderInput, FolderPlus, LayoutTemplate, Loader2, MessageSquarePlus, MoreHorizontal, Pencil, Phone, Pin, Plus, Search, SquarePen, TextQuote, Trash2, Users, X } from "lucide-react";
 -import { botPendingQueued, botRoutineRuns, sameBotRowProps, sidebarState } from "./sidebar-state"; import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select"; import { useStoreRef } from "@/state/store-ref"; import { sameDrawnBots } from "@/lib/drawn-bots";
-+import { botPendingQueued, botRoutineRuns, sameBotRowProps } from "./sidebar-state"; import { useStoreDispatch, useStoreSelector } from "@/state/store-select"; import { useStoreRef } from "@/state/store-ref"; import { useSidebarBots, useSidebarChrome, useSidebarGroups } from "@/state/store-slices"; import { sameDrawnBots } from "@/lib/drawn-bots";
++import { botPendingQueued, botRoutineRuns, sameBotRowProps } from "./sidebar-state"; import { useMascotMotion } from "@/state/mascot-motion"; import { useStoreChannelSelector, useStoreDispatch, useStoreEntitySelector } from "@/state/store-select"; import { useStoreRef } from "@/state/store-ref"; import { useSidebarBots, useSidebarChrome, useSidebarGroups } from "@/state/store-slices"; import { sameDrawnBots } from "@/lib/drawn-bots";
  import { api, formatTime, visibleMessages, currentTaskBot, botOpensTo, openBot, openThread, type Action, type AppState, type Bot, type BotProject, type Group, type InstanceInfo, type Message } from "@/state/store";
  import { approvalModeFor } from "../../shared/approval-mode";
  import { liveActivityLabel, sidebarMessage } from "@/lib/live-activity";
-@@ -729,7 +729,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
+@@ -148,9 +148,9 @@ export const GroupListItem = memo(function GroupListItem({
+   query?: string;
+   onMenu: (menu: { groupId: string; x: number; y: number }) => void;
+ }) {
+-  const dispatch = useStoreDispatch(), bots = useStoreSelector((s) => s.bots, sameDrawnBots), instances = useStoreSelector((s) => s.instances);
++  const dispatch = useStoreDispatch(), bots = useStoreChannelSelector("bots:meta", (s) => s.bots, sameDrawnBots), instances = useStoreChannelSelector("instances", (s) => s.instances);
+   const advanced = useAdvancedMode(), feed = useRoomFeed(group);
+-  const selected = useStoreSelector((s) => s.activeView === "chat" && s.selectedId === group.id);
++  const selected = useStoreChannelSelector("selection", (s) => s.activeView === "chat" && s.selectedId === group.id);
+   const [threadsOpen, setThreadsOpen] = useSearchDisclosure(`group:${group.id}`, query ?? "", searchMatchesThreads(query ?? "", group.tasks), selected);
+   const wasSelected = useRef(selected);
+   useEffect(() => {
+@@ -239,7 +239,7 @@ function RoomContextMenu({
+   const shown = motion.value;
+   const dispatch = useStoreDispatch(), store = useStoreRef();
+   const remoteClient = window.ogb?.remoteClient?.active === true;
+-  const group = useStoreSelector((s) => shown ? s.groups.find((g) => g.id === shown.groupId) : undefined);
++  const group = useStoreEntitySelector("group", shown?.groupId, (s) => shown ? s.groups.find((g) => g.id === shown.groupId) : undefined);
+   const [renaming, setRenaming] = useState(false);
+   const [describing, setDescribing] = useState(false);
+   const [draft, setDraft] = useState(group?.name ?? "");
+@@ -695,6 +695,37 @@ export function useVisibleMessages(bot: Bot): Message[] {
+   return useMemo(() => visibleMessages({ messages, activeLeafId }), [messages, activeLeafId]);
+ }
+ 
++/** Leaf avatar subscriber: keeps selected-bot mascotMotion beats isolated from Sidebar and BotListItem. */
++const SidebarBotAvatar = memo(function SidebarBotAvatar({
++  bot,
++  selected,
++  working,
++  avatarState,
++  size,
++  propMascotMotion,
++}: {
++  bot: Bot;
++  selected: boolean;
++  working: boolean;
++  avatarState: ReturnType<typeof stateForBot>;
++  size: number;
++  propMascotMotion: AppState["mascotMotion"];
++}) {
++  const liveMotion = useMascotMotion(selected ? bot.id : null);
++  const motionData = propMascotMotion ?? liveMotion;
++  const beat = useMotionBeat(motionData?.kind, motionData?.nonce ?? 0);
++  return (
++    <BotAvatar
++      bot={bot}
++      state={avatarState}
++      size={size}
++      motion={(beat && motionData?.kind) || "none"}
++      motionKey={motionData?.nonce ?? 0}
++      animated={beat || (working && selected)}
++    />
++  );
++});
++
+ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
+   const advanced = useAdvancedMode();
+   const { bot, selected, deleting, mascotMotion, reveal, pendingQueued, instances, liveCall, density, query, dispatch, onMenu, renameRequest, botDrag: drag, botDrop: drop, botDragging: dragging } = props;
+@@ -729,18 +760,18 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
      simpleRow && rowSurface(rowSelected),
    );
    const { waiting, working, failed, teammateWait, queued } = sidebarBotStatus(bot, pendingQueued, visible);
 -  const { unread, noticing } = useBotUnread(bot); const beat = useMotionBeat(mascotMotion?.kind, mascotMotion?.nonce ?? 0);
-+  const { unread } = useBotUnread(bot); const beat = useMotionBeat(mascotMotion?.kind, mascotMotion?.nonce ?? 0);
++  const { unread } = useBotUnread(bot);
    const onLiveCall = liveBadgeFor(bot.id, liveMedia, liveCall), placeMark = rowPlaceMark(bot, working, props.placeHere);
    const body = (
      <>
-@@ -740,7 +740,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
+       <span className={cn("relative flex shrink-0", simpleRow && "-m-[3px]")} title={iconOnly || simpleList ? undefined : [bot.name, ...details].join(" · ")}>
+-        <BotAvatar
++        <SidebarBotAvatar
+           bot={bot}
+-          state={stateForBot({ ...bot, messages: visible })}
++          selected={selected}
++          working={working}
++          avatarState={stateForBot({ ...bot, messages: visible })}
            size={simpleRow ? avatarSize + 6 : avatarSize}
-           motion={(beat && mascotMotion?.kind) || "none"}
-           motionKey={mascotMotion?.nonce ?? 0}
+-          motion={(beat && mascotMotion?.kind) || "none"}
+-          motionKey={mascotMotion?.nonce ?? 0}
 -          animated={beat || working || noticing}
-+          animated={beat || (working && selected)}
++          propMascotMotion={mascotMotion}
          />
          {/* Bottom-left, clear of the status dots on the right and of the row's hover actions. */}
          {(iconOnly || !simpleList) && <BotModelBadge bot={bot} instances={instances} avatarSize={avatarSize} />}{iconOnly && placed && <BotPlaceBadge mark={placeMark} />}
-@@ -923,7 +923,11 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons =
+@@ -923,7 +954,11 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons =
    onClose: () => void;
    collapseToIcons?: boolean; besidePanel?: boolean;
  }) {
@@ -3576,8 +3761,257 @@ index 09ec7866e4b74ff25fc650716d412bdae917689c..1a5fd32346dfad9eba32bf3dda337538
    const cloudOwner = useCloudOwner(state.config?.cloudHome === true);
    const endHowTo = useCallback(() => endCloudHowTo(dispatch), [dispatch]);
    const showThreads = useShowThreads();
+diff --git a/src/components/SidebarBotMenu.tsx b/src/components/SidebarBotMenu.tsx
+index 2e4c205..ac8e172 100644
+--- a/src/components/SidebarBotMenu.tsx
++++ b/src/components/SidebarBotMenu.tsx
+@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
+ import { createPortal } from "react-dom";
+ import { Archive, BellDot, Check, CheckCheck, ChevronRight, ClipboardCopy, Copy, Crown, FolderMinus, FolderOpen, FolderPlus, Loader2, MessagesSquare, MoreHorizontal, Pause, Pencil, Pin, PinOff, Play, SquarePen, Star, Trash2, Users } from "lucide-react";
+ import { isBotHeld, isEveryBotPaused, isPausedHere, setEveryBotPaused, setPaused } from "@/lib/bot-pause";
+-import { api, useStore, openBot, type Bot } from "@/state/store";
++import { api, openBot, type Bot } from "@/state/store";
++import { sameItems, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+ import { cn } from "@/lib/cn";
+ import { useHeldMenuMotion } from "./MenuMotion";
+ import { t } from "@/lib/i18n";
+@@ -30,6 +31,52 @@ import { isArchived } from "./SidebarThreadRow";
+ 
+ type Flyout = "more" | "move";
+ 
++interface BotMenuSlice {
++  bot: Bot | undefined;
++  deleting: boolean;
++  canCoordinate: boolean;
++  onlyOneVisibleBot: boolean;
++  isSelected: boolean;
++  settingsOpen: boolean;
++  hasTeam: boolean;
++  pausedHere: boolean;
++  everyBotPaused: boolean;
++  botHeld: boolean;
++  departments: readonly string[];
++}
++
++const EMPTY_DEPARTMENTS: readonly string[] = [];
++
++const CLOSED_MENU_SLICE: BotMenuSlice = {
++  bot: undefined,
++  deleting: false,
++  canCoordinate: false,
++  onlyOneVisibleBot: false,
++  isSelected: false,
++  settingsOpen: false,
++  hasTeam: false,
++  pausedHere: false,
++  everyBotPaused: false,
++  botHeld: false,
++  departments: EMPTY_DEPARTMENTS,
++};
++
++function sameBotMenuSlice(a: BotMenuSlice, b: BotMenuSlice): boolean {
++  return a === b || (
++    Object.is(a.bot, b.bot)
++    && a.deleting === b.deleting
++    && a.canCoordinate === b.canCoordinate
++    && a.onlyOneVisibleBot === b.onlyOneVisibleBot
++    && a.isSelected === b.isSelected
++    && a.settingsOpen === b.settingsOpen
++    && a.hasTeam === b.hasTeam
++    && a.pausedHere === b.pausedHere
++    && a.everyBotPaused === b.everyBotPaused
++    && a.botHeld === b.botHeld
++    && sameItems(a.departments, b.departments)
++  );
++}
++
+ export function BotContextMenu({
+   menu,
+   onClose,
+@@ -70,15 +117,35 @@ export function BotContextMenu({
+   const rowFlyout = (row: Element | null): Flyout | null => (row && row === moreRef.current ? "more" : row && row === moveRef.current ? "move" : null);
+   const more = moreIntent.current;
+   const shown = motion.value;
+-  const { state, dispatch } = useStore();
++  const dispatch = useStoreDispatch();
++  const shownBotId = shown?.botId ?? null;
++  const menuSlice = useStoreSelector((s): BotMenuSlice => {
++    if (!shownBotId) return CLOSED_MENU_SLICE;
++    const candidate = s.bots.find((b) => b.id === shownBotId);
++    if (!candidate) return CLOSED_MENU_SLICE;
++    const engine = s.instances.find((instance) => instance.instanceId === candidate.modelSelection.instanceId);
++    return {
++      bot: candidate,
++      deleting: s.deletingBots[candidate.id] === true,
++      canCoordinate: engine?.capabilities?.agentsMcp === true,
++      onlyOneVisibleBot: s.bots.filter((other) => !other.hidden).length <= 1,
++      isSelected: s.selectedId === candidate.id,
++      settingsOpen: s.settingsOpen,
++      hasTeam: Boolean(s.config?.team),
++      pausedHere: isPausedHere(s.config, "bot", candidate.id),
++      everyBotPaused: isEveryBotPaused(s.config),
++      botHeld: isBotHeld(s.config, candidate.id),
++      departments: simpleMenu ? departmentNames(s) : EMPTY_DEPARTMENTS,
++    };
++  }, sameBotMenuSlice);
+   const showThreads = useShowThreads();
+   const admin = useOwnerOrAdmin();
+   const member = admin === false;
+   const mayMove = useMayMoveBots();
+-  const clearThreads = useDeleteAllThreads(simpleMenu), moveToTeam = useMoveToTeam({ blocked: (bot) => (bot.defaultBot ? t("teamMove.blockedDefault", { name: bot.name }) : bot.chiefOfStaff ? t("teamMove.blockedChief") : state.bots.filter((candidate) => !candidate.hidden).length <= 1 ? t("teamMove.blockedLast") : undefined) });
++  const clearThreads = useDeleteAllThreads(simpleMenu), moveToTeam = useMoveToTeam({ blocked: (candidate) => (candidate.defaultBot ? t("teamMove.blockedDefault", { name: candidate.name }) : candidate.chiefOfStaff ? t("teamMove.blockedChief") : menuSlice.onlyOneVisibleBot ? t("teamMove.blockedLast") : undefined) });
+   const moveToCloud = useMoveToMyCloud();
+   const remoteClient = window.ogb?.remoteClient?.active === true;
+-  const bot = shown ? state.bots.find((b) => b.id === shown.botId) : undefined;
++  const { bot, deleting, canCoordinate, onlyOneVisibleBot, isSelected, settingsOpen, hasTeam, pausedHere, everyBotPaused, botHeld, departments } = menuSlice;
+   const team = useTeamPeople();
+   const menuRef = useRef<HTMLDivElement>(null);
+   const latestMenu = useRef(menu);
+@@ -155,14 +222,10 @@ export function BotContextMenu({
+   });
+ 
+   if (!motion.shown || !bot || !shown) return <>{clearThreads.dialog}{moveToTeam.dialog}{moveToCloud.dialog}</>;
+-  const deleting = state.deletingBots[bot.id] === true;
+-  const engine = state.instances.find((instance) => instance.instanceId === bot.modelSelection.instanceId);
+-  const canCoordinate = engine?.capabilities?.agentsMcp === true;
+-  const visibleBotCount = state.bots.filter((candidate) => !candidate.hidden).length;
+-  const archiveBlocked = Boolean(bot.chiefOfStaff) || visibleBotCount <= 1;
++  const archiveBlocked = Boolean(bot.chiefOfStaff) || onlyOneVisibleBot;
+   const archiveHint = bot.chiefOfStaff
+     ? t("sidebar.bot.archiveBlockedChief")
+-    : visibleBotCount <= 1
++    : onlyOneVisibleBot
+       ? t("sidebar.bot.archiveBlockedLast")
+       : undefined;
+   const user = userBotMenu(bot, team?.me?.email), ownEdit = Boolean(team) && user.duplicate;
+@@ -177,7 +240,7 @@ export function BotContextMenu({
+       : { disabled: !bot.chiefOfStaff && !canCoordinate, hint: !bot.chiefOfStaff && !canCoordinate ? t("sidebar.bot.chiefNeedsEngine") : undefined },
+   );
+   const openForSettings = () => {
+-    if (state.selectedId === bot.id) dispatch({ type: "select", id: bot.id });
++    if (isSelected) dispatch({ type: "select", id: bot.id });
+     else openBot(dispatch, bot, showThreads);
+   };
+   const item = (
+@@ -209,11 +272,10 @@ export function BotContextMenu({
+   const divider = (key: string) => <div key={key} role="separator" className={MENU_ITEM_SEPARATOR} />;
+ 
+   // Only the owner or an admin pauses; a bot paused with its department is resumed from the department's menu.
+-  const pausedHere = isPausedHere(state.config, "bot", bot.id), everyBotPaused = isEveryBotPaused(state.config);
+   const pause = admin !== true ? null : item(pausedHere ? <Play size={16} className="text-ink-secondary" /> : <Pause size={16} className="text-ink-secondary" />,
+     t(pausedHere ? "pause.resumeBot" : "pause.pauseBot"),
+     () => { void setPaused("bot", bot.id, !pausedHere).catch((error: unknown) => dispatch({ type: "error", message: error instanceof Error ? error.message : String(error) })); },
+-    !pausedHere && isBotHeld(state.config, bot.id) ? { disabled: true, hint: t(everyBotPaused ? "pause.byAll" : "pause.byDepartment") } : undefined);
++    !pausedHere && botHeld ? { disabled: true, hint: t(everyBotPaused ? "pause.byAll" : "pause.byDepartment") } : undefined);
+   const pauseAll = admin !== true ? null : item(everyBotPaused ? <Play size={16} className="text-ink-secondary" /> : <Pause size={16} className="text-ink-secondary" />,
+     t(everyBotPaused ? "pause.resumeAll" : "pause.pauseAll"),
+     () => { void setEveryBotPaused(!everyBotPaused).catch((error: unknown) => dispatch({ type: "error", message: error instanceof Error ? error.message : String(error) })); });
+@@ -225,7 +287,6 @@ export function BotContextMenu({
+     };
+     const copyId = item(<ClipboardCopy size={16} className="text-ink-secondary" />, t("sidebar.copyConversationId"), () => { void copyText(bot.threadId); });
+     const current = bot.section?.trim() ?? "";
+-    const departments = departmentNames(state);
+     const moveItems = [
+       ...departments.map((name) => item(
+         <span className="flex size-4 shrink-0 items-center justify-center">{name === current && <Check size={15} className="text-accent" />}</span>,
+@@ -259,10 +320,10 @@ export function BotContextMenu({
+       </button>
+     );
+     const moveToSection = mayMove ? flyoutButton("move", moveRef, <FolderPlus size={16} className="text-ink-secondary" />, t("sidebar.bot.moveToSection")) : null;
+-    const rename = onRename && (team ? mayRename(bot, team) : !state.config?.team) && item(<SquarePen size={16} className="text-ink-secondary" />, t("sidebar.bot.rename"), () => onRename(bot.id));
++    const rename = onRename && (team ? mayRename(bot, team) : !hasTeam) && item(<SquarePen size={16} className="text-ink-secondary" />, t("sidebar.bot.rename"), () => onRename(bot.id));
+     const editProfile = item(<Pencil size={16} className="text-ink-secondary" />, t("sidebar.bot.simple.editProfile"), () => {
+       openForSettings();
+-      if (!state.settingsOpen) dispatch({ type: "toggleSettings", open: true });
++      if (!settingsOpen) dispatch({ type: "toggleSettings", open: true });
+     });
+     const owner = team && mayChangeOwner(bot, team) ? item(<Users size={16} className="text-ink-secondary" />, ownerMenuLabel(bot, team), () => pickOwnerOf(bot, team, shown)) : null;
+     const deleteAll = !member && allThreadRows(bot).length >= 2 ? [divider("more-threads"), item(<Trash2 size={16} />, t("task.deleteAllConversations"), () => clearThreads.ask(bot.id), { danger: true })] : [];
+@@ -291,7 +352,7 @@ export function BotContextMenu({
+       openForSettings();
+       openBotSettings(dispatch, "history", { botId: bot.id, anchor: "conversations" });
+     });
+-    const openTask = state.selectedId === bot.id ? bot.tasks?.find((task) => task.threadId === bot.threadId) : undefined;
++    const openTask = isSelected ? bot.tasks?.find((task) => task.threadId === bot.threadId) : undefined;
+     const setMain = remoteClient || admin !== true || !openTask || openTask.routineRunId || openTask.private || isArchived(openTask) ? null : item(
+       <Star size={16} className="text-ink-secondary" />, t("sidebar.bot.simple.setMainThread"),
+       () => dispatch({ type: "updateBot", botId: bot.id, patch: { mainThreadChoice: bot.threadId } }),
+@@ -406,7 +467,7 @@ export function BotContextMenu({
+         }),
+         item(<Pencil size={16} className="text-ink-secondary" />, t("sidebar.bot.editProfile"), () => {
+           openForSettings();
+-          if (!state.settingsOpen) dispatch({ type: "toggleSettings", open: true });
++          if (!settingsOpen) dispatch({ type: "toggleSettings", open: true });
+         }),
+         item(<ClipboardCopy size={16} className="text-ink-secondary" />, t("sidebar.copyConversationId"), () => {
+           void copyText(bot.threadId);
+@@ -434,7 +495,7 @@ export function BotContextMenu({
+         divider("d1"),
+         item(<Pencil size={16} className="text-ink-secondary" />, t("sidebar.bot.editProfile"), () => {
+           openForSettings();
+-          if (!state.settingsOpen) dispatch({ type: "toggleSettings", open: true });
++          if (!settingsOpen) dispatch({ type: "toggleSettings", open: true });
+         }),
+         (!member || ownEdit) && item(<Copy size={16} className="text-ink-secondary" />, t("sidebar.bot.duplicate"), () =>
+           dispatch({ type: "duplicateBot", botId: bot.id }),
+diff --git a/src/components/SidebarConnectApps.tsx b/src/components/SidebarConnectApps.tsx
+index f3e777b..a3cd116 100644
+--- a/src/components/SidebarConnectApps.tsx
++++ b/src/components/SidebarConnectApps.tsx
+@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
+ 
+ import { cn } from "@/lib/cn";
+ import { t } from "@/lib/i18n";
+-import { useStore } from "@/state/store";
++import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
+ 
+ import { loadAppCards } from "./bot-settings/useBotApps";
+ import { preloadConnectedApps } from "@/lib/connected-apps";
+@@ -31,11 +31,10 @@ interface SidebarApps {
+   connected: boolean;
+ }
+ 
+-function useSidebarApps(): SidebarApps {
+-  const { state } = useStore();
++function useSidebarApps(pluginsOpen: boolean): SidebarApps {
+   const [apps, setApps] = useState<SidebarApps>(() => ({ faces: appFaces([], new Map()), connected: false }));
+   useEffect(() => {
+-    if (state.pluginsOpen) return;
++    if (pluginsOpen) return;
+     let alive = true;
+     void preloadConnectedApps()
+       .then(async (inventory) => {
+@@ -45,7 +44,7 @@ function useSidebarApps(): SidebarApps {
+       })
+       .catch(() => {});
+     return () => { alive = false; };
+-  }, [state.pluginsOpen]);
++  }, [pluginsOpen]);
+   return apps;
+ }
+ 
+@@ -67,15 +66,16 @@ const FAN = ["motion-safe:group-hover/apps:-translate-x-[3px] motion-safe:group-
+ 
+ /** `circle` is the collapsed rail's round button. */
+ export function SidebarConnectApps({ circle = false }: { circle?: boolean }) {
+-  const { state, dispatch } = useStore();
+-  const { faces, connected } = useSidebarApps();
++  const pluginsOpen = useStoreSelector((s) => s.pluginsOpen);
++  const dispatch = useStoreDispatch();
++  const { faces, connected } = useSidebarApps(pluginsOpen);
+   const label = connected ? t("sidebar.nav.apps") : t("sidebar.connectApps");
+   return (
+     <button
+       type="button"
+       data-tour="nav-apps"
+       data-sidebar-nav="apps"
+-      aria-pressed={state.pluginsOpen}
++      aria-pressed={pluginsOpen}
+       aria-label={circle ? label : undefined}
+       title={circle ? label : undefined}
+       onClick={() => dispatch({ type: "togglePlugins", open: true })}
 diff --git a/src/components/SidebarFooter.tsx b/src/components/SidebarFooter.tsx
-index 63fdf4acb9b5df7c2063d1f049199ab6d8e62220..331b72f11811bcb4b290903d509800ad732b50d2 100644
+index 63fdf4a..331b72f 100644
 --- a/src/components/SidebarFooter.tsx
 +++ b/src/components/SidebarFooter.tsx
 @@ -2,7 +2,7 @@ import { useRef } from "react";
@@ -3627,7 +4061,7 @@ index 63fdf4acb9b5df7c2063d1f049199ab6d8e62220..331b72f11811bcb4b290903d509800ad
    return (
      <div className={cn("pb-3 pt-2", density === "icons" ? "flex flex-col items-center gap-1 px-2" : "px-3")}>
 diff --git a/src/components/SidebarFooterNav.tsx b/src/components/SidebarFooterNav.tsx
-index 7c3046b4708fed5b7feefe46ad08c01bec6c32ed..6936fbde919dcf5a57dafd0a47f9a26b00e9e18d 100644
+index 7c3046b..6936fbd 100644
 --- a/src/components/SidebarFooterNav.tsx
 +++ b/src/components/SidebarFooterNav.tsx
 @@ -1,5 +1,5 @@
@@ -3772,8 +4206,63 @@ index 7c3046b4708fed5b7feefe46ad08c01bec6c32ed..6936fbde919dcf5a57dafd0a47f9a26b
            icon={(active) => (panel.page ? <AppWindow size={iconSize} className={tone(active)} /> : <Globe size={iconSize} className={tone(active)} />)}
            onClick={() => dispatch({ type: "showWebPanel", id: panel.id })}
          />
+diff --git a/src/components/SidebarGroupThreadList.tsx b/src/components/SidebarGroupThreadList.tsx
+index ec50009..6fbcfb7 100644
+--- a/src/components/SidebarGroupThreadList.tsx
++++ b/src/components/SidebarGroupThreadList.tsx
+@@ -1,7 +1,8 @@
+ import { useMemo, useRef, useState, type Dispatch } from "react";
+-import { useStore, type Action, type Group } from "@/state/store";
++import type { Action, Group } from "@/state/store";
++import { sameItems, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+ import { activeLocale, t } from "@/lib/i18n";
+-import { roomThreadAttention, roomThreadWorking } from "@/lib/room-threads";
++import { roomSpeakerIds, roomThreadAttention, roomThreadWorking } from "@/lib/room-threads";
+ import { BulkSelectFilters, ThreadListFooter, deleteThreadsInBulk, useBulkSelect } from "./BulkSelectBar";
+ import { orderedThreadList, SidebarThreadRow, stampClock, threadRecency, useRelativeNow, useRevealedThreadRow, visibleSidebarThreads } from "./SidebarThreadRow";
+ 
+@@ -15,18 +16,36 @@ export function roomThreadRowActions(groupId: string, dispatch: Dispatch<Action>
+   };
+ }
+ 
++const EMPTY_WAITING_SPEAKERS: readonly string[] = [];
++
+ export function GroupThreadList({ group, selected, query = "" }: { group: Group; selected: boolean; query?: string }) {
+-  const { state, dispatch } = useStore();
++  const dispatch = useStoreDispatch();
++  const speakerIds = roomSpeakerIds(group);
++  const waitingSpeakerIds = useStoreSelector((s) => {
++    if (speakerIds.length === 0) return EMPTY_WAITING_SPEAKERS;
++    const waiting: string[] = [];
++    for (const id of speakerIds) {
++      if (s.bots.find((bot) => bot.id === id)?.activity === "waiting-on-you") waiting.push(id);
++    }
++    return waiting.length === 0 ? EMPTY_WAITING_SPEAKERS : waiting;
++  }, sameItems);
++  const revealThread = useStoreSelector((s) => (
++    selected && s.revealThread?.threadId === group.threadId ? s.revealThread : null
++  ));
+   const now = useRelativeNow();
+   const [showAll, setShowAll] = useState(false);
++  const waitingBots = useMemo(
++    () => waitingSpeakerIds.map((id) => ({ id, activity: "waiting-on-you" as const })),
++    [waitingSpeakerIds],
++  );
+   const tasks = (group.tasks ?? [{ threadId: group.threadId, title: group.name, createdAt: group.createdAt }]).map((task) => {
+-    const { waiting, unread } = roomThreadAttention(group, task, state.bots);
++    const { waiting, unread } = roomThreadAttention(group, task, waitingBots);
+     return { ...task, busy: roomThreadWorking(group, task.threadId), unread, activity: waiting ? "waiting-on-you" as const : undefined };
+   });
+   const bulk = useBulkSelect();
+   const visible = orderedThreadList(visibleSidebarThreads(tasks, group.threadId, query, [], showAll || bulk.active));
+   const selection = bulk.forRows(visible);
+-  useRevealedThreadRow(state.revealThread, selected ? group.threadId : null);
++  useRevealedThreadRow(revealThread, selected ? group.threadId : null);
+   const latest = useRef(group);
+   latest.current = group;
+   const groupId = group.id;
 diff --git a/src/components/SidebarInboxRow.tsx b/src/components/SidebarInboxRow.tsx
-index b88d893aed3204afb9dcb6e3a95d183be5edd11a..49ddac328c0e2b2463775f7cbc7bed25dd7aecf7 100644
+index b88d893..49ddac3 100644
 --- a/src/components/SidebarInboxRow.tsx
 +++ b/src/components/SidebarInboxRow.tsx
 @@ -4,7 +4,7 @@ import { Inbox } from "lucide-react";
@@ -3802,7 +4291,7 @@ index b88d893aed3204afb9dcb6e3a95d183be5edd11a..49ddac328c0e2b2463775f7cbc7bed25
    const label = count > 0 ? t("inbox.row.count", { count }) : t("inbox.panel.title");
    const toggle = () => {
 diff --git a/src/components/SidebarPeople.tsx b/src/components/SidebarPeople.tsx
-index e5f419e3b8b03f9f64389dc6f457b219cb416490..d32cbe4a1c14b8472884530600825616d8d5786c 100644
+index e5f419e..d32cbe4 100644
 --- a/src/components/SidebarPeople.tsx
 +++ b/src/components/SidebarPeople.tsx
 @@ -10,7 +10,9 @@ import { cn } from "@/lib/cn";
@@ -3869,8 +4358,261 @@ index e5f419e3b8b03f9f64389dc6f457b219cb416490..d32cbe4a1c14b8472884530600825616
      focusComposer();
    };
    const face = compact ? 22 : 26;
+diff --git a/src/components/SidebarPhoneBar.tsx b/src/components/SidebarPhoneBar.tsx
+index 4eac6f0..ea5d411 100644
+--- a/src/components/SidebarPhoneBar.tsx
++++ b/src/components/SidebarPhoneBar.tsx
+@@ -3,7 +3,7 @@ import { FolderOpen, Hamburger, LayoutGrid, Puzzle, Rocket, Search, UsersRound,
+ import { useCloudFilesReady } from "@/lib/cloud-files";
+ import { t } from "@/lib/i18n";
+ import { useFeature } from "@/lib/use-feature";
+-import { useStore } from "@/state/store";
++import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+ 
+ import { CloudRoomCard } from "./CloudRoomCard";
+ import { CloudUsageCard } from "./CloudUsageMeter";
+@@ -13,7 +13,11 @@ import { UpdateIndicator } from "./UpdateIndicator";
+ 
+ /** The phone's bottom bar: a round button for the tools that are rows in the desktop sidebar, and a search pill. */
+ export function SidebarPhoneBar({ query, onQuery }: { query: string; onQuery: (query: string) => void }) {
+-  const { state, dispatch } = useStore();
++  const { activeView, pluginsOpen } = useStoreSelector(
++    (s) => ({ activeView: s.activeView, pluginsOpen: s.pluginsOpen }),
++    sameFields,
++  );
++  const dispatch = useStoreDispatch();
+   const automationsNeedYou = useAutomationsNeedYou();
+   const filesReady = useCloudFilesReady();
+   const skillBurger = useFeature("skillBurger");
+@@ -22,7 +26,7 @@ export function SidebarPhoneBar({ query, onQuery }: { query: string; onQuery: (q
+       key: "automations",
+       label: t("sidebar.nav.automations"),
+       icon: <Zap size={18} />,
+-      active: state.activeView === "routines",
++      active: activeView === "routines",
+       attention: automationsNeedYou,
+       onSelect: () => dispatch({ type: "showRoutines", view: "list" }),
+     },
+@@ -30,35 +34,35 @@ export function SidebarPhoneBar({ query, onQuery }: { query: string; onQuery: (q
+       key: "team-map",
+       label: t("sidebar.nav.teamMap"),
+       icon: <UsersRound size={18} />,
+-      active: state.activeView === "team-map",
++      active: activeView === "team-map",
+       onSelect: () => dispatch({ type: "showTeamMap" }),
+     },
+     ...(filesReady ? [{
+       key: "files",
+       label: t("sidebar.nav.files"),
+       icon: <FolderOpen size={18} />,
+-      active: state.activeView === "files",
++      active: activeView === "files",
+       onSelect: () => dispatch({ type: "showFiles" }),
+     }] : []),
+     {
+       key: "published-apps",
+       label: t("sidebar.nav.publishedApps"),
+       icon: <Rocket size={18} />,
+-      active: state.activeView === "published-apps",
++      active: activeView === "published-apps",
+       onSelect: () => dispatch({ type: "showPublishedApps" }),
+     },
+     {
+       key: "apps",
+       label: t("sidebar.nav.apps"),
+       icon: <Puzzle size={18} />,
+-      active: state.pluginsOpen,
++      active: pluginsOpen,
+       onSelect: () => dispatch({ type: "togglePlugins", open: true }),
+     },
+     ...(skillBurger ? [{
+       key: "skill-burgers",
+       label: t("skillBurger.list.title"),
+       icon: <Hamburger size={18} />,
+-      active: state.activeView === "skill-burgers",
++      active: activeView === "skill-burgers",
+       onSelect: () => dispatch({ type: "showSkillBurgers" }),
+     }] : []),
+   ];
+diff --git a/src/components/SidebarProfileMenu.tsx b/src/components/SidebarProfileMenu.tsx
+index 5ed565f..e5e6cea 100644
+--- a/src/components/SidebarProfileMenu.tsx
++++ b/src/components/SidebarProfileMenu.tsx
+@@ -46,7 +46,8 @@ import { useAdvancedMode } from "@/lib/interface-mode";
+ import { useAutomationsNeedYou } from "./SidebarFooterNav";
+ import { useCloudFilesReady } from "@/lib/cloud-files";
+ import { SidebarPopoverMenu, type SidebarMenuItem } from "./SidebarPopoverMenu";
+-import { api, useStore, type Action, type AppSettingsSection } from "@/state/store";
++import { api, type Action, type AppSettingsSection, type AppState } from "@/state/store";
++import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
+ import { serverCheckPhase, serverUpdateRow, type ServerUpdateCheck, type ServerUpdatePhase } from "@/lib/server-update";
+ import type { CloudAccountBridge, CloudAccountState } from "../../electron/cloud-account.mjs";
+ import { updaterMessage, useUpdaterState, type UpdaterState } from "@/lib/updater";
+@@ -535,16 +536,42 @@ export function useSimpleAccount(place: WorkspacePlace, owner: string | null, ar
+   return { place, owner, automationsNeedYou: useAutomationsNeedYou(), archived };
+ }
+ 
++interface ProfileMenuSlice {
++  cloudHome: boolean;
++  hasTeam: boolean;
++  activeView: AppState["activeView"];
++  profile: NonNullable<AppState["config"]>["profile"];
++}
++
++function sameProfileMenuSlice(a: ProfileMenuSlice, b: ProfileMenuSlice): boolean {
++  return a.cloudHome === b.cloudHome
++    && a.hasTeam === b.hasTeam
++    && a.activeView === b.activeView
++    && a.profile?.name === b.profile?.name
++    && a.profile?.email === b.profile?.email
++    && a.profile?.avatarUrl === b.profile?.avatarUrl;
++}
++
+ /** `circle` is the phone's round avatar button at the top of the bot list. */
+ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = false, simple: account }: {
+   iconOnly?: boolean; rail?: boolean; circle?: boolean; simple?: SimpleAccount;
+ } = {}) {
+-  const { state, dispatch } = useStore();
+   const simple = account !== undefined;
+   const [menuOpen, setMenuOpen] = useState(false);
+   const advancedMode = useAdvancedMode(), skillBurger = useFeature("skillBurger");
++  const showSimpleTools = Boolean(account || (circle && !advancedMode));
++  const { cloudHome, hasTeam, activeView, profile: configuredProfile } = useStoreSelector(
++    (s): ProfileMenuSlice => ({
++      cloudHome: s.config?.cloudHome === true,
++      hasTeam: Boolean(s.config?.team),
++      activeView: showSimpleTools || s.activeView === "announcements" ? s.activeView : "chat",
++      profile: s.config?.profile,
++    }),
++    sameProfileMenuSlice,
++  );
++  const dispatch = useStoreDispatch();
+   const automationsNeedYou = useAutomationsNeedYou();
+-  const planSnapshot = useCloudPlanSnapshot(usageBridge(state.config?.cloudHome === true) ?? (window.ogb?.remoteClient?.active ? undefined : window.ogb?.cloudPlan));
++  const planSnapshot = useCloudPlanSnapshot(usageBridge(cloudHome) ?? (window.ogb?.remoteClient?.active ? undefined : window.ogb?.cloudPlan));
+   const cloudUsage = cloudUsageSummary(planSnapshot);
+   const phoneState = usePhonePlaceState(menuOpen);
+   const place = useSettingsPlace();
+@@ -554,7 +581,7 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
+   const here = pageIsThisComputer();
+   const openComputer = window.ogb?.rail?.openComputer;
+   // A Cloud's page in the desktop window can't update the app: the row says where that happens, and goes there.
+-  const elsewhereUpdate: UpdateEntry | null = !desktopUpdate && !here && Boolean(window.ogb) && state.config?.cloudHome === true && openComputer ? {
++  const elsewhereUpdate: UpdateEntry | null = !desktopUpdate && !here && Boolean(window.ogb) && cloudHome && openComputer ? {
+     phase: "idle", pending: false, label: t("settings.updates.checkFrom", { place: t("rail.thisComputer") }),
+     item: { key: "update", label: t("settings.updates.checkFrom", { place: t("rail.thisComputer") }), wrap: true, icon: <RefreshCw size={16} />, trailing: <ArrowUpRight size={12} aria-hidden="true" className="text-ink-tertiary" />, onSelect: () => void openComputer("app").catch(() => {}) },
+   } : null;
+@@ -572,16 +599,16 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
+     return () => { active = false; };
+   }, []);
+ 
+-  const profile = profileForSession(state.config?.profile, session);
++  const profile = profileForSession(configuredProfile, session);
+   const name = profileLabel(profile);
+   const remote = window.ogb?.remoteClient?.active === true;
+   const besideRail = railShown(usePlaces());
+   const filesReady = useCloudFilesReady();
+   const desktop = Boolean(window.ogb);
+-  const planHere = !remote && (desktop ? Boolean(window.ogb?.cloudAccount || (window.ogb?.cloudPlan && state.config?.cloudHome === true))
+-    : state.config?.cloudHome === true && !state.config?.team && isOwnerOrAdmin(session));
++  const planHere = !remote && (desktop ? Boolean(window.ogb?.cloudAccount || (window.ogb?.cloudPlan && cloudHome))
++    : cloudHome && !hasTeam && isOwnerOrAdmin(session));
+   const openSettings = (section: AppSettingsSection) => dispatch({ type: "toggleAppSettings", open: true, section });
+-  const move = useAccountMove(state.config?.cloudHome === true, { onOpen: () => openSettings("plan"), onPairPhone: () => dispatch(phonePairingSettingsAction()) });
++  const move = useAccountMove(cloudHome, { onOpen: () => openSettings("plan"), onPairPhone: () => dispatch(phonePairingSettingsAction()) });
+   const accounts = useAccounts();
+   const news = useAnnouncements();
+   const openSource = desktop && !window.ogb?.cloudAccount && !window.ogb?.cloudPlan;
+@@ -604,16 +631,16 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
+       ? { key: "switch-place", label: t("sidebar.menu.switchPlace"), icon: <ArrowLeftRight size={16} />, chevron: true, onSelect: account.place.openMenu } : null,
+     accounts: accountMenuItems(accounts),
+     // Simple's own places to go, at every width: the phone's round avatar has them too.
+-    ...(account || (circle && !advancedMode) ? { simple: {
++    ...(showSimpleTools ? { simple: {
+       tools: toolMenuItems({
+-        activeView: state.activeView,
++        activeView,
+         automationsNeedYou: account?.automationsNeedYou ?? automationsNeedYou,
+         onAutomations: () => dispatch({ type: "showRoutines", view: "list" }),
+         onTeamMap: () => dispatch({ type: "showTeamMap" }),
+         onFiles: filesReady ? () => dispatch({ type: "showFiles" }) : undefined,
+         onPublishedApps: () => dispatch({ type: "showPublishedApps" }),
+         onSkillBurgers: skillBurger ? () => dispatch({ type: "showSkillBurgers" }) : undefined,
+-        onTeamFiles: state.config?.team ? () => dispatch({ type: "showTeamFiles" }) : undefined,
++        onTeamFiles: hasTeam ? () => dispatch({ type: "showTeamFiles" }) : undefined,
+         archived: account?.archived,
+       }),
+     } } : {}),
+@@ -626,7 +653,7 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
+     onHelp: () => void openExternalLink(HELP_CENTER_URL),
+     onFeedback: () => void openExternalLink(FEEDBACK_URL),
+     onWhatsNew: () => void openExternalLink(RELEASES_URL),
+-    announcements: { unread: news.unread, active: state.activeView === "announcements", onSelect: () => dispatch({ type: "showAnnouncements" }) },
++    announcements: { unread: news.unread, active: activeView === "announcements", onSelect: () => dispatch({ type: "showAnnouncements" }) },
+     // Every Sign out asks first: "Sign out of MausBot?" and what keeps running.
+     signOut: accounts.view?.active ? null
+       : !desktop && session?.kind === "session" ? () => setSigningOut("browser")
+diff --git a/src/components/SidebarTeamMenu.tsx b/src/components/SidebarTeamMenu.tsx
+index 521f17f..0160bb7 100644
+--- a/src/components/SidebarTeamMenu.tsx
++++ b/src/components/SidebarTeamMenu.tsx
+@@ -5,23 +5,35 @@ import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
+ import { cn } from "@/lib/cn";
+ import { departmentUnread, markDepartmentRead } from "@/lib/folder-read";
+ import { t } from "@/lib/i18n";
+-import { api, useStore } from "@/state/store";
++import { api } from "@/state/store";
++import { useStoreRef } from "@/state/store-ref";
++import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
+ import { MENU_ITEM } from "./menu-recipe";
+ 
+ /** A department's menu, from its line's ⋯ or a right-click on its name. */
+ /** Reads every conversation of the department's bots and its group chats; shown only while something there is unread. */
+ function MarkDepartmentRead({ name, className, onDone }: { name: string; className: string; onDone: () => void }) {
+-  const { state, dispatch } = useStore();
++  const hasUnread = useStoreSelector((s) => {
++    const unread = departmentUnread(name, s.bots, s.groups);
++    return unread.bots.length > 0 || unread.groups.length > 0;
++  });
++  const storeRef = useStoreRef();
+   const [reading, setReading] = useState(false);
+-  const unread = departmentUnread(name, state.bots, state.groups);
+-  if (!reading && unread.bots.length === 0 && unread.groups.length === 0) return null;
++  if (!reading && !hasUnread) return null;
+   const read = async () => {
+     setReading(true);
+     try {
+-      await markDepartmentRead(unread, (path, init) => api(path, init), (bot) => dispatch({ type: "botPatched", bot }), (group) => dispatch({ type: "groupPatched", group }));
++      const { bots, groups } = storeRef.state();
++      const unread = departmentUnread(name, bots, groups);
++      await markDepartmentRead(
++        unread,
++        (path, init) => api(path, init),
++        (bot) => storeRef.dispatch({ type: "botPatched", bot }),
++        (group) => storeRef.dispatch({ type: "groupPatched", group }),
++      );
+       onDone();
+     } catch (error) {
+-      dispatch({ type: "error", message: error instanceof Error ? `${t("sidebar.bot.markAllReadFailed")} ${error.message}` : t("sidebar.bot.markAllReadFailed") });
++      storeRef.dispatch({ type: "error", message: error instanceof Error ? `${t("sidebar.bot.markAllReadFailed")} ${error.message}` : t("sidebar.bot.markAllReadFailed") });
+     } finally {
+       setReading(false);
+     }
+@@ -33,10 +45,10 @@ function MarkDepartmentRead({ name, className, onDone }: { name: string; classNa
+ 
+ /** Pause or resume every bot in the department: only the owner or an admin. */
+ function PauseDepartment({ name, className, onDone }: { name: string; className: string; onDone: () => void }) {
+-  const { state, dispatch } = useStore();
++  const paused = useStoreSelector((s) => isPausedHere(s.config, "department", name));
++  const dispatch = useStoreDispatch();
+   const [saving, setSaving] = useState(false);
+   if (useOwnerOrAdmin() !== true) return null;
+-  const paused = isPausedHere(state.config, "department", name);
+   const toggle = async () => {
+     setSaving(true);
+     try {
 diff --git a/src/components/SidebarThreadRow.tsx b/src/components/SidebarThreadRow.tsx
-index 5cf7fab9297d2737aecee95dd285ca97124a0089..f8250d93b9345a25e824c06c32734b70f3e2c670 100644
+index 5cf7fab..f8250d9 100644
 --- a/src/components/SidebarThreadRow.tsx
 +++ b/src/components/SidebarThreadRow.tsx
 @@ -5,6 +5,7 @@ import type { Action, AppState, BotProject, Task } from "@/state/store";
@@ -3923,10 +4665,20 @@ index 5cf7fab9297d2737aecee95dd285ca97124a0089..f8250d93b9345a25e824c06c32734b70
        }
      };
 diff --git a/src/components/SidebarTiles.tsx b/src/components/SidebarTiles.tsx
-index fd98a450d84ac85dcb8baef90865f1e67c9303b0..f293b5354b309a257dee54f3784e5b3c3b1eccdd 100644
+index fd98a45..0599a67 100644
 --- a/src/components/SidebarTiles.tsx
 +++ b/src/components/SidebarTiles.tsx
-@@ -31,7 +31,7 @@ export const SidebarBotTile = memo(function SidebarBotTile({ primary = false, dr
+@@ -6,7 +6,8 @@ import { t } from "@/lib/i18n";
+ import { useLiveMedia } from "@/lib/live-call-media";
+ import { stateForBot } from "@/lib/mascot";
+ import { useShowThreads } from "@/lib/thread-preferences";
+-import { api, openBotRow, useStore, type Bot } from "@/state/store";
++import { api, openBotRow, type Bot } from "@/state/store";
++import { useStoreSelector } from "@/state/store-select";
+ import { useChiefStepOpen } from "@/lib/default-bot";
+ 
+ import { BotAvatar } from "./Avatar"; import { useMotionBeat } from "./mascot-beat";
+@@ -31,7 +32,7 @@ export const SidebarBotTile = memo(function SidebarBotTile({ primary = false, dr
    const [renaming, setRenaming] = useState(false);
    const visible = useVisibleMessages(bot);
    const { waiting, working, failed, teammateWait, queued } = sidebarBotStatus(bot, pendingQueued, visible);
@@ -3935,7 +4687,7 @@ index fd98a450d84ac85dcb8baef90865f1e67c9303b0..f293b5354b309a257dee54f3784e5b3c
    const onLiveCall = liveBadgeFor(bot.id, liveMedia, liveCall);
    const tooltip = botTooltip(bot, instances);
    const status = waiting ? t("sidebar.preview.waiting") : working ? t("chat.activity.working") : failed ? t("sidebar.preview.failed") : teammateWait ? t("sidebar.preview.waitingOnTeammate") : queued ? t("task.queued") : "";
-@@ -87,7 +87,7 @@ export const SidebarBotTile = memo(function SidebarBotTile({ primary = false, dr
+@@ -87,7 +88,7 @@ export const SidebarBotTile = memo(function SidebarBotTile({ primary = false, dr
            size={60}
            motion={(beat && mascotMotion?.kind) || "none"}
            motionKey={mascotMotion?.nonce ?? 0}
@@ -3944,9 +4696,21 @@ index fd98a450d84ac85dcb8baef90865f1e67c9303b0..f293b5354b309a257dee54f3784e5b3c
          />
          {primary && bot.chiefOfStaff && (
            <span data-testid="chief-badge" className={cn("absolute -bottom-px -right-px flex size-4 items-center justify-center rounded-full bg-[#E8993A] text-white", RING)}>
+@@ -129,9 +130,9 @@ export const SidebarBotTile = memo(function SidebarBotTile({ primary = false, dr
+ 
+ /** The sidebar while the first run's Chief step is open over an app with no bots of the person's own yet. */
+ export function SidebarNoBots() {
+-  const { state } = useStore();
++  const hasOwnBot = useStoreSelector((s) => s.bots.some((bot) => !bot.hidden && !bot.defaultBot));
+   const chiefStep = useChiefStepOpen();
+-  if (!chiefStep || state.bots.some((bot) => !bot.hidden && !bot.defaultBot)) return null;
++  if (!chiefStep || hasOwnBot) return null;
+   return <p data-sidebar-empty="" className="px-5 pt-4 text-[13px] leading-[18px] text-ink-tertiary">{t("onboarding.shell.noBots")}</p>;
+ }
+ 
 diff --git a/src/components/SplitTabWorkspace.dom.test.ts b/src/components/SplitTabWorkspace.dom.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..333dad658ef986e2c661ba0565963fe6f1c2986b
+index 0000000..333dad6
 --- /dev/null
 +++ b/src/components/SplitTabWorkspace.dom.test.ts
 @@ -0,0 +1,235 @@
@@ -4187,7 +4951,7 @@ index 0000000000000000000000000000000000000000..333dad658ef986e2c661ba0565963fe6
 +});
 diff --git a/src/components/SplitTabWorkspace.tsx b/src/components/SplitTabWorkspace.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..128b71a534b6608bf1a4d0a195ae5fc446826d53
+index 0000000..128b71a
 --- /dev/null
 +++ b/src/components/SplitTabWorkspace.tsx
 @@ -0,0 +1,613 @@
@@ -4805,7 +5569,7 @@ index 0000000000000000000000000000000000000000..128b71a534b6608bf1a4d0a195ae5fc4
 +  );
 +}
 diff --git a/src/components/TaskPicker.tsx b/src/components/TaskPicker.tsx
-index caa49bbf3a96917dcc3a50759a704c146bd57f49..4add42af30644c32620fcfc62e33c2534fc85004 100644
+index caa49bb..4add42a 100644
 --- a/src/components/TaskPicker.tsx
 +++ b/src/components/TaskPicker.tsx
 @@ -1,6 +1,8 @@
@@ -4965,7 +5729,7 @@ index caa49bbf3a96917dcc3a50759a704c146bd57f49..4add42af30644c32620fcfc62e33c253
      return (group.tasks ?? []).map((task) => ({
        ...task,
 diff --git a/src/components/TaskPicker.visibility.test.ts b/src/components/TaskPicker.visibility.test.ts
-index 916c1270ad6dd47143533565e75be7365814428f..ca6bbf7d9bd4f72871b6f37ae5006babe981401d 100644
+index 916c127..ca6bbf7 100644
 --- a/src/components/TaskPicker.visibility.test.ts
 +++ b/src/components/TaskPicker.visibility.test.ts
 @@ -14,6 +14,7 @@ vi.mock("@/state/store", async (importOriginal) => ({
@@ -4977,7 +5741,7 @@ index 916c1270ad6dd47143533565e75be7365814428f..ca6bbf7d9bd4f72871b6f37ae5006bab
  const { TaskPicker, BotActivityPicker, GroupTaskPicker } = await import("./TaskPicker");
  const bot: Bot = {
 diff --git a/src/components/ThreadRefs.tsx b/src/components/ThreadRefs.tsx
-index 426c8624cf16fe61b2246ee4598ef968a33041b9..fd7fa86f614518861a736e292cfd98da090b9d93 100644
+index 426c862..fd7fa86 100644
 --- a/src/components/ThreadRefs.tsx
 +++ b/src/components/ThreadRefs.tsx
 @@ -1,7 +1,8 @@
@@ -5022,7 +5786,7 @@ index 426c8624cf16fe61b2246ee4598ef968a33041b9..fd7fa86f614518861a736e292cfd98da
  }
  
 diff --git a/src/components/WindowFrameBar.tsx b/src/components/WindowFrameBar.tsx
-index 6106438a6fb0c4927083afa6f0717d063eb0059c..a0c5889cad2a7d18fbd20dc9bbf17acedd277051 100644
+index 6106438..a0c5889 100644
 --- a/src/components/WindowFrameBar.tsx
 +++ b/src/components/WindowFrameBar.tsx
 @@ -4,7 +4,7 @@ import { useEffect } from "react";
@@ -5044,7 +5808,7 @@ index 6106438a6fb0c4927083afa6f0717d063eb0059c..a0c5889cad2a7d18fbd20dc9bbf17ace
    useEffect(() => { if (frameable) sayFrameDrawn(framed); }, [frameable, framed]);
    if (!framed) return null;
 diff --git a/src/components/WorkingIndicator.tsx b/src/components/WorkingIndicator.tsx
-index 44c4a4edb93c2dddc87d4e0e2313ac6b00d2eb1e..de04251a1f5ecfda4f56d0569cd3be1282a0f1c4 100644
+index 44c4a4e..de04251 100644
 --- a/src/components/WorkingIndicator.tsx
 +++ b/src/components/WorkingIndicator.tsx
 @@ -2,6 +2,7 @@
@@ -5066,7 +5830,7 @@ index 44c4a4edb93c2dddc87d4e0e2313ac6b00d2eb1e..de04251a1f5ecfda4f56d0569cd3be12
    return <span ref={node} className={cn("tabular-nums", className)} />;
  }
 diff --git a/src/components/cloud-welcome/WelcomeKeeper.tsx b/src/components/cloud-welcome/WelcomeKeeper.tsx
-index 711d1d8d10204f8bb601cdd247c983869626091e..1282398f7cfe32675740cb586771c5cd43fe2f29 100644
+index 711d1d8..1282398 100644
 --- a/src/components/cloud-welcome/WelcomeKeeper.tsx
 +++ b/src/components/cloud-welcome/WelcomeKeeper.tsx
 @@ -2,14 +2,17 @@ import { useEffect } from "react";
@@ -5092,7 +5856,7 @@ index 711d1d8d10204f8bb601cdd247c983869626091e..1282398f7cfe32675740cb586771c5cd
      if (!resend || !saved) return;
      if (hintSeen(saved, CLOUD_WELCOME_DONE)) forgetWelcomeDoneHere();
 diff --git a/src/components/inbox/InboxActive.tsx b/src/components/inbox/InboxActive.tsx
-index 39d8c6956a7897a4e5862a1e9d3d9a260c349938..afe9851f0b2ca0c8d23e558cdfde17021b886c49 100644
+index 39d8c69..afe9851 100644
 --- a/src/components/inbox/InboxActive.tsx
 +++ b/src/components/inbox/InboxActive.tsx
 @@ -3,10 +3,9 @@
@@ -5183,7 +5947,7 @@ index 39d8c6956a7897a4e5862a1e9d3d9a260c349938..afe9851f0b2ca0c8d23e558cdfde1702
    return (
      <>
 diff --git a/src/components/inbox/InboxPanel.dom.test.ts b/src/components/inbox/InboxPanel.dom.test.ts
-index bf2df1bc1811169c98c61b2712b87c047abb7f26..90d6db052481830b58fd45cde64a7774f2cad54f 100644
+index bf2df1b..90d6db0 100644
 --- a/src/components/inbox/InboxPanel.dom.test.ts
 +++ b/src/components/inbox/InboxPanel.dom.test.ts
 @@ -118,6 +118,25 @@ describe("the inbox panel", () => {
@@ -5213,7 +5977,7 @@ index bf2df1bc1811169c98c61b2712b87c047abb7f26..90d6db052481830b58fd45cde64a7774
      shown(inboxView([approvalRow, { ...reportRow, tab: "done" }]));
      openInbox();
 diff --git a/src/components/inbox/InboxPanel.tsx b/src/components/inbox/InboxPanel.tsx
-index 749022140e4137225ee601ed7d68ff2e3a2b3c7b..f596424d5304b3c86a167295c55e329a7269ca59 100644
+index 7490221..f596424 100644
 --- a/src/components/inbox/InboxPanel.tsx
 +++ b/src/components/inbox/InboxPanel.tsx
 @@ -5,12 +5,12 @@ import type { InboxRow } from "../../../shared/inbox";
@@ -5269,7 +6033,7 @@ index 749022140e4137225ee601ed7d68ff2e3a2b3c7b..f596424d5304b3c86a167295c55e329a
      <>
        <div className="flex h-[50px] shrink-0 items-start gap-2.5 px-[13px] pt-[13px]">
 diff --git a/src/components/inbox/use-inbox-actions.ts b/src/components/inbox/use-inbox-actions.ts
-index fdd205d89931227f9ca356f13ff4c871b1209dda..7b67fdb04bd6a76d38205df560b93b7dbf9fae13 100644
+index fdd205d..7b67fdb 100644
 --- a/src/components/inbox/use-inbox-actions.ts
 +++ b/src/components/inbox/use-inbox-actions.ts
 @@ -1,5 +1,6 @@
@@ -5345,7 +6109,7 @@ index fdd205d89931227f9ca356f13ff4c871b1209dda..7b67fdb04bd6a76d38205df560b93b7d
  }
  
 diff --git a/src/components/lazy-screens.tsx b/src/components/lazy-screens.tsx
-index c0b1936278e870e9d9aba322dec913289ece7620..5d98aafb4f80b8df2363194f84cdc437e0a06b44 100644
+index c0b1936..5d98aaf 100644
 --- a/src/components/lazy-screens.tsx
 +++ b/src/components/lazy-screens.tsx
 @@ -78,7 +78,7 @@ function ScreenUnavailable() {
@@ -5367,7 +6131,7 @@ index c0b1936278e870e9d9aba322dec913289ece7620..5d98aafb4f80b8df2363194f84cdc437
  export const TeamSettingsDialog = lazyScreen("TeamSettingsDialog", async () => (await import("./TeamSettingsDialog")).TeamSettingsDialog);
  export const VoiceSetupDialog = lazyScreen("VoiceSetupDialog", async () => (await import("./VoiceSetupDialog")).VoiceSetupDialog);
 diff --git a/src/components/notice-dialogs.ts b/src/components/notice-dialogs.ts
-index 05fdffd7a21c670f702a6862bd48008f147db5c2..565b65e8ea317b45a31afeda3067a0455564edca 100644
+index 05fdffd..565b65e 100644
 --- a/src/components/notice-dialogs.ts
 +++ b/src/components/notice-dialogs.ts
 @@ -1,4 +1,5 @@
@@ -5438,7 +6202,7 @@ index 05fdffd7a21c670f702a6862bd48008f147db5c2..565b65e8ea317b45a31afeda3067a045
 +  return watch && open;
  }
 diff --git a/src/components/onboarding/FirstConversationTour.tsx b/src/components/onboarding/FirstConversationTour.tsx
-index c20da142a1369936fc83d5209b02dbe3ea5b40e4..7327a0afbf04bf435288f00a31911732e93d0529 100644
+index c20da14..7327a0a 100644
 --- a/src/components/onboarding/FirstConversationTour.tsx
 +++ b/src/components/onboarding/FirstConversationTour.tsx
 @@ -5,7 +5,8 @@ import { emailGateDone } from "@/lib/analytics";
@@ -5539,7 +6303,7 @@ index c20da142a1369936fc83d5209b02dbe3ea5b40e4..7327a0afbf04bf435288f00a31911732
    return (
      <Spotlight
 diff --git a/src/components/onboarding/GuidedTour.tsx b/src/components/onboarding/GuidedTour.tsx
-index ef95154674d3c0b12c7069fbf2245540557cf060..d1f9ee48dcc37f34955b9734777630030679e847 100644
+index ef95154..d1f9ee4 100644
 --- a/src/components/onboarding/GuidedTour.tsx
 +++ b/src/components/onboarding/GuidedTour.tsx
 @@ -6,7 +6,8 @@ import type { MausState } from "@/lib/mascot";
@@ -5620,7 +6384,7 @@ index ef95154674d3c0b12c7069fbf2245540557cf060..d1f9ee48dcc37f34955b973477763003
    useEffect(() => {
      if (!active || !step || entered.current === step.id) return;
 diff --git a/src/components/onboarding/WelcomeGate.tsx b/src/components/onboarding/WelcomeGate.tsx
-index 30b5302447c8c21ff3093ec2b2f2befe0e86618e..74adb9816406e262bc63f95448cba43533cb90ab 100644
+index 30b5302..74adb98 100644
 --- a/src/components/onboarding/WelcomeGate.tsx
 +++ b/src/components/onboarding/WelcomeGate.tsx
 @@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
@@ -5702,10 +6466,10 @@ index 30b5302447c8c21ff3093ec2b2f2befe0e86618e..74adb9816406e262bc63f95448cba435
        }}
 diff --git a/src/components/room-decoupled-tabs-ide.dom.test.ts b/src/components/room-decoupled-tabs-ide.dom.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..a0f424f392b4788df02e4b0c54be6a281e277948
+index 0000000..1837b77
 --- /dev/null
 +++ b/src/components/room-decoupled-tabs-ide.dom.test.ts
-@@ -0,0 +1,381 @@
+@@ -0,0 +1,390 @@
 +// @vitest-environment happy-dom
 +import { act, createElement } from "react";
 +import { createRoot, type Root } from "react-dom/client";
@@ -5745,15 +6509,24 @@ index 0000000000000000000000000000000000000000..a0f424f392b4788df02e4b0c54be6a28
 +  useFeature: (name: string) =>
 +    (name === "threadTabs" && feature.threadTabs) || (name === "roomFeed" && feature.roomFeed),
 +}));
-+vi.mock("@/state/store-select", () => ({
-+  useStoreDispatch: () => dispatch,
-+  useStoreSelector: (select: (state: AppState) => unknown) => {
++const storeActions = vi.hoisted(() => ({ dispatch }));
++vi.mock("@/state/store-select", async (importOriginal) => {
++  const actual = await importOriginal<typeof import("@/state/store-select")>();
++  const selectWithStability = (select: (state: AppState) => unknown, equal: (a: unknown, b: unknown) => boolean = Object.is) => {
 +    const first = select(store.state);
 +    const second = select(store.state);
-+    if (!Object.is(first, second)) throw new Error("useStoreSelector returned an unstable snapshot reference");
++    if (!equal(first, second)) throw new Error("useStoreSelector returned an unstable snapshot reference");
 +    return first;
-+  },
-+}));
++  };
++  return {
++    ...actual,
++    useStoreDispatch: () => dispatch,
++    useStoreActions: () => storeActions,
++    useStoreSelector: selectWithStability,
++    useStoreChannelSelector: (_channels: unknown, select: (state: AppState) => unknown, equal?: (a: unknown, b: unknown) => boolean) => selectWithStability(select, equal),
++    useStoreEntitySelector: (_channel: unknown, select: (state: AppState) => unknown, equal?: (a: unknown, b: unknown) => boolean) => selectWithStability(select, equal),
++  };
++});
 +
 +import { HeaderThreadTabs } from "./HeaderThreadTabs";
 +
@@ -6088,7 +6861,7 @@ index 0000000000000000000000000000000000000000..a0f424f392b4788df02e4b0c54be6a28
 +  });
 +});
 diff --git a/src/components/room-feed/RoomFeedView.tsx b/src/components/room-feed/RoomFeedView.tsx
-index 927a6f5f4df5ab153eabd437654d1fe44ef7c730..1f0d33ae9b0dfd24e49578c095080f9dfb30b4f7 100644
+index 927a6f5..1f0d33a 100644
 --- a/src/components/room-feed/RoomFeedView.tsx
 +++ b/src/components/room-feed/RoomFeedView.tsx
 @@ -1,14 +1,19 @@
@@ -6245,7 +7018,7 @@ index 927a6f5f4df5ab153eabd437654d1fe44ef7c730..1f0d33ae9b0dfd24e49578c095080f9d
    );
  }
 diff --git a/src/components/room-feed/start-thread.test.ts b/src/components/room-feed/start-thread.test.ts
-index 1e216f2b4d07eaa249061c0edb86f0bd41187d30..976f47df3e38e8f12d9efd13313bea5677fcc9f3 100644
+index 1e216f2..976f47d 100644
 --- a/src/components/room-feed/start-thread.test.ts
 +++ b/src/components/room-feed/start-thread.test.ts
 @@ -6,18 +6,18 @@ type SendGroup = Extract<Action, { type: "sendGroup" }>;
@@ -6274,7 +7047,7 @@ index 1e216f2b4d07eaa249061c0edb86f0bd41187d30..976f47df3e38e8f12d9efd13313bea56
  
    it("writes a retried send to the thread it already started", async () => {
 diff --git a/src/components/room-feed/start-thread.ts b/src/components/room-feed/start-thread.ts
-index d1e9d671030f313da917723efbca8dc5dbcf5ee7..11088f246a788f2e02cdc80008a6b1def2fd811f 100644
+index d1e9d67..11088f2 100644
 --- a/src/components/room-feed/start-thread.ts
 +++ b/src/components/room-feed/start-thread.ts
 @@ -1,5 +1,4 @@
@@ -6311,7 +7084,7 @@ index d1e9d671030f313da917723efbca8dc5dbcf5ee7..11088f246a788f2e02cdc80008a6b1de
    return threadId;
  }
 diff --git a/src/components/room-feed/use-room-threads.ts b/src/components/room-feed/use-room-threads.ts
-index ed6e6ce95c70747a0c9ef20d7adf1b641491c810..604a10b9fc041a82221b357856472319982ea523 100644
+index ed6e6ce..604a10b 100644
 --- a/src/components/room-feed/use-room-threads.ts
 +++ b/src/components/room-feed/use-room-threads.ts
 @@ -3,7 +3,7 @@ import type { RoomThreadSummariesResponse, RoomThreadSummary } from "../../../sh
@@ -6324,7 +7097,7 @@ index ed6e6ce95c70747a0c9ef20d7adf1b641491c810..604a10b9fc041a82221b357856472319
  export interface FeedThread {
    task: GroupTask;
 diff --git a/src/components/skill-burger/BurgerPill.tsx b/src/components/skill-burger/BurgerPill.tsx
-index e21672a80f80acfb8ff5e6c191317a2c8a66f6f5..5743eab93ecd8a9d6305dce04694bbafb101ec00 100644
+index e21672a..5743eab 100644
 --- a/src/components/skill-burger/BurgerPill.tsx
 +++ b/src/components/skill-burger/BurgerPill.tsx
 @@ -64,12 +64,15 @@ export function BurgerPill({ marks, label, tone = "normal", open, controls, togg
@@ -6347,7 +7120,7 @@ index e21672a80f80acfb8ff5e6c191317a2c8a66f6f5..5743eab93ecd8a9d6305dce04694bbaf
      <div
 diff --git a/src/components/thread-tab-groups.test.ts b/src/components/thread-tab-groups.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..5ab68e04693e903f9bbf85432bbf75d73381deab
+index 0000000..5ab68e0
 --- /dev/null
 +++ b/src/components/thread-tab-groups.test.ts
 @@ -0,0 +1,98 @@
@@ -6451,7 +7224,7 @@ index 0000000000000000000000000000000000000000..5ab68e04693e903f9bbf85432bbf75d7
 +});
 diff --git a/src/components/thread-tab-groups.ts b/src/components/thread-tab-groups.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..7612221cf9b3fa2ccf14b9ebf1a42db1a51d5278
+index 0000000..7612221
 --- /dev/null
 +++ b/src/components/thread-tab-groups.ts
 @@ -0,0 +1,638 @@
@@ -7094,7 +7867,7 @@ index 0000000000000000000000000000000000000000..7612221cf9b3fa2ccf14b9ebf1a42db1
 +  return flat[at + 1] ?? flat[at - 1];
 +}
 diff --git a/src/components/thread-tab-motion.ts b/src/components/thread-tab-motion.ts
-index 289b3c86ec82fa158a108c64ec714b5900dbd23f..2f491971d5a40e3a51b2f3a4040a5726725ae912 100644
+index 289b3c8..2f49197 100644
 --- a/src/components/thread-tab-motion.ts
 +++ b/src/components/thread-tab-motion.ts
 @@ -77,7 +77,7 @@ export type IndicatorBox = { left: number; width: number };
@@ -7121,7 +7894,7 @@ index 289b3c86ec82fa158a108c64ec714b5900dbd23f..2f491971d5a40e3a51b2f3a4040a5726
    return { box, glide: placed.current && !reducedMotion() };
  }
 diff --git a/src/hooks/use-read-shown-chat.ts b/src/hooks/use-read-shown-chat.ts
-index 4702a36e692ce445ee6952e02906850974a0bb86..c3d7c9d012198af54716f9bd599b5ec5825f1242 100644
+index 4702a36..c3d7c9d 100644
 --- a/src/hooks/use-read-shown-chat.ts
 +++ b/src/hooks/use-read-shown-chat.ts
 @@ -1,21 +1,24 @@
@@ -7157,7 +7930,7 @@ index 4702a36e692ce445ee6952e02906850974a0bb86..c3d7c9d012198af54716f9bd599b5ec5
 +  }, []);
  }
 diff --git a/src/hooks/use-usage-snapshot.ts b/src/hooks/use-usage-snapshot.ts
-index aa70ca518a1fe683386227a128a31919102dc4b5..c25a04e99f1b89b6e4d24910623aeb32d6c40ed0 100644
+index aa70ca5..c25a04e 100644
 --- a/src/hooks/use-usage-snapshot.ts
 +++ b/src/hooks/use-usage-snapshot.ts
 @@ -3,7 +3,9 @@ import { preloadConnectedApps } from "@/lib/connected-apps";
@@ -7199,7 +7972,7 @@ index aa70ca518a1fe683386227a128a31919102dc4b5..c25a04e99f1b89b6e4d24910623aeb32
      const timer = setInterval(check, SNAPSHOT_CHECK_MS);
      return () => clearInterval(timer);
 diff --git a/src/lib/app-load.ts b/src/lib/app-load.ts
-index 7fd50bbda392ea71c3d0f3b2cfc74aba9c49a4df..4e9c9c39ca087eff6b92d772b7c117f6a3d837a6 100644
+index 7fd50bb..4e9c9c3 100644
 --- a/src/lib/app-load.ts
 +++ b/src/lib/app-load.ts
 @@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
@@ -7225,7 +7998,7 @@ index 7fd50bbda392ea71c3d0f3b2cfc74aba9c49a4df..4e9c9c39ca087eff6b92d772b7c117f6
      if (waiting !== null || sent.current.ready) return;
      sent.current.ready = true;
 diff --git a/src/lib/drafts.ts b/src/lib/drafts.ts
-index 0da105fbe18317bf3ead0f0b4b0a3cf2e0412859..960ed6555ace91544277a4585e807f5f027a0e8e 100644
+index 0da105f..960ed65 100644
 --- a/src/lib/drafts.ts
 +++ b/src/lib/drafts.ts
 @@ -1,6 +1,12 @@
@@ -7372,7 +8145,7 @@ index 0da105fbe18317bf3ead0f0b4b0a3cf2e0412859..960ed6555ace91544277a4585e807f5f
    const store = getStore();
    const current = getDraft(store, id);
 diff --git a/src/lib/last-conversation.ts b/src/lib/last-conversation.ts
-index 0686fd93ccac327a293ccf039d0b77eb504b3c57..0c993cf5690a660bd147ccc5b8970aa3ece8652c 100644
+index 0686fd9..0c993cf 100644
 --- a/src/lib/last-conversation.ts
 +++ b/src/lib/last-conversation.ts
 @@ -1,8 +1,10 @@
@@ -7397,7 +8170,7 @@ index 0686fd93ccac327a293ccf039d0b77eb504b3c57..0c993cf5690a660bd147ccc5b8970aa3
    }
  }
 diff --git a/src/lib/room-feed.test.ts b/src/lib/room-feed.test.ts
-index 25b79e97926740a5edbf1e9b09cfefff75c42eb3..b2d2ec9a1ef9c4f786eabca1f8ae81eb6c6bd554 100644
+index 25b79e9..b2d2ec9 100644
 --- a/src/lib/room-feed.test.ts
 +++ b/src/lib/room-feed.test.ts
 @@ -25,39 +25,35 @@ describe("the room feed switch", () => {
@@ -7470,7 +8243,7 @@ index 25b79e97926740a5edbf1e9b09cfefff75c42eb3..b2d2ec9a1ef9c4f786eabca1f8ae81eb
  });
  
 diff --git a/src/lib/room-feed.ts b/src/lib/room-feed.ts
-index bacc4636d3e7a1a79d0920d9b13460fede6c6d7c..b1af478acaa7b251261cfa6a5145da627fe15605 100644
+index bacc463..b1af478 100644
 --- a/src/lib/room-feed.ts
 +++ b/src/lib/room-feed.ts
 @@ -10,8 +10,8 @@ const wideWindow = () => typeof window === "undefined" || typeof window.matchMed
@@ -7543,7 +8316,7 @@ index bacc4636d3e7a1a79d0920d9b13460fede6c6d7c..b1af478acaa7b251261cfa6a5145da62
  /** A feed room's line in the sidebar: the title of its thread that moved last, since its current thread need not be. */
 diff --git a/src/lib/room-home.ts b/src/lib/room-home.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..d6d46f0b9f849a57a572fc21f7be15e449c56d29
+index 0000000..d6d46f0
 --- /dev/null
 +++ b/src/lib/room-home.ts
 @@ -0,0 +1,61 @@
@@ -7610,7 +8383,7 @@ index 0000000000000000000000000000000000000000..d6d46f0b9f849a57a572fc21f7be15e4
 +}
 diff --git a/src/lib/runtime-scheduler.test.ts b/src/lib/runtime-scheduler.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..afcdfadc9996771e8f6d605a0b28568821cbd77a
+index 0000000..afcdfad
 --- /dev/null
 +++ b/src/lib/runtime-scheduler.test.ts
 @@ -0,0 +1,257 @@
@@ -7873,7 +8646,7 @@ index 0000000000000000000000000000000000000000..afcdfadc9996771e8f6d605a0b285688
 +});
 diff --git a/src/lib/runtime-scheduler.ts b/src/lib/runtime-scheduler.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..a9315165d9393011b82f6f8c7be715e3f3b9f50c
+index 0000000..a931516
 --- /dev/null
 +++ b/src/lib/runtime-scheduler.ts
 @@ -0,0 +1,443 @@
@@ -8322,7 +9095,7 @@ index 0000000000000000000000000000000000000000..a9315165d9393011b82f6f8c7be715e3
 +}
 diff --git a/src/lib/window-peers.test.ts b/src/lib/window-peers.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..8620bc063cf220b519b9aac6961e1c36d35a4b76
+index 0000000..8620bc0
 --- /dev/null
 +++ b/src/lib/window-peers.test.ts
 @@ -0,0 +1,115 @@
@@ -8443,7 +9216,7 @@ index 0000000000000000000000000000000000000000..8620bc063cf220b519b9aac6961e1c36
 +});
 diff --git a/src/lib/window-peers.ts b/src/lib/window-peers.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..2e11dc8a2f5a335b394b1a076a0c136314eeb701
+index 0000000..2e11dc8
 --- /dev/null
 +++ b/src/lib/window-peers.ts
 @@ -0,0 +1,384 @@
@@ -8832,7 +9605,7 @@ index 0000000000000000000000000000000000000000..2e11dc8a2f5a335b394b1a076a0c1363
 +  snapshot = null;
 +}
 diff --git a/src/state/fork-panel.test.ts b/src/state/fork-panel.test.ts
-index 83ad6591c3539103f03a52c8d2524d6fcd55bb94..73b75a719a1f8ba0759c75e1f35f51276ceec639 100644
+index 83ad659..73b75a7 100644
 --- a/src/state/fork-panel.test.ts
 +++ b/src/state/fork-panel.test.ts
 @@ -70,3 +70,72 @@ it("prefers a live patch over an older fetched copy while loading", () => {
@@ -8909,7 +9682,7 @@ index 83ad6591c3539103f03a52c8d2524d6fcd55bb94..73b75a719a1f8ba0759c75e1f35f5127
 +  expect(edited.forkPanel?.messages.at(-1)).toMatchObject({ id: "optimistic-edit-1", text: "Edited" });
 +});
 diff --git a/src/state/fork-panel.ts b/src/state/fork-panel.ts
-index 2c69fe57e8af2ef68f265b4626831b64877a1eee..d51f32516b72fb1a70734eb8d4d1aa2ce46218a5 100644
+index 2c69fe5..d51f325 100644
 --- a/src/state/fork-panel.ts
 +++ b/src/state/fork-panel.ts
 @@ -1,14 +1,19 @@
@@ -9061,7 +9834,7 @@ index 2c69fe57e8af2ef68f265b4626831b64877a1eee..d51f32516b72fb1a70734eb8d4d1aa2c
      showError(error);
 diff --git a/src/state/store-slices.test.ts b/src/state/store-slices.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..1e3359e504d516aebab8b79f4b8bbb69a61d3cbe
+index 0000000..1e3359e
 --- /dev/null
 +++ b/src/state/store-slices.test.ts
 @@ -0,0 +1,462 @@
@@ -9529,15 +10302,42 @@ index 0000000000000000000000000000000000000000..1e3359e504d516aebab8b79f4b8bbb69
 +});
 diff --git a/src/state/store-slices.ts b/src/state/store-slices.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..4fe0452730c9f26cb517e60bbcfe0385535aa9f2
+index 0000000..7d4da35
 --- /dev/null
 +++ b/src/state/store-slices.ts
-@@ -0,0 +1,546 @@
+@@ -0,0 +1,705 @@
++import { useMemo } from "react";
 +import { botUnreadCount } from "@/lib/bot-unread";
++import { botChannel, groupChannel, type StoreChannel } from "./app-store";
 +import { inboxVersion } from "./inbox";
 +import type { AppState, Bot, BotProject, Group, GroupTask, ModelSelection, Task } from "./store";
-+import { sameFields, sameItems, useStoreSelector } from "./store-select";
++import { sameFields, sameItems, useStoreActions, useStoreChannelSelector } from "./store-select";
 +import { needsYouVersion } from "./team-people";
++
++const SHELL_LAYOUT_CHANNELS: readonly StoreChannel[] = ["chrome", "config", "instances"];
++const ACTIVE_OWNER_KEY_CHANNELS: readonly StoreChannel[] = ["selection", "bots:structure", "groups:structure"];
++const FORK_OWNER_KEY_CHANNELS: readonly StoreChannel[] = ["fork"];
++const UNREAD_SUMMARY_CHANNELS: readonly StoreChannel[] = ["bots:meta", "groups:meta"];
++const NEEDS_YOU_CHANNELS: readonly StoreChannel[] = ["bots:meta", "groups:meta", "notifications"];
++const SIDEBAR_CHROME_CHANNELS: readonly StoreChannel[] = ["chrome", "config", "instances", "routines", "pendingQueued"];
++
++/** Shares one O(N) projection/equality pass across all subscribers on the same store (e.g. split-pane dual HeaderThreadTabs). */
++function createSharedSliceReader<Raw extends object, Out>(
++  extract: (s: AppState) => Raw,
++  project: (raw: Raw) => Out,
++  equal: (a: Out, b: Out) => boolean,
++) {
++  const cache = new WeakMap<object, { raw: Raw; value: Out }>();
++  return (scopeKey: object) => (s: AppState): Out => {
++    const raw = extract(s);
++    const hit = cache.get(scopeKey);
++    if (hit && hit.raw === raw) return hit.value;
++    const next = project(raw);
++    const value = hit && equal(hit.value, next) ? hit.value : next;
++    cache.set(scopeKey, { raw, value });
++    return value;
++  };
++}
 +
 +export interface ShellLayoutSlice {
 +  hydrated: AppState["hydrated"];
@@ -9591,9 +10391,9 @@ index 0000000000000000000000000000000000000000..4fe0452730c9f26cb517e60bbcfe0385
 +  };
 +}
 +
-+/** Layout, navigation, panel switches and shell-level config; never re-renders on bot messages or updatedAt churn. */
++/** Layout, navigation, panel switches and shell-level config; never re-renders or runs selectors on bot/group churn. */
 +export function useShellLayout(): ShellLayoutSlice {
-+  return useStoreSelector(selectShellLayout, sameFields);
++  return useStoreChannelSelector(SHELL_LAYOUT_CHANNELS, selectShellLayout, sameFields);
 +}
 +
 +export interface ActiveOwnerSlice {
@@ -9610,9 +10410,21 @@ index 0000000000000000000000000000000000000000..4fe0452730c9f26cb517e60bbcfe0385
 +  return bot ? { bot, group: undefined } : EMPTY_OWNER;
 +}
 +
-+/** Subscribes only to the currently selected bot or group; updates to other bots keep the exact reference. */
++function selectActiveOwnerChannel(s: AppState): StoreChannel | "" {
++  const group = s.groups.find((candidate) => candidate.id === s.selectedId);
++  if (group) return groupChannel(group.id);
++  const bot = s.bots.find((candidate) => candidate.id === s.selectedId) ?? s.bots[0];
++  return bot ? botChannel(bot.id) : "";
++}
++
++/** Subscribes strictly to the currently selected bot or group entity key; 0 selector runs while other bots churn. */
 +export function useActiveOwner(): ActiveOwnerSlice {
-+  return useStoreSelector(selectActiveOwner, sameFields);
++  const targetChannel = useStoreChannelSelector(ACTIVE_OWNER_KEY_CHANNELS, selectActiveOwnerChannel);
++  const channels = useMemo<readonly StoreChannel[]>(
++    () => (targetChannel ? ["selection", "bots:structure", "groups:structure", targetChannel] : ACTIVE_OWNER_KEY_CHANNELS),
++    [targetChannel],
++  );
++  return useStoreChannelSelector(channels, selectActiveOwner, sameFields);
 +}
 +
 +export function selectForkPanelOwner(s: AppState): ActiveOwnerSlice {
@@ -9626,9 +10438,20 @@ index 0000000000000000000000000000000000000000..4fe0452730c9f26cb517e60bbcfe0385
 +  return bot ? { bot, group: undefined } : EMPTY_OWNER;
 +}
 +
-+/** Subscribes only to the split right-pane owner when a fork/split panel is open. */
++function selectForkPanelOwnerChannel(s: AppState): StoreChannel | "" {
++  const fork = s.forkPanel;
++  if (!fork) return "";
++  return fork.kind === "group" ? groupChannel(fork.ownerId) : botChannel(fork.ownerId);
++}
++
++/** Subscribes strictly to the split right-pane owner entity key (or only `"fork"` while closed). */
 +export function useForkPanelOwner(): ActiveOwnerSlice {
-+  return useStoreSelector(selectForkPanelOwner, sameFields);
++  const targetChannel = useStoreChannelSelector(FORK_OWNER_KEY_CHANNELS, selectForkPanelOwnerChannel);
++  const channels = useMemo<readonly StoreChannel[]>(
++    () => (targetChannel ? ["fork", targetChannel] : FORK_OWNER_KEY_CHANNELS),
++    [targetChannel],
++  );
++  return useStoreChannelSelector(channels, selectForkPanelOwner, sameFields);
 +}
 +
 +export function selectUnreadSummary(s: AppState): number {
@@ -9642,27 +10465,27 @@ index 0000000000000000000000000000000000000000..4fe0452730c9f26cb517e60bbcfe0385
 +  return total;
 +}
 +
-+/** Total unread badge count across visible bots and rooms; 0 re-renders while the integer stays unchanged. */
++/** Total unread badge count across visible bots and rooms; 0 selector runs during streaming/chrome/routine churn. */
 +export function useUnreadSummary(): number {
-+  return useStoreSelector(selectUnreadSummary);
++  return useStoreChannelSelector(UNREAD_SUMMARY_CHANNELS, selectUnreadSummary);
 +}
 +
 +export function selectNeedsYouVersion(s: AppState): string {
 +  return needsYouVersion(s.bots, s.groups, s.notifications);
 +}
 +
-+/** Version token for Team "Needs you" sync; 0 re-renders while the derived string stays unchanged. */
++/** Version token for Team "Needs you" sync; 0 selector runs during streaming/chrome/routine churn. */
 +export function useNeedsYouVersion(): string {
-+  return useStoreSelector(selectNeedsYouVersion);
++  return useStoreChannelSelector(NEEDS_YOU_CHANNELS, selectNeedsYouVersion);
 +}
 +
 +export function selectInboxVersion(s: AppState): string | null {
 +  return inboxVersion(s.bots);
 +}
 +
-+/** Version token for Inbox sync; 0 re-renders while the inbox task metadata stays unchanged. */
++/** Version token for Inbox sync; 0 selector runs during streaming/groups/chrome churn. */
 +export function useInboxVersion(): string | null {
-+  return useStoreSelector(selectInboxVersion);
++  return useStoreChannelSelector("bots:meta", selectInboxVersion);
 +}
 +
 +function sameShallowObject(a: unknown, b: unknown): boolean {
@@ -9783,9 +10606,17 @@ index 0000000000000000000000000000000000000000..4fe0452730c9f26cb517e60bbcfe0385
 +  return a.length === b.length && a.every((item, index) => sameBotMeta(item, b[index]!));
 +}
 +
-+/** Stable metadata projection for bots; ignores message bodies and unrelated per-bot details. */
++const readSharedBotMetaList = createSharedSliceReader(
++  (s) => s.bots,
++  (bots) => selectBotMetaList({ bots } as AppState),
++  sameBotMetaList,
++);
++
++/** Stable metadata projection for bots; subscribes only to `bots:meta` and shares one scan across subscribers. */
 +export function useBotMetaList(): readonly BotMeta[] {
-+  return useStoreSelector(selectBotMetaList, sameBotMetaList);
++  const scope = useStoreActions();
++  const read = useMemo(() => readSharedBotMetaList(scope), [scope]);
++  return useStoreChannelSelector("bots:meta", read);
 +}
 +
 +export interface GroupMeta {
@@ -9849,9 +10680,17 @@ index 0000000000000000000000000000000000000000..4fe0452730c9f26cb517e60bbcfe0385
 +  return a.length === b.length && a.every((item, index) => sameGroupMeta(item, b[index]!));
 +}
 +
-+/** Stable metadata projection for rooms/group chats; ignores message bodies and transcript churn. */
++const readSharedGroupMetaList = createSharedSliceReader(
++  (s) => s.groups,
++  (groups) => selectGroupMetaList({ groups } as AppState),
++  sameGroupMetaList,
++);
++
++/** Stable metadata projection for rooms/group chats; subscribes only to `groups:meta` and shares one scan across subscribers. */
 +export function useGroupMetaList(): readonly GroupMeta[] {
-+  return useStoreSelector(selectGroupMetaList, sameGroupMetaList);
++  const scope = useStoreActions();
++  const read = useMemo(() => readSharedGroupMetaList(scope), [scope]);
++  return useStoreChannelSelector("groups:meta", read);
 +}
 +
 +function sameSidebarProject(a: BotProject, b: BotProject): boolean {
@@ -9950,9 +10789,17 @@ index 0000000000000000000000000000000000000000..4fe0452730c9f26cb517e60bbcfe0385
 +  return a.length === b.length && a.every((bot, index) => sameSidebarBot(bot, b[index]!));
 +}
 +
-+/** Sidebar-scoped bot list: only updates when sidebar metadata/order changes, shielding Sidebar from message body churn. */
++const readSharedSidebarBots = createSharedSliceReader(
++  (s) => s.bots,
++  (bots) => bots,
++  sameSidebarBotList,
++);
++
++/** Sidebar-scoped bot list: subscribes only to `bots:meta`, shielding Sidebar from message body & chrome churn. */
 +export function useSidebarBots(): Bot[] {
-+  return useStoreSelector((s) => s.bots, sameSidebarBotList);
++  const scope = useStoreActions();
++  const read = useMemo(() => readSharedSidebarBots(scope), [scope]);
++  return useStoreChannelSelector("bots:meta", read);
 +}
 +
 +function sameSidebarGroupTask(a: GroupTask, b: GroupTask): boolean {
@@ -10000,9 +10847,93 @@ index 0000000000000000000000000000000000000000..4fe0452730c9f26cb517e60bbcfe0385
 +  return a.length === b.length && a.every((group, index) => sameSidebarGroup(group, b[index]!));
 +}
 +
-+/** Sidebar-scoped group list: only updates when group metadata/order changes, shielding Sidebar from message body churn. */
++const readSharedSidebarGroups = createSharedSliceReader(
++  (s) => s.groups,
++  (groups) => groups,
++  sameSidebarGroupList,
++);
++
++/** Sidebar-scoped group list: subscribes only to `groups:meta`, shielding Sidebar from message body & bot churn. */
 +export function useSidebarGroups(): Group[] {
-+  return useStoreSelector((s) => s.groups, sameSidebarGroupList);
++  const scope = useStoreActions();
++  const read = useMemo(() => readSharedSidebarGroups(scope), [scope]);
++  return useStoreChannelSelector("groups:meta", read);
++}
++
++/** Structural tab-bar equality for bots (shared across left/right split-pane HeaderThreadTabs instances). */
++export function sameTabBarBots(a: readonly Bot[], b: readonly Bot[]): boolean {
++  if (a === b) return true;
++  if (a.length !== b.length) return false;
++  for (let i = 0; i < a.length; i += 1) {
++    const x = a[i]!;
++    const y = b[i]!;
++    if (x === y) continue;
++    if (
++      x.id !== y.id ||
++      x.name !== y.name ||
++      x.hidden !== y.hidden ||
++      x.busy !== y.busy ||
++      x.activity !== y.activity ||
++      x.unread !== y.unread ||
++      x.threadId !== y.threadId ||
++      x.mainThreadId !== y.mainThreadId ||
++      x.switchingTo !== y.switchingTo ||
++      x.yourAccess !== y.yourAccess ||
++      x.color !== y.color ||
++      x.avatarUrl !== y.avatarUrl ||
++      x.tasks !== y.tasks
++    ) return false;
++  }
++  return true;
++}
++
++/** Structural tab-bar equality for groups (shared across left/right split-pane HeaderThreadTabs instances). */
++export function sameTabBarGroups(a: readonly Group[], b: readonly Group[]): boolean {
++  if (a === b) return true;
++  if (a.length !== b.length) return false;
++  for (let i = 0; i < a.length; i += 1) {
++    const x = a[i]!;
++    const y = b[i]!;
++    if (x === y) continue;
++    if (
++      x.id !== y.id ||
++      x.name !== y.name ||
++      x.dm !== y.dm ||
++      x.working !== y.working ||
++      x.busyBotId !== y.busyBotId ||
++      x.unread !== y.unread ||
++      x.threadId !== y.threadId ||
++      x.tasks !== y.tasks ||
++      x.memberIds !== y.memberIds
++    ) return false;
++  }
++  return true;
++}
++
++const readSharedTabBarBots = createSharedSliceReader(
++  (s) => s.bots,
++  (bots) => bots,
++  sameTabBarBots,
++);
++
++const readSharedTabBarGroups = createSharedSliceReader(
++  (s) => s.groups,
++  (groups) => groups,
++  sameTabBarGroups,
++);
++
++/** HeaderThreadTabs bot list: subscribes only to `bots:meta` and shares one scan across dual split-pane instances. */
++export function useTabBarBots(): Bot[] {
++  const scope = useStoreActions();
++  const read = useMemo(() => readSharedTabBarBots(scope), [scope]);
++  return useStoreChannelSelector("bots:meta", read);
++}
++
++/** HeaderThreadTabs group list: subscribes only to `groups:meta` and shares one scan across dual split-pane instances. */
++export function useTabBarGroups(): Group[] {
++  const scope = useStoreActions();
++  const read = useMemo(() => readSharedTabBarGroups(scope), [scope]);
++  return useStoreChannelSelector("groups:meta", read);
 +}
 +
 +export interface SidebarChromeSlice {
@@ -10020,6 +10951,7 @@ index 0000000000000000000000000000000000000000..4fe0452730c9f26cb517e60bbcfe0385
 +  liveCall: AppState["liveCall"];
 +  cloudHowTo: AppState["cloudHowTo"];
 +  routineRuns: AppState["routineRuns"];
++  /** Kept as `null` for backward compatibility with legacy BotRowProps; live motion is subscribed at avatar leaves via `useMascotMotion`. */
 +  mascotMotion: AppState["mascotMotion"];
 +}
 +
@@ -10039,13 +10971,13 @@ index 0000000000000000000000000000000000000000..4fe0452730c9f26cb517e60bbcfe0385
 +    liveCall: s.liveCall,
 +    cloudHowTo: s.cloudHowTo,
 +    routineRuns: s.routineRuns,
-+    mascotMotion: s.activeView === "chat" && s.mascotMotion?.botId === s.selectedId ? s.mascotMotion : null,
++    mascotMotion: null,
 +  };
 +}
 +
-+/** Non-list sidebar state slice; decouples chrome state from bot/group array churn. */
++/** Non-list sidebar state slice; decouples chrome state from bot/group array churn and mascot motion. */
 +export function useSidebarChrome(): SidebarChromeSlice {
-+  return useStoreSelector(selectSidebarChrome, sameFields);
++  return useStoreChannelSelector(SIDEBAR_CHROME_CHANNELS, selectSidebarChrome, sameFields);
 +}
 +
 +function lastUserMessageId(bot: Bot): string | undefined {
@@ -10075,7 +11007,7 @@ index 0000000000000000000000000000000000000000..4fe0452730c9f26cb517e60bbcfe0385
 +  return a.length === b.length && a.every((bot, index) => sameAiSwitchBot(bot, b[index]!));
 +}
 +
-+/** Slice for `useAiSwitchKeeper`: ignores assistant/tool message streaming while busy state stays unchanged. */
++/** Slice for `useAiSwitchKeeper`: subscribes only to `bots` and ignores assistant/tool streaming while busy stays unchanged. */
 +export function useAiSwitchBots(): readonly Bot[] {
-+  return useStoreSelector((s) => s.bots, sameAiSwitchBots);
++  return useStoreChannelSelector("bots", (s) => s.bots, sameAiSwitchBots);
 +}

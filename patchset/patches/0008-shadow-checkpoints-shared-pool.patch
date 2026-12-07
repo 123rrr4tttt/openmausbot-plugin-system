@@ -1,20 +1,3 @@
-From 1e4c476319c9e778f500d2944f76387ad03fb37e Mon Sep 17 00:00:00 2001
-From: OpenMausBot Patchset Builder <patchset-builder@local>
-Date: Mon, 30 Nov 2026 01:31:45 +0800
-Subject: [PATCH] =?UTF-8?q?TOPIC-08:=20=E5=BD=B1=E5=AD=90=20Git=20?=
- =?UTF-8?q?=E5=85=B1=E4=BA=AB=E5=AF=B9=E8=B1=A1=E6=B1=A0=E3=80=81=E6=B1=A0?=
- =?UTF-8?q?=E7=BA=A7=E6=97=A0=E6=8D=9F=E8=B7=A8=E5=8C=85=20repack=20?=
- =?UTF-8?q?=E4=B8=8E=E5=A4=9A=E4=BB=93=E4=BC=9E=E6=A0=B9=E6=8B=92=E6=AD=A2?=
-MIME-Version: 1.0
-Content-Type: text/plain; charset=UTF-8
-Content-Transfer-Encoding: 8bit
-
----
- server/checkpoints-pool.test.ts | 214 ++++++++++++
- server/checkpoints.ts           | 573 ++++++++++++++++++++++++++++++--
- 2 files changed, 760 insertions(+), 27 deletions(-)
- create mode 100644 server/checkpoints-pool.test.ts
-
 diff --git a/server/checkpoints-pool.test.ts b/server/checkpoints-pool.test.ts
 new file mode 100644
 index 0000000..6fe467c
@@ -948,6 +931,3 @@ index 158ca9b..733ea9d 100644
    try {
      yieldCollection(shadow);
      const env = gitEnv(shadow, worktree);
--- 
-2.50.1 (Apple Git-155)
-

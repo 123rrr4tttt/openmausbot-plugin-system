@@ -1,5 +1,55 @@
+diff --git a/src/components/CarvedAvatar.tsx b/src/components/CarvedAvatar.tsx
+index 4513a61..6615239 100644
+--- a/src/components/CarvedAvatar.tsx
++++ b/src/components/CarvedAvatar.tsx
+@@ -12,7 +12,7 @@ import { MAUS_COLORS, type MausColor, type MausMotion, type MausState } from "@/
+ import { avatarMarks, type AvatarKind } from "@/lib/avatar-marks";
+ import { CARVED_BODIES, type CarvedBody, type CarvedBodyId } from "../../shared/carved-bodies";
+ import type { CursorAvatarHandle } from "./CursorAvatar";
+-import { mascotClock, put, usePrefersReducedMotion, type MascotTicket } from "./mascot-clock";
++import { isWindowActive, mascotClock, put, usePrefersReducedMotion, useWindowActive, type MascotTicket } from "./mascot-clock";
+ import { ACTIVE_STATES, HOVER_BLINK_MS, blinkOpenness, frameFloorMs, nextFrameAt } from "./mascot-motion";
+ import { mascotFaceInk, type MascotFaceColor } from "../../shared/bot-avatar";
+ 
+@@ -166,6 +166,7 @@ function CarvedAvatarComponent(
+   const faceInk = mascotFaceInk(faceColor);
+   const uid = useId().replace(/:/g, "");
+   const reduced = usePrefersReducedMotion();
++  const windowActive = useWindowActive();
+   const live = !reduced && (animated ?? ACTIVE_STATES.has(state));
+   const group = useRef<SVGGElement>(null);
+   const eyes = [useRef<SVGRectElement>(null), useRef<SVGRectElement>(null)] as const;
+@@ -227,6 +228,7 @@ function CarvedAvatarComponent(
+     let blinkAt = last + 1500 + Math.random() * 3500;
+     let target: [number, number] = [0, 0];
+     const step = (now: number) => {
++      if (!isWindowActive()) return Infinity;
+       const dt = Math.min(0.05, (now - last) / 1000);
+       last = now;
+       const mood = moodFor(props.current.state);
+@@ -263,7 +265,8 @@ function CarvedAvatarComponent(
+       paint(p);
+       const settled = open === null && (Object.keys(want) as Array<keyof CarvedPose>).every((key) => Math.abs(want[key] - p[key]) < 0.003);
+       if (!engaged && settled) return now < cue.current.startleUntil ? cue.current.startleUntil : Infinity;
+-      return nextFrameAt(now, frameFloorMs(size, cue.current.hovered));
++      const floor = cue.current.hovered ? frameFloorMs(size, true) : Math.max(frameFloorMs(size, false), 100);
++      return nextFrameAt(now, floor);
+     };
+     const added = mascotClock().add(step, group.current?.ownerSVGElement);
+     ticket.current = added;
+@@ -274,8 +277,8 @@ function CarvedAvatarComponent(
+   }, [body, reduced, size]);
+ 
+   useEffect(() => {
+-    ticket.current?.wake();
+-  }, [state, live, gaze?.x, gaze?.y]);
++    if (windowActive) ticket.current?.wake();
++  }, [state, live, gaze?.x, gaze?.y, windowActive]);
+ 
+   const onPointerMove = (event: ReactPointerEvent<HTMLSpanElement>) => {
+     if (!cue.current.hovered) return;
 diff --git a/src/components/ChatMarkdown.test.ts b/src/components/ChatMarkdown.test.ts
-index cdb2f146c30118f58cf1f00356c4a861e50c3e35..56bcc79ef627bc58644d71a125153fd53785100e 100644
+index cdb2f14..56bcc79 100644
 --- a/src/components/ChatMarkdown.test.ts
 +++ b/src/components/ChatMarkdown.test.ts
 @@ -11,6 +11,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -110,7 +160,7 @@ index cdb2f146c30118f58cf1f00356c4a861e50c3e35..56bcc79ef627bc58644d71a125153fd5
      "R$ 120.\n\n![receipt](/workspace/receipt.png)",
      "Pay $5.\n\n![receipt][image]\n\n[image]: /workspace/receipt.png",
 diff --git a/src/components/ChatMarkdown.tsx b/src/components/ChatMarkdown.tsx
-index 8274b346caf327e52c3897951b93b2a29468cf36..7ea7fb36f0ede7fc15f5a6af85463909e78eecb4 100644
+index 8274b34..7ea7fb3 100644
 --- a/src/components/ChatMarkdown.tsx
 +++ b/src/components/ChatMarkdown.tsx
 @@ -1,16 +1,28 @@
@@ -935,7 +985,7 @@ index 8274b346caf327e52c3897951b93b2a29468cf36..7ea7fb36f0ede7fc15f5a6af85463909
    && previous.everyone === next.everyone && sameMentionPerson(previous.mentionPerson, next.mentionPerson)
    && previous.message?.threadId === next.message?.threadId
 diff --git a/src/components/CodeBlock.tsx b/src/components/CodeBlock.tsx
-index 60ac6bef8de30b5677c32aa64b6e13a0ad54ed3a..c4a5ed2f232713d5a7f4942dba34b37dd8668282 100644
+index 60ac6be..c4a5ed2 100644
 --- a/src/components/CodeBlock.tsx
 +++ b/src/components/CodeBlock.tsx
 @@ -1,5 +1,5 @@
@@ -1137,7 +1187,7 @@ index 60ac6bef8de30b5677c32aa64b6e13a0ad54ed3a..c4a5ed2f232713d5a7f4942dba34b37d
 -}
 +});
 diff --git a/src/components/HtmlFilePreview.tsx b/src/components/HtmlFilePreview.tsx
-index d9cefd40f5c81aafbb44b1b9b62501a517e2e58c..02195e430d75f0ad8e48a131eac6035a27892df3 100644
+index d9cefd4..02195e4 100644
 --- a/src/components/HtmlFilePreview.tsx
 +++ b/src/components/HtmlFilePreview.tsx
 @@ -8,6 +8,8 @@ import { cn } from "@/lib/cn";
@@ -1178,7 +1228,7 @@ index d9cefd40f5c81aafbb44b1b9b62501a517e2e58c..02195e430d75f0ad8e48a131eac6035a
      : isHtmlFile(name) || isHtmlFile(path) ? "html"
        : isMarkdownFile(name) || isMarkdownFile(path) ? "markdown" : null;
 diff --git a/src/components/TableFilePreview.tsx b/src/components/TableFilePreview.tsx
-index ea34cb6027a3ced1d5ea1928db3207251ad1720f..72e6d433fc2f16ef6877649a17d9ae4f585ad1a9 100644
+index ea34cb6..72e6d43 100644
 --- a/src/components/TableFilePreview.tsx
 +++ b/src/components/TableFilePreview.tsx
 @@ -5,6 +5,8 @@ import { OutsideWorkspacePreview, refusedAsOutsideWorkspace } from "./OutsideWor
@@ -1212,9 +1262,169 @@ index ea34cb6027a3ced1d5ea1928db3207251ad1720f..72e6d433fc2f16ef6877649a17d9ae4f
    </>;
  }
  
+diff --git a/src/components/t1-compositor-perf.test.ts b/src/components/t1-compositor-perf.test.ts
+new file mode 100644
+index 0000000..277735b
+--- /dev/null
++++ b/src/components/t1-compositor-perf.test.ts
+@@ -0,0 +1,154 @@
++// @vitest-environment happy-dom
++import { readFileSync } from "node:fs";
++import { act, createElement } from "react";
++import { createRoot } from "react-dom/client";
++import { afterEach, describe, expect, it } from "vitest";
++
++import { createMascotClock, subscribeWindowActivity, type ClockEnvironment } from "./mascot-clock";
++import { FULL_FRAME_MS } from "./mascot-motion";
++import { TurnPresence } from "./TurnPresence";
++
++(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
++
++function fakeClockEnv() {
++  let now = 0;
++  let nextHandle = 1;
++  const frames = new Map<number, (now: number) => void>();
++  const timers = new Map<number, { at: number; run: () => void }>();
++  let hidden = false;
++  const visibilityListeners: Array<() => void> = [];
++  const scrollListeners: Array<(scrolling: boolean) => void> = [];
++  const env: ClockEnvironment = {
++    now: () => now,
++    requestFrame(callback) {
++      const handle = nextHandle++;
++      frames.set(handle, callback);
++      return handle;
++    },
++    cancelFrame: (handle) => frames.delete(handle),
++    setTimer(run, ms) {
++      const handle = nextHandle++;
++      timers.set(handle, { at: now + ms, run });
++      return handle;
++    },
++    clearTimer: (handle) => timers.delete(handle as number),
++    watchVisibility: () => ({ observe() {}, unobserve() {} }),
++    documentHidden: () => hidden,
++    onDocumentVisibility: (listener) => visibilityListeners.push(listener),
++    onScrollState: (listener) => scrollListeners.push(listener),
++  };
++  return {
++    env,
++    pendingFrames: () => frames.size,
++    pendingTimers: () => timers.size,
++    advance(ms: number) {
++      const end = now + ms;
++      while (now < end) {
++        now = Math.min(end, now + FULL_FRAME_MS);
++        const due = [...frames.values()];
++        frames.clear();
++        for (const cb of due) cb(now);
++      }
++    },
++    setScrolling(value: boolean) {
++      for (const listener of scrollListeners) listener(value);
++    },
++    setHidden(value: boolean) {
++      hidden = value;
++      for (const listener of visibilityListeners) listener();
++    },
++  };
++}
++
++describe("T1 compositor & animation throttling", () => {
++  const css = readFileSync("src/styles.css", "utf8").replace(/\r\n/g, "\n");
++
++  afterEach(() => {
++    document.body.innerHTML = "";
++    window.dispatchEvent(new Event("focus"));
++  });
++
++  it("removes default backdrop-filter from .glass-bar::before and keeps [data-glass-blur='on'] opt-in", () => {
++    const baseRule = css.match(/(?:^|\n)\.glass-bar::before \{[^}]*\}/)?.[0] ?? "";
++    expect(baseRule).toContain("linear-gradient");
++    expect(baseRule).not.toContain("backdrop-filter");
++    expect(css).toContain('[data-glass-blur="on"]');
++  });
++
++  it("removes background-attachment: fixed and default backdrop-filter from Aurora skin", () => {
++    expect(css).not.toContain("background-attachment: fixed");
++    const auroraSection = css.slice(css.indexOf('@scope ([data-skin="aurora"]'));
++    const beforeOptIn = auroraSection.slice(0, auroraSection.indexOf('[data-glass-blur="on"]'));
++    expect(beforeOptIn).not.toMatch(/backdrop-filter:\s*blur/);
++    expect(auroraSection).toContain("position: fixed;");
++    expect(auroraSection).toContain("contain: strict;");
++  });
++
++  it("removes background-position keyframes from halloween-bat and pauses infinite animations when window inactive", () => {
++    const batKeyframes = css.match(/@keyframes halloween-bat \{[\s\S]*?\n\}/)?.[0] ?? "";
++    expect(batKeyframes).not.toContain("background-position");
++    expect(batKeyframes).toContain("transform: translate3d");
++    expect(css).toContain(':root[data-window-active="false"] .maus-motion--working .maus-character');
++    expect(css).toContain(':root[data-window-active="false"] .thinking-sheen > span');
++    expect(css).toContain("animation-play-state: paused !important;");
++  });
++
++  it("cancels pending frames immediately when the last mascot subscriber is removed", () => {
++    const fake = fakeClockEnv();
++    const clock = createMascotClock(fake.env);
++    const ticket = clock.add((now) => now + FULL_FRAME_MS);
++    expect(fake.pendingFrames()).toBe(1);
++    ticket.remove();
++    expect(fake.pendingFrames() + fake.pendingTimers()).toBe(0);
++  });
++
++  it("pauses rAF loop during active scroll and resumes when scroll settles", () => {
++    const fake = fakeClockEnv();
++    const clock = createMascotClock(fake.env);
++    let draws = 0;
++    clock.add((now) => {
++      draws++;
++      return now + FULL_FRAME_MS;
++    });
++    fake.advance(50);
++    const beforeScroll = draws;
++    expect(beforeScroll).toBeGreaterThan(0);
++
++    fake.setScrolling(true);
++    expect(fake.pendingFrames() + fake.pendingTimers()).toBe(0);
++    fake.advance(200);
++    expect(draws).toBe(beforeScroll);
++
++    fake.setScrolling(false);
++    fake.advance(50);
++    expect(draws).toBeGreaterThan(beforeScroll);
++  });
++
++  it("syncs data-window-active attribute and disables TurnPresence sheen on window blur", () => {
++    const unsub = subscribeWindowActivity(() => {});
++    const host = document.createElement("div");
++    document.body.append(host);
++    const root = createRoot(host);
++
++    act(() => {
++      root.render(createElement(TurnPresence, { avatar: null, visible: true, label: "Working", since: null }));
++    });
++    expect(document.documentElement.dataset.windowActive).toBe("true");
++    expect(host.querySelector(".thinking-sheen")).not.toBeNull();
++
++    act(() => {
++      window.dispatchEvent(new Event("blur"));
++    });
++    expect(document.documentElement.dataset.windowActive).toBe("false");
++    expect(host.querySelector(".thinking-sheen")).toBeNull();
++
++    act(() => {
++      window.dispatchEvent(new Event("focus"));
++    });
++    expect(document.documentElement.dataset.windowActive).toBe("true");
++    expect(host.querySelector(".thinking-sheen")).not.toBeNull();
++
++    act(() => root.unmount());
++    unsub();
++  });
++});
 diff --git a/src/lib/latex-markdown.ts b/src/lib/latex-markdown.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..1249232cfa6ac6d42d7833236627f03294fe13b0
+index 0000000..1249232
 --- /dev/null
 +++ b/src/lib/latex-markdown.ts
 @@ -0,0 +1,863 @@
@@ -2083,7 +2293,7 @@ index 0000000000000000000000000000000000000000..1249232cfa6ac6d42d7833236627f032
 +}
 diff --git a/src/lib/markdown-anchors.test.ts b/src/lib/markdown-anchors.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..0bcae840b989ead84d1b5e19aac8afa021dc530c
+index 0000000..0bcae84
 --- /dev/null
 +++ b/src/lib/markdown-anchors.test.ts
 @@ -0,0 +1,239 @@
@@ -2328,7 +2538,7 @@ index 0000000000000000000000000000000000000000..0bcae840b989ead84d1b5e19aac8afa0
 +});
 diff --git a/src/lib/markdown-anchors.ts b/src/lib/markdown-anchors.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..67e290835b7689ae4b0f65c524446f870d3be61f
+index 0000000..67e2908
 --- /dev/null
 +++ b/src/lib/markdown-anchors.ts
 @@ -0,0 +1,246 @@
@@ -2579,7 +2789,7 @@ index 0000000000000000000000000000000000000000..67e290835b7689ae4b0f65c524446f87
 +  return true;
 +}
 diff --git a/src/lib/markdown-render-cache.ts b/src/lib/markdown-render-cache.ts
-index 2c2a94807234a2dfb5bcdb4de01d66d0742d5039..0f604529c46cbbe7e88ec41ec08736e447be4edd 100644
+index 2c2a948..0f60452 100644
 --- a/src/lib/markdown-render-cache.ts
 +++ b/src/lib/markdown-render-cache.ts
 @@ -8,9 +8,13 @@ import type { ReactElement } from "react";
@@ -2632,7 +2842,7 @@ index 2c2a94807234a2dfb5bcdb4de01d66d0742d5039..0f604529c46cbbe7e88ec41ec08736e4
        entries.clear();
        held = 0;
 diff --git a/src/lib/markdown-stream-blocks.ts b/src/lib/markdown-stream-blocks.ts
-index 594ed52a311a7473cb5f4224021253360fde54a0..e024ca6361c2518ca94a58252c3f6440c2be2af4 100644
+index 594ed52..e024ca6 100644
 --- a/src/lib/markdown-stream-blocks.ts
 +++ b/src/lib/markdown-stream-blocks.ts
 @@ -11,9 +11,19 @@ const MATH_DELIMITER = /\$\$|\\[[\]()]/;
@@ -2657,7 +2867,7 @@ index 594ed52a311a7473cb5f4224021253360fde54a0..e024ca6361c2518ca94a58252c3f6440
  
  /** A line whose only math delimiters are `\(…\)` pairs that open and close on it. */
 diff --git a/src/styles.css b/src/styles.css
-index 81fdb7529454d0ed546301912133cf56b38d7178..1eacdbd55e74257eb6fe05fef50633a3a7e05be7 100644
+index 81fdb75..4aae680 100644
 --- a/src/styles.css
 +++ b/src/styles.css
 @@ -1328,6 +1328,18 @@
@@ -2679,7 +2889,41 @@ index 81fdb7529454d0ed546301912133cf56b38d7178..1eacdbd55e74257eb6fe05fef50633a3
  /* A card under its own bot's bubble (and a bubble under its card) sits 12px below it, not the 16px between senders. */
  [data-simple-rows] > [data-tuck] > :first-child {
    margin-top: -4px;
-@@ -2539,6 +2551,7 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
+@@ -2071,17 +2083,30 @@ body {
+   inset: 0;
+   z-index: -1;
+   pointer-events: none;
+-  background: color-mix(in srgb, var(--glass-tint, var(--color-panel)) 55%, transparent);
+-  -webkit-backdrop-filter: blur(24px) saturate(180%);
+-  backdrop-filter: blur(24px) saturate(180%);
++  background: linear-gradient(
++    to bottom,
++    color-mix(in srgb, var(--glass-tint, var(--color-panel)) 94%, transparent),
++    color-mix(in srgb, var(--glass-tint, var(--color-panel)) 82%, transparent)
++  );
+ }
+ .glass-bar[data-glass-bar="top"]::before {
+   mask-image: linear-gradient(to bottom, black calc(100% - var(--glass-edge)), transparent);
+ }
+ .glass-bar[data-glass-bar="bottom"]::before {
+   top: calc(-1 * var(--glass-reach, 0px));
++  background: linear-gradient(
++    to top,
++    color-mix(in srgb, var(--glass-tint, var(--color-panel)) 94%, transparent),
++    color-mix(in srgb, var(--glass-tint, var(--color-panel)) 82%, transparent)
++  );
+   mask-image: linear-gradient(to top, black calc(100% - var(--glass-reach, 0px)), transparent);
+ }
++/* Opt-in blur channel: off by default to avoid continuous GPU backdrop-filter recomposition. */
++:is(:root[data-glass-blur="on"], [data-glass-blur="on"]) .glass-bar:not([data-glass-fade])::before {
++  background: color-mix(in srgb, var(--glass-tint, var(--color-panel)) 55%, transparent);
++  -webkit-backdrop-filter: blur(24px) saturate(180%);
++  backdrop-filter: blur(24px) saturate(180%);
++}
+ /* A fading bar has no tint and no blur. What scrolls under it stays hidden at the window edge and is
+    at most a tenth visible at the bar's inner edge, across the last --glass-fade of the bar, which is
+    the whole of Simple mode's 60px header: its controls stay readable over any content. A taller bar
+@@ -2539,6 +2564,7 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
    position: absolute;
    inset: 0;
    overflow: hidden;
@@ -2687,24 +2931,167 @@ index 81fdb7529454d0ed546301912133cf56b38d7178..1eacdbd55e74257eb6fe05fef50633a3
    pointer-events: none;
    user-select: none;
  }
-@@ -3433,10 +3446,15 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
+@@ -2809,6 +2835,10 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
+ .maus-motion--thinking .maus-ellipsis-dot--two { animation-delay: 70ms; }
+ .maus-motion--thinking .maus-ellipsis-dot--three { animation-delay: 140ms; }
+ 
++.maus-motion {
++  contain: layout paint;
++}
++
+ .maus-motion--working .maus-character {
+   animation: maus-working-body 1150ms ease-in-out infinite;
+ }
+@@ -2821,6 +2851,14 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
+   animation: maus-working-dot 1150ms ease-in-out infinite;
+ }
+ 
++:root[data-window-active="false"] .maus-motion--working .maus-character,
++:root[data-window-active="false"] .maus-motion--working .maus-orbit,
++:root[data-window-active="false"] .maus-motion--working .maus-orbit-dot,
++:root[data-window-active="false"] .thinking-sheen > span,
++:root[data-window-active="false"] .thinking-sheen > span::before {
++  animation-play-state: paused !important;
++}
++
+ .maus-motion--launch .maus-character {
+   animation: maus-launch-body 1180ms cubic-bezier(0.2, 0.8, 0.18, 1) both;
+ }
+@@ -3335,28 +3373,37 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
+   main.bg-app::after {
+     content: "";
+     position: absolute;
+-    inset: 64px 0 auto 0;
+-    height: 120px;
++    top: 84px;
++    left: 16%;
++    width: 34px;
++    height: 17px;
+     z-index: -1;
+     pointer-events: none;
+-    background: no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 32'%3E%3Cpath fill='%23f8efe2' fill-opacity='.15' d='M32 10C34 6 35 5 36 4L37 9C40 8 44 6 48 2C50 8 56 10 64 10C58 14 56 20 56 26C52 22 47 21 43 23C41 21 38 21 36 24C35 26 33 28 32 30C31 28 29 26 28 24C26 21 23 21 21 23C17 21 12 22 8 26C8 20 6 14 0 10C8 10 14 8 16 2C20 6 24 8 27 9L28 4C29 5 30 6 32 10Z'/%3E%3C/svg%3E");
+-    background-size: 34px 17px;
++    contain: layout paint;
++    background: no-repeat center / contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 32'%3E%3Cpath fill='%23f8efe2' fill-opacity='.15' d='M32 10C34 6 35 5 36 4L37 9C40 8 44 6 48 2C50 8 56 10 64 10C58 14 56 20 56 26C52 22 47 21 43 23C41 21 38 21 36 24C35 26 33 28 32 30C31 28 29 26 28 24C26 21 23 21 21 23C17 21 12 22 8 26C8 20 6 14 0 10C8 10 14 8 16 2C20 6 24 8 27 9L28 4C29 5 30 6 32 10Z'/%3E%3C/svg%3E");
+     animation: halloween-bat 52s linear infinite;
+   }
+   main.bg-app::after {
+-    top: 104px;
+-    background-size: 22px 11px;
++    top: 124px;
++    left: auto;
++    right: 20%;
++    width: 22px;
++    height: 11px;
+     animation-duration: 67s;
+     animation-delay: -30s;
+   }
+ }
+ 
+ @keyframes halloween-bat {
+-  0% { background-position: -60px 40px; }
+-  25% { background-position: 25% 22px; }
+-  50% { background-position: 50% 48px; }
+-  75% { background-position: 75% 26px; }
+-  100% { background-position: calc(100% + 60px) 40px; }
++  0%, 100% { opacity: 0.55; transform: translate3d(-24px, 0, 0); }
++  50% { opacity: 0.9; transform: translate3d(24px, -10px, 0); }
++}
++
++:root[data-window-active="false"] [data-skin="halloween"] main.bg-app::before,
++:root[data-window-active="false"] [data-skin="halloween"] main.bg-app::after,
++:root[data-window-active="false"] [data-skin="diwali"] main.bg-app::before,
++:root[data-window-active="false"] [data-skin="diwali"] main.bg-app::after {
++  animation-play-state: paused !important;
+ }
+ 
+ @media (prefers-reduced-motion: reduce) {
+@@ -3388,6 +3435,7 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
+     height: 120px;
+     z-index: -1;
+     pointer-events: none;
++    contain: layout paint;
+     background: no-repeat center / contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'%3E%3Cpath d='M60.0 42.0L60.0 18.0M69.0 44.4L81.0 23.6M75.6 51.0L96.4 39.0M78.0 60.0L102.0 60.0M75.6 69.0L96.4 81.0M69.0 75.6L81.0 96.4M60.0 78.0L60.0 102.0M51.0 75.6L39.0 96.4M44.4 69.0L23.6 81.0M42.0 60.0L18.0 60.0M44.4 51.0L23.6 39.0M51.0 44.4L39.0 23.6' stroke='%23ffc861' stroke-opacity='.3' stroke-width='2.4' stroke-linecap='round'/%3E%3Cg fill='%23fff3e0' fill-opacity='.28'%3E%3Ccircle cx='73.5' cy='9.8' r='2.2'/%3E%3Ccircle cx='96.8' cy='23.2' r='2.2'/%3E%3Ccircle cx='110.2' cy='46.5' r='2.2'/%3E%3Ccircle cx='110.2' cy='73.5' r='2.2'/%3E%3Ccircle cx='96.8' cy='96.8' r='2.2'/%3E%3Ccircle cx='73.5' cy='110.2' r='2.2'/%3E%3Ccircle cx='46.5' cy='110.2' r='2.2'/%3E%3Ccircle cx='23.2' cy='96.8' r='2.2'/%3E%3Ccircle cx='9.8' cy='73.5' r='2.2'/%3E%3Ccircle cx='9.8' cy='46.5' r='2.2'/%3E%3Ccircle cx='23.2' cy='23.2' r='2.2'/%3E%3Ccircle cx='46.5' cy='9.8' r='2.2'/%3E%3C/g%3E%3C/svg%3E");
+     opacity: 0;
+     animation: diwali-burst 9s ease-out infinite;
+@@ -3416,39 +3464,63 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
+   }
+ }
+ 
+-/* Fixed to the window, so the band runs on unbroken from one pane to the next. Its dots are drawn at one CSS pixel
+-   each, so the field scales up pixelated; the pane's contents scale as usual. */
++/* Fixed-layer backdrop so Blink keeps its fast compositor scroll path. */
+ @scope ([data-skin="aurora"]:not([data-skin-preview])) to ([data-skin]) {
+   main.bg-app {
++    isolation: isolate;
++  }
++  main.bg-app::before {
++    content: "";
++    position: fixed;
++    inset: 0;
++    z-index: -1;
++    pointer-events: none;
++    contain: strict;
+     background-image: var(--aurora-field, none);
+     background-size: var(--aurora-field-size, cover);
+     background-repeat: no-repeat;
+-    background-attachment: fixed;
+     image-rendering: pixelated;
+   }
+-  main.bg-app > * {
+-    image-rendering: auto;
+-  }
+ }
  
  @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
    @scope ([data-skin="aurora"]:not([data-skin-preview])) to ([data-skin]) {
 -    main.bg-app :is(.bg-card, .bg-composer, .bg-bubble-user) {
-+    main.bg-app :is(.bg-card, .bg-composer) {
-       -webkit-backdrop-filter: blur(28px) saturate(150%);
-       backdrop-filter: blur(28px) saturate(150%);
+-      -webkit-backdrop-filter: blur(28px) saturate(150%);
+-      backdrop-filter: blur(28px) saturate(150%);
+-    }
+     main.bg-app .glass-bar[data-glass-fade]::before,
+     main.bg-app [data-composer-backdrop] {
+-      background: color-mix(in srgb, var(--color-app) 35%, transparent);
+-      -webkit-backdrop-filter: blur(20px) saturate(140%);
+-      backdrop-filter: blur(20px) saturate(140%);
++      background: linear-gradient(
++        to bottom,
++        color-mix(in srgb, var(--color-app) 88%, transparent),
++        color-mix(in srgb, var(--color-app) 68%, transparent)
++      );
++      -webkit-backdrop-filter: none;
++      backdrop-filter: none;
      }
-+    main.bg-app .glass-scroller :is(.bg-card, .bg-bubble-user),
-+    main.bg-app .transcript-row :is(.bg-card, .bg-bubble-user) {
+     main.bg-app .glass-bar[data-glass-fade]::before {
+       mask-image: linear-gradient(to bottom, black 40%, transparent);
+     }
+     main.bg-app [data-composer-backdrop] {
++      background: linear-gradient(
++        to bottom,
++        color-mix(in srgb, var(--color-app) 64%, transparent),
++        color-mix(in srgb, var(--color-app) 90%, transparent)
++      );
+       mask-image: linear-gradient(to bottom, transparent, black 20px);
+     }
++    :is(:root[data-glass-blur="on"], [data-glass-blur="on"]) main.bg-app :is(.bg-card, .bg-composer) {
++      -webkit-backdrop-filter: blur(28px) saturate(150%);
++      backdrop-filter: blur(28px) saturate(150%);
++    }
++    :is(:root[data-glass-blur="on"], [data-glass-blur="on"]) main.bg-app .glass-scroller :is(.bg-card, .bg-bubble-user),
++    :is(:root[data-glass-blur="on"], [data-glass-blur="on"]) main.bg-app .transcript-row :is(.bg-card, .bg-bubble-user) {
 +      -webkit-backdrop-filter: none;
 +      backdrop-filter: none;
 +    }
-     main.bg-app .glass-bar[data-glass-fade]::before,
-     main.bg-app [data-composer-backdrop] {
-       background: color-mix(in srgb, var(--color-app) 35%, transparent);
-@@ -3463,6 +3481,11 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
++    :is(:root[data-glass-blur="on"], [data-glass-blur="on"]) main.bg-app .glass-bar[data-glass-fade]::before,
++    :is(:root[data-glass-blur="on"], [data-glass-blur="on"]) main.bg-app [data-composer-backdrop] {
++      background: color-mix(in srgb, var(--color-app) 35%, transparent);
++      -webkit-backdrop-filter: blur(20px) saturate(140%);
++      backdrop-filter: blur(20px) saturate(140%);
++    }
+   }
+   /* In Tailwind's own layer, at a utility's weight, so hover and expanded fills still win over the glass. */
+   @layer utilities {
+@@ -3463,6 +3535,11 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
    }
  }
  
@@ -2716,7 +3103,7 @@ index 81fdb7529454d0ed546301912133cf56b38d7178..1eacdbd55e74257eb6fe05fef50633a3
  /* Disabled buttons.
     Upstream fades them with `disabled:opacity-40`. On a dark ground that holds:
     the button stays darker than the page and the white label survives. On a
-@@ -3939,6 +3962,12 @@ button:disabled.bg-danger {
+@@ -3939,6 +4016,12 @@ button:disabled.bg-danger {
    [data-chathead-tabs]::before { left: 0; background: radial-gradient(circle at 100% 100%, transparent calc(var(--chat-card-radius) - 0.5px), var(--color-edge) calc(var(--chat-card-radius) - 0.5px), var(--color-edge) var(--chat-card-radius), var(--color-panel) calc(var(--chat-card-radius) + 0.5px)); }
    [data-chathead-tabs]::after { right: 0; background: radial-gradient(circle at 0 100%, transparent calc(var(--chat-card-radius) - 0.5px), var(--color-edge) calc(var(--chat-card-radius) - 0.5px), var(--color-edge) var(--chat-card-radius), var(--color-panel) calc(var(--chat-card-radius) + 0.5px)); }
    [data-chathead-tabs]:has([data-panel-beside])::after { display: none; }
@@ -2729,7 +3116,7 @@ index 81fdb7529454d0ed546301912133cf56b38d7178..1eacdbd55e74257eb6fe05fef50633a3
    :root:has([data-chathead-tabs="simple"]) [data-sidebar] { border-image: linear-gradient(to bottom, transparent 60px, var(--color-edge) 60px) 1; }
    :root:has([data-chathead-tabs="advanced"]) [data-sidebar] { border-image: linear-gradient(to bottom, transparent 54px, var(--color-edge) 54px) 1; }
    :root[data-skin="midnight"]:has([data-chathead-tabs]) { --color-frame: #0a0a0a; }
-@@ -3947,6 +3976,9 @@ button:disabled.bg-danger {
+@@ -3947,6 +4030,9 @@ button:disabled.bg-danger {
    :root:has([data-chathead-tabs="simple"]) [data-sidebar-top-row="simple"] :is([data-rail-toggle], [data-sidebar-top-buttons] button.size-9) { width: 32px; height: 32px; }
    [data-chathead-tabs] [data-chathead-row] { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; height: 100%; }
    [data-chathead-tabs] [data-chathead-identity] { grid-column: 2; justify-self: stretch; align-self: stretch; -webkit-app-region: drag !important; }
@@ -2739,7 +3126,7 @@ index 81fdb7529454d0ed546301912133cf56b38d7178..1eacdbd55e74257eb6fe05fef50633a3
    [data-chathead-tabs] [data-chathead-identity] > :not([data-thread-tabs], [data-chathead-status]) { display: none; }
    [data-chathead-tabs="advanced"] [data-chathead-identity] { margin-inline-start: 8px; }
    [data-chathead-tabs] [data-chathead-controls] { grid-column: 3; margin-inline-start: 8px; gap: 10px; }
-@@ -3971,6 +4003,8 @@ button:disabled.bg-danger {
+@@ -3971,6 +4057,8 @@ button:disabled.bg-danger {
  }
  .thread-tab[aria-selected="true"]::before,
  .thread-tab[aria-selected="true"] + .thread-tab::before,
@@ -2748,7 +3135,7 @@ index 81fdb7529454d0ed546301912133cf56b38d7178..1eacdbd55e74257eb6fe05fef50633a3
  .thread-tab:hover::before,
  .thread-tab:hover + .thread-tab::before { opacity: 0; }
  .thread-tab[data-entering] { animation: thread-tab-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both; }
-@@ -3983,3 +4017,157 @@ button:disabled.bg-danger {
+@@ -3983,3 +4071,157 @@ button:disabled.bg-danger {
  :root[data-reduced-motion="true"] .thread-tab,
  :root[data-reduced-motion="true"] .thread-tab::before,
  :root[data-reduced-motion="true"] .thread-tab-indicator { animation: none !important; transition: none !important; }

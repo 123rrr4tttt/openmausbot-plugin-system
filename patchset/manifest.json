@@ -6,7 +6,7 @@
   "maintainedBy": "拓维 (OpenMausBot 拓展开发专员 · 后勤部门)",
   "ledger": "../PATCHSET_LEDGER.md",
   "intentsRegistry": "patch-intents.json",
-  "updatedAt": "2026-12-07T06:34:21.842Z",
+  "updatedAt": "2026-12-07T09:00:06.333Z",
   "desktopActiveCdhash": "fa07c35e7ff4a7b57b3df5225360e3e97508568e",
   "releasePromotion": {
     "sopDoc": "docs/RELEASE_PROMOTION_SOP.md",
@@ -144,10 +144,10 @@
         "patches/0001-ui-theme-typography-and-katex.patch"
       ],
       "sha256": {
-        "patches/0001-ui-theme-typography-and-katex.patch": "cd1f2a9480658c418d2fa11f45c76302a6ba61b5f829f71a6c38cf6cdab663d1"
+        "patches/0001-ui-theme-typography-and-katex.patch": "909c6bbd0f87f54c2726f124b3d5a1eea482c86cd40dafbc3b31226abac398aa"
       },
-      "fileCount": 11,
-      "bytes": 128032,
+      "fileCount": 13,
+      "bytes": 145253,
       "coversLinearPatches": [
         "PATCH-001",
         "PATCH-032",
@@ -174,10 +174,10 @@
         "patches/0002-workspace-explorer-and-file-panes.patch"
       ],
       "sha256": {
-        "patches/0002-workspace-explorer-and-file-panes.patch": "3f81963468474d2bd4b532757b4aa97ad1f77f7e71d3a91c1300f9b10b041584"
+        "patches/0002-workspace-explorer-and-file-panes.patch": "1dc54dd702badc2e5f33c437e6d440482d9ac89ce680d0bd4e9fbd5282f51b09"
       },
-      "fileCount": 27,
-      "bytes": 430659,
+      "fileCount": 48,
+      "bytes": 649241,
       "coversLinearPatches": [
         "PATCH-002",
         "PATCH-004",
@@ -217,10 +217,10 @@
         "patches/0003-split-tabs-and-navigation.patch"
       ],
       "sha256": {
-        "patches/0003-split-tabs-and-navigation.patch": "8edab73591e99d32e80dbbc1f9be7a6619fa36be9f161af769d53f70bc1244c8"
+        "patches/0003-split-tabs-and-navigation.patch": "0c40a26b75789dbd2b26804e24b1c286c1de2dd4aded1e649b2bc4d7cd6b7133"
       },
-      "fileCount": 71,
-      "bytes": 476537,
+      "fileCount": 78,
+      "bytes": 521082,
       "coversLinearPatches": [
         "PATCH-011",
         "PATCH-013",
@@ -257,10 +257,10 @@
         "patches/0004-conversation-kernel-and-quotient-viewport.patch"
       ],
       "sha256": {
-        "patches/0004-conversation-kernel-and-quotient-viewport.patch": "98091691e865bca4b64be970806c7833158369e02a9693e396a7cd53cdae92c6"
+        "patches/0004-conversation-kernel-and-quotient-viewport.patch": "1cadd07afb457cb8dda9f4dc7f1165d9c86705633422b95503b8cf12cbb40f87"
       },
-      "fileCount": 79,
-      "bytes": 610207,
+      "fileCount": 102,
+      "bytes": 740449,
       "coversLinearPatches": [
         "PATCH-009",
         "PATCH-012",
@@ -300,10 +300,10 @@
         "patches/0005-agent-runtime-resilience-and-tool-budget.patch"
       ],
       "sha256": {
-        "patches/0005-agent-runtime-resilience-and-tool-budget.patch": "4f66c4e23fb51eaa3d04b5b87324708f304f56cc61b81dfd8c5b4886b6f63543"
+        "patches/0005-agent-runtime-resilience-and-tool-budget.patch": "6c31511dd4c4d0d4a20aab5acf581289998367ae4c3625984228ae1198f649e8"
       },
-      "fileCount": 62,
-      "bytes": 330435,
+      "fileCount": 68,
+      "bytes": 347778,
       "coversLinearPatches": [
         "PATCH-001",
         "PATCH-003",
@@ -329,10 +329,10 @@
         "patches/0006-local-hotupdate-drain-and-integrity.patch"
       ],
       "sha256": {
-        "patches/0006-local-hotupdate-drain-and-integrity.patch": "645ea41b231f8af64f7a8cd5c7279665b97ab146c6fbfeab020cdff35150a48a"
+        "patches/0006-local-hotupdate-drain-and-integrity.patch": "627bbfdf7ddc6906a73c7f8749574d39f67b49aa36382c343ceabf6cd525ffea"
       },
       "fileCount": 6,
-      "bytes": 55322,
+      "bytes": 59399,
       "coversLinearPatches": [
         "PATCH-008",
         "PATCH-026",
@@ -384,10 +384,10 @@
         "patches/0008-shadow-checkpoints-shared-pool.patch"
       ],
       "sha256": {
-        "patches/0008-shadow-checkpoints-shared-pool.patch": "ecf83bede3781f06bd73f13f1c4d90b3c64861cb66aca126c71d3c05697b718c"
+        "patches/0008-shadow-checkpoints-shared-pool.patch": "c8c5b6f6f3b1b1f7a9f946fe4a10be0d35cff6c07b608d0fe0c0f85234c45651"
       },
       "fileCount": 2,
-      "bytes": 40783,
+      "bytes": 39967,
       "coversLinearPatches": [
         "PATCH-038",
         "PATCH-044"
@@ -409,10 +409,10 @@
         "patches/0009-context-domain-sheaf-and-scoped-recall.patch"
       ],
       "sha256": {
-        "patches/0009-context-domain-sheaf-and-scoped-recall.patch": "1646db92b44f0094e1de9aa4a94bcfcbb3a83a2b73068d02424fb799e37e674f"
+        "patches/0009-context-domain-sheaf-and-scoped-recall.patch": "33ab4c5fdf5514ee0ad9b72b57cb6aee38abbe4284b5b9b6c0b7b8ee14a2a48d"
       },
       "fileCount": 5,
-      "bytes": 46433,
+      "bytes": 46103,
       "coversLinearPatches": [
         "PATCH-042",
         "PATCH-044",
@@ -435,10 +435,10 @@
         "patches/0010-memory-hierarchy-and-singleton-governance.patch"
       ],
       "sha256": {
-        "patches/0010-memory-hierarchy-and-singleton-governance.patch": "0db2029942b15528c8057c182ce455c8481d230bfc51b2e395becbd2d3e392ab"
+        "patches/0010-memory-hierarchy-and-singleton-governance.patch": "63788e4336cebc67f0369829da562afcf1d71eba5668d04c37a5a42465f780ef"
       },
       "fileCount": 10,
-      "bytes": 108534,
+      "bytes": 107207,
       "coversLinearPatches": [
         "PATCH-042",
         "PATCH-043",
@@ -461,10 +461,10 @@
         "patches/0011-desktop-packaging-and-wiring-integration.patch"
       ],
       "sha256": {
-        "patches/0011-desktop-packaging-and-wiring-integration.patch": "9cee7024fd430c614fff41568fe3afe2432074fdd0fc513d75dce138f13987f6"
+        "patches/0011-desktop-packaging-and-wiring-integration.patch": "64b3779716dc156390c213c91aa5ab823b8e84f6890a50254f66cb65f3d631e4"
       },
-      "fileCount": 10,
-      "bytes": 143890,
+      "fileCount": 13,
+      "bytes": 176488,
       "coversLinearPatches": [
         "PATCH-001",
         "PATCH-008",
@@ -497,10 +497,10 @@
         "patches/0012-realtime-model-cooldown-sync.patch"
       ],
       "sha256": {
-        "patches/0012-realtime-model-cooldown-sync.patch": "462b60b59776d9025782c0735646635853e98399d5db5300269c9919754ee22c"
+        "patches/0012-realtime-model-cooldown-sync.patch": "cbe491d24886f0eca4037103f4831bb308962acc7ee6506877396c08fe33f6d0"
       },
-      "fileCount": 8,
-      "bytes": 65986,
+      "fileCount": 7,
+      "bytes": 54107,
       "coversLinearPatches": [
         "PATCH-060"
       ],
@@ -509,8 +509,8 @@
       ]
     }
   ],
-  "patchLevel": 60,
+  "patchLevel": 61,
   "patchsetLayout": "orthogonal-topics-v1",
   "linearArchiveDir": "archive/linear-0001-0044",
-  "verifiedTreeSha": "494794d324a2d66926f2b0a9b3373cdbc1c92596"
+  "verifiedTreeSha": "05314eb50e6962a67921947c7fd509bc1779c00a"
 }

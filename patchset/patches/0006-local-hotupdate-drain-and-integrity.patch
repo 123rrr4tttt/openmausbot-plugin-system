@@ -1,28 +1,3 @@
-From 23e2e074cf55954e05653d13dc07ad2a08214457 Mon Sep 17 00:00:00 2001
-From: OpenMausBot Patchset Builder <patchset-builder@local>
-Date: Mon, 30 Nov 2026 01:31:45 +0800
-Subject: [PATCH] =?UTF-8?q?TOPIC-06:=20=E6=9C=AC=E5=9C=B0=E9=9B=B6?=
- =?UTF-8?q?=E9=87=8D=E7=AD=BE=E7=83=AD=E6=9B=B4=E6=96=B0=E3=80=81=E5=8E=9F?=
- =?UTF-8?q?=E5=AD=90=E5=9B=9E=E5=90=88=E6=8E=92=E7=A9=BA=E5=BC=95=E6=93=8E?=
- =?UTF-8?q?=E3=80=81Fail-Closed=20=E5=85=A8=E9=87=8F=E8=84=9A=E6=9C=AC?=
- =?UTF-8?q?=E9=AA=8C=E7=AD=BE=E4=B8=8E=E5=8C=85=E4=BD=93=E7=98=A6=E8=BA=AB?=
-MIME-Version: 1.0
-Content-Type: text/plain; charset=UTF-8
-Content-Transfer-Encoding: 8bit
-
----
- scripts/bundle-server.mjs            |   8 +-
- scripts/desktop-server-entry.mjs     | 249 ++++++++++--
- scripts/desktop-server-entry.test.ts | 163 ++++++++
- server/local-update-drain.test.ts    | 329 ++++++++++++++++
- server/local-update-drain.ts         | 551 +++++++++++++++++++++++++++
- server/routes/local-update.ts        |  65 ++++
- 6 files changed, 1327 insertions(+), 38 deletions(-)
- create mode 100644 scripts/desktop-server-entry.test.ts
- create mode 100644 server/local-update-drain.test.ts
- create mode 100644 server/local-update-drain.ts
- create mode 100644 server/routes/local-update.ts
-
 diff --git a/scripts/bundle-server.mjs b/scripts/bundle-server.mjs
 index bed7850..10bedae 100644
 --- a/scripts/bundle-server.mjs
@@ -40,10 +15,10 @@ index bed7850..10bedae 100644
 +  rmSync(join(root, "dist-server", dir), { recursive: true, force: true });
 +}
 diff --git a/scripts/desktop-server-entry.mjs b/scripts/desktop-server-entry.mjs
-index 9e76803..634282a 100644
+index 9e76803..9d8e48f 100644
 --- a/scripts/desktop-server-entry.mjs
 +++ b/scripts/desktop-server-entry.mjs
-@@ -1,49 +1,228 @@
+@@ -1,49 +1,368 @@
  // The packaged desktop and the container launcher run this instead of index.js: it turns on Node's
 -// on-disk compile cache for this process, so a relaunch reuses the compiled
 -// bundle, then runs the server unchanged. Copied, not bundled: bundling would
@@ -57,6 +32,7 @@ index 9e76803..634282a 100644
 -import { lstatSync, readdirSync, rmSync, utimesSync } from "node:fs";
 -import { basename, dirname, join, resolve } from "node:path";
 +import { lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync } from "node:fs";
++import { readFile, readdir, realpath, stat } from "node:fs/promises";
 +import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 +import { fileURLToPath, pathToFileURL } from "node:url";
  
@@ -79,6 +55,11 @@ index 9e76803..634282a 100644
 +  return createHash("sha256").update(readFileSync(filePath)).digest("hex");
 +}
 +
++async function sha256FileAsync(filePath) {
++  const buf = await readFile(filePath);
++  return createHash("sha256").update(buf).digest("hex");
++}
++
 +const VERIFIED_SERVER_EXT_RE = /\.(?:js|mjs|ts)$/i;
 +
 +function listServerScriptFiles(rootDir, currentDir = rootDir, out = []) {
@@ -91,6 +72,51 @@ index 9e76803..634282a 100644
 +    }
 +  }
 +  return out;
++}
++
++async function listServerScriptFilesAsync(rootDir, currentDir = rootDir, out = []) {
++  const entries = await readdir(currentDir, { withFileTypes: true });
++  await Promise.all(
++    entries.map(async (entry) => {
++      const abs = join(currentDir, entry.name);
++      if (entry.isDirectory()) {
++        await listServerScriptFilesAsync(rootDir, abs, out);
++      } else if (entry.isFile() && VERIFIED_SERVER_EXT_RE.test(entry.name)) {
++        out.push(relative(rootDir, abs).split("\\").join("/"));
++      }
++    }),
++  );
++  return out;
++}
++
++async function verifyServerFilesIntegrityAsync(serverDir, manifestMap) {
++  const actualFiles = await listServerScriptFilesAsync(serverDir);
++  const hasExtraScripts = actualFiles.some((rel) => rel !== "index.js");
++  if (!manifestMap && !hasExtraScripts) return true;
++  if (!manifestMap || typeof manifestMap !== "object" || Array.isArray(manifestMap)) return false;
++
++  const expectedKeys = Object.keys(manifestMap);
++  if (expectedKeys.length < actualFiles.length) return false;
++  for (const rel of actualFiles) {
++    const expected = manifestMap[rel];
++    if (typeof expected !== "string" || !SHA256_HEX.test(expected)) return false;
++  }
++  const results = await Promise.all(
++    Object.entries(manifestMap).map(async ([rel, expected]) => {
++      if (typeof expected !== "string" || !SHA256_HEX.test(expected)) return false;
++      const target = resolve(serverDir, rel);
++      if (!isContainedIn(serverDir, target)) return false;
++      try {
++        const st = await stat(target);
++        if (!st.isFile()) return false;
++        const actual = await sha256FileAsync(target);
++        return actual.toLowerCase() === expected.toLowerCase();
++      } catch {
++        return false;
++      }
++    }),
++  );
++  return results.every(Boolean);
 +}
 +
 +function verifyServerFilesIntegrity(serverDir, manifestMap) {
@@ -120,6 +146,97 @@ index 9e76803..634282a 100644
 +}
 +
 +/**
++ * Async parallel version of resolveLocalUpdate: verifies all serverFilesSha256
++ * entries concurrently via Promise.all while preserving 100% fail-closed guarantees.
++ */
++export async function resolveLocalUpdateAsync(env = process.env) {
++  if (env.OMB_DISABLE_LOCAL_UPDATES === "1") return null;
++  if (env.OMB_HOSTED === "1" || env.OMB_CLOUD_HOME === "1") return null;
++  const dataDir = env.OMB_DATA_DIR?.trim();
++  if (!dataDir) return null;
++
++  const updatesRoot = join(dataDir, "local-updates");
++  const activePath = join(updatesRoot, "active.json");
++  let active;
++  try {
++    active = JSON.parse(await readFile(activePath, "utf8"));
++  } catch {
++    return null;
++  }
++
++  if (!active || typeof active !== "object" || active.schemaVersion !== 1) return null;
++  if (typeof active.releaseId !== "string" || !SAFE_RELEASE_ID.test(active.releaseId)) return null;
++
++  const appVersion = env.OMB_APP_VERSION?.trim();
++  if (appVersion) {
++    const expectedBase = typeof active.baseVersion === "string" ? active.baseVersion.replace(/^v/i, "") : "";
++    const runningBase = appVersion.replace(/^v/i, "");
++    if (!expectedBase || expectedBase !== runningBase) return null;
++  }
++
++  let bundlesRoot;
++  try {
++    bundlesRoot = await realpath(join(updatesRoot, "bundles"));
++  } catch {
++    return null;
++  }
++
++  let uiDir;
++  let serverDir;
++  try {
++    if (typeof active.uiDir !== "string" || typeof active.serverDir !== "string") return null;
++    [uiDir, serverDir] = await Promise.all([realpath(active.uiDir), realpath(active.serverDir)]);
++  } catch {
++    return null;
++  }
++
++  if (!isContainedIn(bundlesRoot, uiDir) || !isContainedIn(bundlesRoot, serverDir)) return null;
++
++  const uiIndex = join(uiDir, "index.html");
++  const serverEntry = join(serverDir, "index.js");
++  try {
++    const [uiSt, serverSt] = await Promise.all([stat(uiIndex), stat(serverEntry)]);
++    if (!uiSt.isFile() || !serverSt.isFile()) return null;
++  } catch {
++    return null;
++  }
++
++  // Fail-closed: both primary entry hashes are mandatory 64-char SHA-256 digests.
++  if (typeof active.serverEntrySha256 !== "string" || !SHA256_HEX.test(active.serverEntrySha256)) return null;
++  if (typeof active.uiIndexSha256 !== "string" || !SHA256_HEX.test(active.uiIndexSha256)) return null;
++
++  const [actualServerSha, actualUiSha, serverFilesOk] = await Promise.all([
++    sha256FileAsync(serverEntry).then((s) => s.toLowerCase()),
++    sha256FileAsync(uiIndex).then((s) => s.toLowerCase()),
++    verifyServerFilesIntegrityAsync(serverDir, active.serverFilesSha256),
++  ]);
++  if (actualServerSha !== active.serverEntrySha256.toLowerCase()) return null;
++  if (actualUiSha !== active.uiIndexSha256.toLowerCase()) return null;
++  if (!serverFilesOk) return null;
++
++  // Prefer the stable current-ui symlink when it resolves to uiDir so pure UI hot-updates take effect on Cmd+R.
++  let staticDir = uiDir;
++  const currentUiLink = join(updatesRoot, "current-ui");
+   try {
+-    enabled = module.enableCompileCache(cacheRoot).status === module.constants.compileCacheStatus.ENABLED;
++    if ((await realpath(currentUiLink)) === uiDir) staticDir = currentUiLink;
+   } catch {
+   }
++
++  return {
++    releaseId: active.releaseId,
++    baseVersion: active.baseVersion,
++    uiDir,
++    staticDir,
++    serverDir,
++    serverEntry,
++    serverEntrySha256: actualServerSha,
++    uiIndexSha256: actualUiSha,
++  };
+ }
+ 
+-await import("./index.js");
++/**
 + * Resolves a verified local hot-update bundle under <OMB_DATA_DIR>/local-updates/.
 + * Returns null if disabled, absent, mismatched with OMB_APP_VERSION, outside bundles/, or failing integrity checks.
 + */
@@ -128,7 +245,14 @@ index 9e76803..634282a 100644
 +  if (env.OMB_HOSTED === "1" || env.OMB_CLOUD_HOME === "1") return null;
 +  const dataDir = env.OMB_DATA_DIR?.trim();
 +  if (!dataDir) return null;
-+
+ 
+-// Node writes new entries when the process exits normally; a crash or a
+-// Windows kill skips that, so write them once the server is up. Then drop
+-// caches of other Node versions (one is left behind by each Electron
+-// upgrade) that no launch has used for a day. Only `v<node version>-…`
+-// directories inside the cache root Node reports are ever removed.
+-if (enabled) {
+-  setTimeout(() => {
 +  const updatesRoot = join(dataDir, "local-updates");
 +  const activePath = join(updatesRoot, "active.json");
 +  let active;
@@ -210,29 +334,20 @@ index 9e76803..634282a 100644
 +  const entryArg = process.argv[1];
 +  if (!entryArg) return false;
 +  const selfPath = fileURLToPath(import.meta.url);
-   try {
--    enabled = module.enableCompileCache(cacheRoot).status === module.constants.compileCacheStatus.ENABLED;
++  try {
 +    return realpathSync(entryArg) === realpathSync(selfPath);
-   } catch {
++  } catch {
 +    return resolve(entryArg) === resolve(selfPath);
-   }
- }
- 
--await import("./index.js");
++  }
++}
++
 +async function boot() {
 +  const cacheRoot = process.env.OMB_SERVER_COMPILE_CACHE;
 +  // Engine CLIs, MCP servers and terminals the server spawns must not inherit
 +  // it. enableCompileCache does not set NODE_COMPILE_CACHE, so they inherit
 +  // nothing from this.
 +  delete process.env.OMB_SERVER_COMPILE_CACHE;
- 
--// Node writes new entries when the process exits normally; a crash or a
--// Windows kill skips that, so write them once the server is up. Then drop
--// caches of other Node versions (one is left behind by each Electron
--// upgrade) that no launch has used for a day. Only `v<node version>-…`
--// directories inside the cache root Node reports are ever removed.
--if (enabled) {
--  setTimeout(() => {
++
 +  let enabled = false;
 +  if (cacheRoot) {
      try {
@@ -255,7 +370,7 @@ index 9e76803..634282a 100644
 -  }, 10_000).unref();
 +  }
 +
-+  const update = resolveLocalUpdate(process.env);
++  const update = await resolveLocalUpdateAsync(process.env);
 +  if (update) {
 +    const prevStaticDir = process.env.OMB_STATIC_DIR;
 +    process.env.OMB_STATIC_DIR = update.staticDir;
@@ -1439,6 +1554,3 @@ index 0000000..5cbe2c3
 +    return PASS;
 +  };
 +}
--- 
-2.50.1 (Apple Git-155)
-
