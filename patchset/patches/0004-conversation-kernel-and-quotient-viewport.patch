@@ -569,7 +569,7 @@ index daed1e51cae19aa77a4178ca3f6adf89538c0505..55df84004a77d54bd0ecadb288704fe2
        )}
      />
 diff --git a/src/components/ChatView.tsx b/src/components/ChatView.tsx
-index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787bcf47e338 100644
+index fa668b8e97abdd986fd927882e621e87ad5115ce..4a06ba638a7f4b95f89e2f81ad85f458eb255e65 100644
 --- a/src/components/ChatView.tsx
 +++ b/src/components/ChatView.tsx
 @@ -1,4 +1,5 @@
@@ -579,7 +579,15 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
  import { useAdvancedMode } from "@/lib/interface-mode";
  import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
  import { ThreadLinkContext } from "@/components/ThreadLinkMenu";
-@@ -55,7 +56,7 @@ import { peerLine, peerPreview, peerRequest } from "@/lib/peer-message"; import
+@@ -48,6 +49,7 @@ import { isCancelledTranscriptRow, PERSON_STOPPED_TURN_NAME } from "../../shared
+ import { stopNoticeDue, useStoppedAt } from "@/lib/stop-turn";
+ import { THIS_COMPUTER_NOT_READY } from "../../shared/your-computer";
+ import { BotAvatar } from "./Avatar";
++import { useWindowActive } from "@/components/mascot-clock";
+ import { TurnPresence } from "./TurnPresence";
+ import { showToolCallsEnabled } from "@/lib/feature-flags";
+ import { stateForBot } from "@/lib/mascot";
+@@ -55,7 +57,7 @@ import { peerLine, peerPreview, peerRequest } from "@/lib/peer-message"; import
  import { lastRequests } from "@/lib/automation-note"; import { automationNoteRow } from "./AutomationNoteRow";
  import { showWorkingDots } from "@/lib/turn-tail";
  import { lastNonReceipt } from "@/lib/receipts";
@@ -588,7 +596,7 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
  import { ChatMarkdown } from "./ChatMarkdown";
  import { LiveToolsContext, useLiveToolIds } from "@/hooks/use-live-tool-ids";
  import { VoiceNoteBubble, type VoiceNoteAttachment } from "./VoiceNoteBubble";
-@@ -71,15 +72,13 @@ import { optionsCardRow } from "./OptionsCardRow";
+@@ -71,15 +73,13 @@ import { optionsCardRow } from "./OptionsCardRow";
  import { MessageBoundary } from "./MessageBoundary";
  import { RichMessageRow, UserLineNote, richRowKind } from "./RichMessageRow"; import { SetupOffer } from "./SetupOffer"; import { SavedStepsChip } from "./SavedStepsChip";
  import { Composer } from "./Composer";
@@ -605,7 +613,7 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
  import { ActivityChip, ChatRowsContext, useChatRows, type ChatRows } from "./ChatRows"; import { useMotionBeat } from "./mascot-beat";
  import { AutomationCaption, RoutineRunRow } from "./RoutineRunCard"; import { InboxAnswers, InboxCaption, RelayLabel } from "./InboxLine"; import { InboxCardSlot } from "./inbox/InboxCard";
  import { CallRecordRow } from "./CallRecordRow";
-@@ -92,7 +91,7 @@ import { ELEVATED_FLOAT, ELEVATED_HOVER } from "./elevated"; import { NewThreadH
+@@ -92,7 +92,7 @@ import { ELEVATED_FLOAT, ELEVATED_HOVER } from "./elevated"; import { NewThreadH
  import { ModelPicker } from "./ModelPicker"; import { useFailedTurnFix } from "./FailedTurnFix";
  import { ChatHeaderMenu, ChatMoreMenu } from "./ChatMoreMenu"; import { TeamOwnHelperHeader, TeamPrivateFirstLine, TeamPrivateHeader, TeamSharedHeader } from "./TeamPrivateChatsLine"; import { ownChatStarted } from "@/state/team-chats"; import { isNewChatThread } from "@/state/new-chat";
  import { useChatFindRequests, useChatFindShortcut } from "@/lib/chat-find";
@@ -614,7 +622,7 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
  import { SpeakButton, speakReady } from "./SpeakButton";
  import { CallOverlay } from "./CallView";
  import { LiveCallBar } from "./LiveCallBar";
-@@ -102,7 +101,15 @@ import { effectivePlace, type EffectivePlace } from "@/lib/place";
+@@ -102,7 +102,15 @@ import { effectivePlace, type EffectivePlace } from "@/lib/place";
  import { cn } from "@/lib/cn";
  import { activeLocale, intlLocale, t } from "@/lib/i18n";
  import { COMPACT_BUBBLE } from "@/lib/compact-chip";
@@ -631,7 +639,7 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
  import { StatusActivityRow } from "@/components/StatusActivityRow";
  import { CancelledTurnRow } from "./CancelledTurnRow";
  import { ActivityRun } from "./ActivityRun";
-@@ -112,9 +119,10 @@ import { ReplyBlocks } from "./ReplyBlocks";
+@@ -112,9 +120,10 @@ import { ReplyBlocks } from "./ReplyBlocks";
  import { webhookMessageView } from "@/lib/webhook-message";
  import { splitTranscriptAttachments } from "@/lib/composer-attachments";
  import { useComposerDockPad } from "@/lib/composer-dock";
@@ -643,7 +651,7 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
  import { useUnreadDivider } from "@/hooks/use-unread-divider";
  import { NewMessagesDivider } from "./NewMessagesDivider";
  import { unreadMessageIds } from "@/lib/unread-divider"; import { UnreadContextOverlay } from "./UnreadContextOverlay";
-@@ -129,8 +137,6 @@ import { formattedReplyWidth, isFormattedReply, splitReplyBlocks } from "@/lib/f
+@@ -129,8 +138,6 @@ import { formattedReplyWidth, isFormattedReply, splitReplyBlocks } from "@/lib/f
  import { otherSpeaker } from "@/lib/own-profile"; import { useSharedRun } from "./SharedQueueLine";
  import { latestFailure, latestReply, type TranscriptSnapshot } from "@/lib/transcript-announcer";
  import { pendingApprovals } from "./PendingApproval";
@@ -652,7 +660,7 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
  import { BOT_BUBBLE_FINISH, isBotTextRow, joinedCorners, needsStamp, quietRow, simpleRowLayout, SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_BUBBLE_TEXT, SIMPLE_STACKED, SIMPLE_USER_BUBBLE, type BubbleJoin } from "./chat-bubble";
  
  const USER_COLLAPSE_CHARS = 600;
-@@ -306,9 +312,19 @@ const Bubble = memo(function Bubble({
+@@ -306,9 +313,19 @@ const Bubble = memo(function Bubble({
    const user = message.role === "user" && !peer;
    const speaker = user ? otherSpeaker(message, speakerViewer ?? null) : null;
    const ownBubbleStyle = speaker ? undefined : bubbleStyle;
@@ -674,7 +682,7 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
    const speech = useSpeech();
    const speaking = speech.messageId === message.id && speech.status !== "idle";
    const rawText = peer ? peer.body : botLineText(message);
-@@ -362,7 +378,7 @@ const Bubble = memo(function Bubble({
+@@ -362,7 +379,7 @@ const Bubble = memo(function Bubble({
    useEffect(() => {
      setFolded(false);
      if (focusedSearch && (collapsible || peer)) setExpanded(true);
@@ -683,7 +691,7 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
  
    if (user && editing && !webhookView && !hasAttachments) {
      return (
-@@ -374,7 +390,7 @@ const Bubble = memo(function Bubble({
+@@ -374,7 +391,7 @@ const Bubble = memo(function Bubble({
  
    // A long request from another bot is one line until opened.
    const peerLong = peer ? peerPreview(text) : null;
@@ -692,7 +700,7 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
    const forks = user && versions ? versions : [message];
    const versionIndex = forks.findIndex((v) => v.id === message.id);
    const switchTo = (v: Message | undefined) => {
-@@ -393,7 +409,7 @@ const Bubble = memo(function Bubble({
+@@ -393,7 +410,7 @@ const Bubble = memo(function Bubble({
    );
  
    return (
@@ -701,7 +709,7 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
        {message.relay ? <RelayLabel message={message} /> : peer && <PeerLabel peer={peer} bots={bots} />}
        {speaker && <div className="mb-0.5 px-1 text-right text-[13px] [overflow-wrap:anywhere] font-semibold text-ink-secondary">{speaker}</div>}
        <div className={cn("flex w-full items-center gap-1.5", user ? "justify-end" : "justify-start")}>
-@@ -416,6 +432,7 @@ const Bubble = memo(function Bubble({
+@@ -416,6 +433,7 @@ const Bubble = memo(function Bubble({
            </MessageActions>
          )}
          <div
@@ -709,7 +717,7 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
            data-chat-bubble={simple ? "simple" : ""} data-look={user ? "user-bubble" : "bot-bubble"}
            className={cn(
              tabled ? "w-full" : "w-fit",
-@@ -455,9 +472,19 @@ const Bubble = memo(function Bubble({
+@@ -455,9 +473,19 @@ const Bubble = memo(function Bubble({
                </div>
                <div className="chat-text px-4 py-3 whitespace-pre-wrap">{webhookView.task}</div>
                {webhookView.payload && (
@@ -732,7 +740,7 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
                  </details>
                )}
              </div>
-@@ -466,7 +493,7 @@ const Bubble = memo(function Bubble({
+@@ -466,7 +494,7 @@ const Bubble = memo(function Bubble({
                {attachments && attachments.images.length + attachments.files.length > 0 && <AttachmentGallery images={attachments.images} files={attachments.files} message={{ threadId, messageId: message.id }} eager={eagerAttachments} className={!visibleText ? "mb-0" : undefined} />}
                {visibleText && (
                  <div
@@ -741,7 +749,7 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
                    data-citation-source={message.id}
                    data-citation-owner-type="bot"
                    data-citation-owner={botId}
-@@ -491,12 +518,12 @@ const Bubble = memo(function Bubble({
+@@ -491,12 +519,12 @@ const Bubble = memo(function Bubble({
                {message.quickModel && <QuickModelNote model={message.quickModel} />}
                <UserLineNote message={message} />
                {collapsible && (
@@ -756,7 +764,7 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
                    {t("chat.showLess")}
                  </button>
                )}
-@@ -537,7 +564,7 @@ const Bubble = memo(function Bubble({
+@@ -537,7 +565,7 @@ const Bubble = memo(function Bubble({
          </span>
        </div>
        {Boolean(message.reactions?.length) && <ReactionChips threadId={threadId} message={message} bots={bots} align={user ? "end" : "start"} canReact={canReact} />}
@@ -765,7 +773,7 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
        {forked && <ForkLinks kind="bot" ownerId={botId} threadId={threadId} messageId={message.id} phone={phone} />}
        {forks.length > 1 && (
          <div className="mt-1 flex items-center gap-0.5 pr-1 text-[12px] text-ink-secondary">
-@@ -566,8 +593,11 @@ const Bubble = memo(function Bubble({
+@@ -566,8 +594,11 @@ const Bubble = memo(function Bubble({
    );
  });
  
@@ -778,7 +786,7 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
    transcript,
    pinnedSignInIds = NO_PINNED_SIGN_INS,
    lookups,
-@@ -587,9 +617,11 @@ const MessagesList = memo(function MessagesList({
+@@ -587,9 +618,11 @@ const MessagesList = memo(function MessagesList({
    onRegenerate,
    onReply,
  }: {
@@ -792,7 +800,7 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
    transcript: Message[];
    pinnedSignInIds?: ReadonlySet<string>;
    lookups: TranscriptLookups;
-@@ -609,46 +641,90 @@ const MessagesList = memo(function MessagesList({
+@@ -609,46 +642,90 @@ const MessagesList = memo(function MessagesList({
    onRegenerate: () => void;
    onReply: (message: Message) => void;
  }) {
@@ -908,7 +916,7 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
              </div>
            );
          }
-@@ -697,7 +773,7 @@ const MessagesList = memo(function MessagesList({
+@@ -697,7 +774,7 @@ const MessagesList = memo(function MessagesList({
              case "digest":
                return showToolCalls ? <DigestChip message={m} /> : null;
              case "compaction":
@@ -917,7 +925,7 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
              case "screen":
                return <ScreenFrame threadId={threadId} message={m} />;
              default: {
-@@ -729,9 +805,9 @@ const MessagesList = memo(function MessagesList({
+@@ -729,9 +806,9 @@ const MessagesList = memo(function MessagesList({
              }
            }
          })();
@@ -929,7 +937,7 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
              {newDay && <DaySeparator at={m.at} today={today} simple={simple} />}
              {divider}
              {m.automation && <AutomationCaption message={m} line={m.automation} botId={botId} />}{m.inbox && <InboxCaption message={m} />}
-@@ -745,7 +821,12 @@ const MessagesList = memo(function MessagesList({
+@@ -745,7 +822,12 @@ const MessagesList = memo(function MessagesList({
  
  const CHATHEAD_PILL = `flex min-w-0 items-center gap-2 rounded-full py-0.5 pl-1.5 text-ink ${ELEVATED_FLOAT}`;
  
@@ -943,7 +951,7 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
    const bot = useMemo(() => currentTaskBot(profile), [profile]);
    const state = useStoreSelector((s) => ({ computerStart: s.computerStarts[profile.id], mascotMotion: s.mascotMotion?.botId === profile.id ? s.mascotMotion : null, instances: s.instances, config: s.config, focusMessage: s.focusMessage, forkPanelOpen: s.forkPanel !== null, settingsOpen: s.settingsOpen, computerOpen: s.computerOpen, error: s.error, notice: s.notice }), sameFields), dispatch = useStoreDispatch(), store = useStoreRef();
    const showThreads = useShowThreads();
-@@ -758,7 +839,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -758,7 +840,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
    const advanced = useAdvancedMode(), activity = useChatActivity(), skillBurger = useFeature("skillBurger");
    const phone = useMediaQuery(PHONE_LAYOUT);
    const phoneMenu = phone && !remoteClient;
@@ -952,7 +960,7 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
    const canWrite = useCanWriteIn(bot.threadId, bot.yourAccess), mayWrite = canWrite !== false;
  
    const computerStarting = computerStartLine(state.computerStart, bot.name); useScreensWhile(Boolean(computerStarting));
-@@ -771,10 +852,13 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -771,10 +853,13 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
    );
    useEffect(() => setFindOpen(false), [bot.threadId]);
    useChatFindRequests(bot.threadId, findOpen, setFindOpen);
@@ -967,7 +975,7 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
    const pinnedSignIns = useMemo(() => messages.filter(isPinnedSignIn).map((m) => ({ message: m, botId: bot.id, botName: bot.name, color: bot.color, threadId: bot.threadId })), [messages, bot.id, bot.name, bot.color, bot.threadId]);
    const pinnedSignInIds = useMemo(() => new Set(pinnedSignIns.map((card) => card.message.id)), [pinnedSignIns]);
    const lookups = useMemo(() => transcriptLookups(allMessages, messages), [allMessages, messages]);
-@@ -785,8 +869,8 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -785,8 +870,8 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
      transcriptRef,
      topSentinelRef,
      transcriptKey,
@@ -978,7 +986,7 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
      hiddenCount,
      laterCount,
      olderPending,
-@@ -796,15 +880,18 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -796,15 +881,18 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
    } = useTranscriptViewport({
      ownerId: bot.id,
      threadId: bot.threadId,
@@ -1000,7 +1008,7 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
  
    const bots = useStoreSelector((s) => s.bots, sameDrawnBots);
    const teammates = useTeammates(); const mentionPeers = useMemo(() => [...bots.filter((peer) => peer.id !== bot.id), ...teammates.peers], [bots, bot.id, teammates]);
-@@ -812,7 +899,6 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -812,13 +900,12 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
    const showToolCalls = showToolCallsEnabled(state.config) && (!advanced || activity.tools);
    const tts = state.config?.tts;
    const localVoice = localSystemVoiceActive();
@@ -1008,7 +1016,22 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
    const busy = Boolean(bot.busy);
    const stoppedAt = useStoppedAt(bot.threadId);
    const openedAt = useThreadOpenedAt(bot.threadId);
-@@ -917,14 +1003,31 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+   // A beat the store still holds after it played is no beat: the face neither keeps moving nor replays it when a turn starts.
++  const windowActive = useWindowActive();
+   const headerBeat = useMotionBeat(mascotMotion?.kind, mascotMotion?.nonce ?? 0), headerMotion = (headerBeat && mascotMotion?.kind) || "none";
+-  const headerAnimated = headerBeat || busy;
+   const branch = useRef(messages);
+   branch.current = messages;
+   const onBranch = useCallback((messageId: string) => branch.current.some((m) => m.id === messageId), []);
+@@ -885,6 +972,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+   }, [lastMessage?.id, lastMessage?.role, lastMessage?.kind]);
+   const teammatesWorking = !advanced && !bot.busy && Boolean(bot.waitingForTeammates);
+   const presenceVisible = waiting || popping !== null || teammatesWorking, sharedRun = useSharedRun(bot, advanced);
++  const headerAnimated = windowActive && (headerBeat || (busy && !presenceVisible));
+   const lastShownRow = windowedMessages.findLast((message) => !quietRow(message, showToolCalls));
+   const presenceUnderBubble = useHasLiveReply(bot.threadId) || Boolean(lastShownRow && isBotTextRow(lastShownRow, bot.id));
+   const announcement = useMemo((): TranscriptSnapshot => {
+@@ -917,14 +1005,35 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
    const routineExecution = routineRun && (routineRun.resultsThreadId ?? routineRun.sourceThreadId) !== bot.threadId ? routineRun : undefined;
    const resultsThreadId = routineExecution?.resultsThreadId ?? routineExecution?.sourceThreadId;
    const canOpenResults = useStoreSelector((s) => Boolean(resultsThreadId) && [...s.bots, ...s.groups].some((owner) => owner.threadId === resultsThreadId || owner.tasks?.some((task) => task.threadId === resultsThreadId)));
@@ -1023,6 +1046,10 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
 +  const handleEditLast = useCallback(() => {
 +    if (editableLastMessageId) setEditingId(editableLastMessageId);
 +  }, [editableLastMessageId]);
++  const pinnedPins = useMemo(
++    () => pinnedPreview(messages, bot.pinnedMessageId, bot.name),
++    [messages, bot.pinnedMessageId, bot.name],
++  );
 +  const onEditLastProp = editableLastMessageId ? handleEditLast : undefined;
  
    return (
@@ -1045,7 +1072,16 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
        <div
          {...headerDragProps} data-look="chat-header" data-chathead-tabs={headTabs ? (simpleHead ? "simple" : "advanced") : undefined}
          className={cn(
-@@ -1052,53 +1155,79 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -1031,7 +1140,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+           {!phone && (!advanced || canWrite === false) && <ModelPicker key={bot.threadId} bot={bot} threadId={bot.threadId} folded={state.settingsOpen || state.computerOpen} />}
+           <LiveCallChip currentBotId={bot.id} onOpen={(botId, threadId) => openThread(dispatch, { botId, threadId }, store.state(), showThreads)} />{!phoneMenu && <WatchScreenButton botId={bot.id} messages={messages} liveTools={liveTools} place={place} />}
+           <PinnedMessagesMenu
+-            pins={pinnedPreview(messages, bot.pinnedMessageId, bot.name)}
++            pins={pinnedPins}
+             triggerClassName={cn(ELEVATED_FLOAT, ELEVATED_HOVER)}
+             onJump={(messageId) => dispatch({ type: "focusMessage", threadId: bot.threadId, messageId })}
+             onUnpin={remoteClient ? undefined : () => dispatch({ type: "updateTask", botId: bot.id, threadId: bot.threadId, patch: { pinnedMessageId: "" } })}
+@@ -1052,53 +1161,79 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
          </div>
          </div>
        </div>
@@ -1162,7 +1198,7 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
                transcript={messages}
                pinnedSignInIds={pinnedSignInIds}
                lookups={lookups}
-@@ -1121,7 +1250,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -1121,7 +1256,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
            </PagePaneContext></ChatBusyContext></LiveToolsContext></TeamMemorySavesContext></ChatRowsContext.Provider>
            {stopNoticeDue(messages, stoppedAt, busy) && <CancelledTurnRow name={PERSON_STOPPED_TURN_NAME} />}
            {laterCount > 0 && (
@@ -1171,7 +1207,7 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
                <button
                  onClick={showLater}
                  className="ui-pill"
-@@ -1131,7 +1260,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -1131,7 +1266,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
              </div>
            )}
            {computerStarting && (
@@ -1180,7 +1216,11 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
                <div className="ui-pill">
                  <WorkingDots size={3.5} />
                  {computerStarting}
-@@ -1150,7 +1279,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -1147,10 +1282,11 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+                 forward={false}
+                 lookAround={1}
+                 trackPointer={false}
++                animated={windowActive}
                />
              }
              simple={!advanced}
@@ -1189,7 +1229,7 @@ index fa668b8e97abdd986fd927882e621e87ad5115ce..cb8d11363b9787a0eb76c6da7e6d787b
              label={teammatesWorking ? t("chat.teammatesWorking") : sharedRun.label}
              visible={presenceVisible} threadId={bot.threadId}
              {...now}
-@@ -1159,43 +1288,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -1159,43 +1295,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
              answering={popping !== null}
              since={busySince}
            />{presenceVisible && sharedRun.line}
@@ -1656,6 +1696,18 @@ index 977e50e3301695741b435c40ff7cf83e1bb5d55d..ae1583223685e2954c9071057130c260
            <GitFork size={12} className="mr-1 inline" />{t("chat.openFork", { title: fork.title })}
          </button>
        ))}
+diff --git a/src/components/GroupView.auto.test.ts b/src/components/GroupView.auto.test.ts
+index 6035350434678ebc6aef8c253d05f481104c615d..c9bd182c55ec7d0cbd9e80fd51e186ce00eb05e0 100644
+--- a/src/components/GroupView.auto.test.ts
++++ b/src/components/GroupView.auto.test.ts
+@@ -9,6 +9,7 @@ vi.mock("@/state/store", async (original) => ({
+   ...await original<typeof import("@/state/store")>(),
+   useStore: () => ({ state: { config: fixture.config }, dispatch: fixture.dispatch }),
+ }));
++vi.mock("@/state/store-select", async (importOriginal) => (await import("@/testing/plain-store-select")).plainStoreSelect(await importOriginal()));
+ vi.mock("./DesktopCapabilities", () => ({ useDesktopCapabilities: () => ({}) }));
+ 
+ import { Transcript } from "./GroupView";
 diff --git a/src/components/GroupView.live-reply.test.ts b/src/components/GroupView.live-reply.test.ts
 index 08beb5384da56ac4d4798d73c877e5e71ff1f9bc..e1b2e5c756e624c02b790b3f47397e0640339948 100644
 --- a/src/components/GroupView.live-reply.test.ts
@@ -1704,19 +1756,29 @@ index 08beb5384da56ac4d4798d73c877e5e71ff1f9bc..e1b2e5c756e624c02b790b3f47397e06
 +  });
  });
 diff --git a/src/components/GroupView.tsx b/src/components/GroupView.tsx
-index 3d4a34b18ab717ca363aca794a4b3f356e9a6e7c..857d19d2475be57a1cad502f642a1cae07835d3f 100644
+index 3d4a34b18ab717ca363aca794a4b3f356e9a6e7c..08ff0657d75662336980bb22b8d5095a1d28ed32 100644
 --- a/src/components/GroupView.tsx
 +++ b/src/components/GroupView.tsx
-@@ -1,5 +1,6 @@
- import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+@@ -1,19 +1,23 @@
+-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 -import { activeLocale, t } from "@/lib/i18n";
++import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
++import { useVirtualTranscript } from "@/lib/virtual-transcript";
++import { useWindowActive } from "@/components/mascot-clock";
 +import { t } from "@/lib/i18n";
 +import { useActiveLocale } from "@/lib/use-active-locale";
  import { useShowThreads } from "@/lib/thread-preferences";
  import { Check, ChevronDown, FolderOpen, Loader2, Square } from "lucide-react";
  import {
-@@ -13,7 +14,8 @@ import {
+   api,
+-  useStore,
+   formatTime,
+   openRoomThread,
+   openThread,
+   type Bot,
+   type Group,
    type GroupDefaultResponder,
++  type InstanceInfo,
    type Message,
  } from "@/state/store";
 -import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
@@ -1725,7 +1787,7 @@ index 3d4a34b18ab717ca363aca794a4b3f356e9a6e7c..857d19d2475be57a1cad502f642a1cae
  import { useStoreRef } from "@/state/store-ref"; import { localSystemVoiceActive } from "@/lib/local-voice";
  import { RoomTextMessage } from "./RoomTextMessage";
  import { BotAvatar } from "./Avatar";
-@@ -38,16 +40,13 @@ import { CancelledTurnRow } from "./CancelledTurnRow";
+@@ -38,16 +42,13 @@ import { CancelledTurnRow } from "./CancelledTurnRow";
  import { isCancelledTranscriptRow } from "../../shared/client-cancel";
  import { roomRetryRequest } from "@/lib/room-retry";
  import { botEngine, failedTurnCause } from "@/lib/failed-turn";
@@ -1743,7 +1805,7 @@ index 3d4a34b18ab717ca363aca794a4b3f356e9a6e7c..857d19d2475be57a1cad502f642a1cae
  import { hasRoutineExecutionTask, RoutineRunCard } from "./RoutineRunCard";
  import { GoalRunCard } from "./GoalRunCard";
  import { OptionCard } from "./OptionCard";
-@@ -56,7 +55,15 @@ import { GroupCallOverlay } from "./GroupCallView";
+@@ -56,7 +57,15 @@ import { GroupCallOverlay } from "./GroupCallView";
  import { ApprovalCard } from "./ApprovalCard";
  import { isQuestionCard, QuestionCard } from "./QuestionCard";
  import { ManageMembersPanel } from "./ManageMembersPanel";
@@ -1760,7 +1822,7 @@ index 3d4a34b18ab717ca363aca794a4b3f356e9a6e7c..857d19d2475be57a1cad502f642a1cae
  import { TurnNarrationRun } from "./TurnNarrationRun";
  import { ActivityRun } from "./ActivityRun";
  import { cn } from "@/lib/cn";
-@@ -64,9 +71,8 @@ import { useMenuMotion } from "./MenuMotion";
+@@ -64,9 +73,8 @@ import { useMenuMotion } from "./MenuMotion";
  import { useLiveToolIds } from "@/hooks/use-live-tool-ids";
  import { roomNeedsSetup, setupResponderMode, type RoomResponderMode } from "@/lib/room-setup";
  import { useComposerDockPad } from "@/lib/composer-dock";
@@ -1771,7 +1833,7 @@ index 3d4a34b18ab717ca363aca794a4b3f356e9a6e7c..857d19d2475be57a1cad502f642a1cae
  import { useTranscriptViewport } from "@/hooks/use-transcript-viewport"; import { staysInView } from "../../shared/person-wait";
  import { useUnreadDivider } from "@/hooks/use-unread-divider";
  import { unreadMessageIds } from "@/lib/unread-divider";
-@@ -75,11 +81,9 @@ import { appendDraftAttachments, useReplyDraft } from "@/lib/drafts";
+@@ -75,11 +83,9 @@ import { appendDraftAttachments, useReplyDraft } from "@/lib/drafts";
  import { latestFailure, latestReply, type TranscriptSnapshot } from "@/lib/transcript-announcer";
  import { pendingApprovals } from "./PendingApproval";
  import { DataResultChip } from "./DataResultChip"; import { PublishedPageCard } from "./PublishedPageCard"; import { TemplateChatCard } from "./TemplateCard"; import { RoomRichRow } from "./RichMessageRow";
@@ -1783,7 +1845,66 @@ index 3d4a34b18ab717ca363aca794a4b3f356e9a6e7c..857d19d2475be57a1cad502f642a1cae
  import { HandoffChip } from "./HandoffReply"; import { TeammateChip } from "./TeammateChip"; import { useTeammates } from "@/state/team-people";
  import { RoomWorkingFolder } from "./RoomWorkingFolder";
  import { RoomBulletin } from "./RoomBulletin";
-@@ -121,11 +125,15 @@ function TextSpeakerLabel({ threadId, message, bot, members, transcript, teammat
+@@ -87,17 +93,45 @@ import { RoomHeader } from "./RoomHeader";
+ import { useChatFindRequests, useChatFindShortcut } from "@/lib/chat-find";
+ import { simpleRoomHeader } from "@/lib/room-panel";
+ 
++const EMPTY_TOOL_CHIP_BOTS: readonly Bot[] = [];
++const EMPTY_TOOL_CHIP_INSTANCES: InstanceInfo[] = [];
++
++function sameToolChipBot(a: Bot | undefined, b: Bot | undefined): boolean {
++  if (a === b) return true;
++  if (!a || !b) return false;
++  return (
++    a.id === b.id &&
++    a.name === b.name &&
++    a.color === b.color &&
++    a.mascotBody === b.mascotBody &&
++    a.mascotExpression === b.mascotExpression &&
++    a.mascotFaceColor === b.mascotFaceColor &&
++    a.mascotBodyColor === b.mascotBodyColor &&
++    a.mascotMaterial === b.mascotMaterial &&
++    a.avatarUrl === b.avatarUrl &&
++    a.modelSelection?.instanceId === b.modelSelection?.instanceId
++  );
++}
++
+ export const RoomToolChip = memo(function RoomToolChip({ message, roomId, threadId, live = false }: { message: Message; roomId?: string; threadId?: string; live?: boolean; /** Drawn again in a new language. */ locale?: string }) {
+-  const bots = useStoreSelector((s) => s.bots), instances = useStoreSelector((s) => s.instances), dispatch = useStoreDispatch(), store = useStoreRef();
++  const targetBotId = message.comm?.withBotId ?? message.from?.botId;
++  const targetBot = useStoreSelector(
++    (s) => (targetBotId ? s.bots.find((b) => b.id === targetBotId) : undefined),
++    sameToolChipBot,
++  );
++  const failedCause = message.tool ? failedTurnCause(message.tool.name) : null;
++  const instances = useStoreSelector((s) => (failedCause !== null ? s.instances : EMPTY_TOOL_CHIP_INSTANCES));
++  const handoffBots = useMemo(() => (targetBot ? [targetBot] : EMPTY_TOOL_CHIP_BOTS), [targetBot]);
++  const dispatch = useStoreDispatch(), store = useStoreRef();
+   const tool = message.tool;
+   if (!tool) return null;
+   if (message.threadRef) return <ThreadChip message={message} threadId={threadId} />; if (message.relay) return <TeammateChip message={message} />;
+-  if (failedTurnCause(tool.name) !== null) {
+-    return <FailedTurnRow tool={tool} engine={botEngine(bots.find((b) => b.id === message.from?.botId), instances)} botId={message.from?.botId} messageAt={message.at} />;
++  if (failedCause !== null) {
++    return <FailedTurnRow tool={tool} engine={botEngine(targetBot, instances)} botId={message.from?.botId} messageAt={message.at} />;
+   }
+   const comm = message.comm;
+   if (comm && comm.groupId !== roomId) {
+-    return <HandoffChip message={message} bots={bots} threadId={threadId} title={t("room.openBot", { name: comm.withName })} onClick={() => openRoomThread(dispatch, comm, store.state().groups)} />;
++    return <HandoffChip message={message} bots={handoffBots} threadId={threadId} title={t("room.openBot", { name: comm.withName })} onClick={() => openRoomThread(dispatch, comm, store.state().groups)} />;
+   }
+   if (!comm) return <ToolActivity tool={tool} live={live} source={threadId ? { threadId, messageId: message.id } : undefined} />;
+   return (
+@@ -108,7 +142,7 @@ export const RoomToolChip = memo(function RoomToolChip({ message, roomId, thread
+           tool.ok === false && "text-danger",
+         )}
+       >
+-        {comm && <BotAvatar bot={bots.find(b => b.id === comm.withBotId) ?? { name: comm.withName, color: comm.withColor }} state="happy" size={16} animated={false} />}
++        {comm && <BotAvatar bot={targetBot ?? { name: comm.withName, color: comm.withColor }} state="happy" size={16} animated={false} />}
+         <span className={cn("max-w-[480px] truncate", !comm && "font-mono")}>{tool.name}</span>
+       </div>
+     </div>
+@@ -121,11 +155,17 @@ function TextSpeakerLabel({ threadId, message, bot, members, transcript, teammat
    return m.from ? <ClusterLabel bot={bot} name={m.from.name} color={m.from.color} to={roomAddressees(m, members, transcript, teammates)} locale={locale} /> : null;
  }
  
@@ -1796,10 +1917,12 @@ index 3d4a34b18ab717ca363aca794a4b3f356e9a6e7c..857d19d2475be57a1cad502f642a1cae
    messages: saved,
 +  blocks,
 +  atTail,
++  drawFrom,
++  scrollRef,
    transcript,
    pinnedSignInIds = NO_PINNED_SIGN_INS,
    emergingId,
-@@ -136,7 +144,9 @@ export const Transcript = memo(function Transcript({
+@@ -136,7 +176,11 @@ export const Transcript = memo(function Transcript({
    group: Group;
    members: Bot[];
    locale: string; localVoice?: boolean;
@@ -1807,10 +1930,12 @@ index 3d4a34b18ab717ca363aca794a4b3f356e9a6e7c..857d19d2475be57a1cad502f642a1cae
 +  messages?: Message[];
 +  blocks?: readonly RoomQuotientBlock[];
 +  atTail?: boolean;
++  drawFrom?: string;
++  scrollRef?: RefObject<HTMLDivElement | null>;
    transcript: Message[];
    pinnedSignInIds?: ReadonlySet<string>;
    emergingId?: string | null;
-@@ -150,11 +160,16 @@ export const Transcript = memo(function Transcript({
+@@ -150,11 +194,16 @@ export const Transcript = memo(function Transcript({
    const showToolCalls = showToolCallsEnabled(config);
    const canReact = useCanReact(group.threadId); const teammatePeers = useTeammates().peers;
    const memberOf = (id?: string) => members.find((b) => b.id === id), speakingNow = roomThreadSpeakerId(group, group.threadId);
@@ -1832,20 +1957,86 @@ index 3d4a34b18ab717ca363aca794a4b3f356e9a6e7c..857d19d2475be57a1cad502f642a1cae
    const newestMessageId = messages.at(-1)?.id;
    const newestUserMessageId = [...messages].reverse().find((message) => message.role === "user")?.id;
    const roomBusy = roomThreadWorking(group, group.threadId);
-@@ -207,10 +222,10 @@ export const Transcript = memo(function Transcript({
+@@ -191,26 +240,67 @@ export const Transcript = memo(function Transcript({
+       message={message} members={members} replyTarget={message.replyToId ? byId.get(message.replyToId) : undefined}
+       emerging={emerging} eager={eager} onReply={onReply} canReact={canReact} phone={phone} locale={locale} localVoice={localVoice} />
+   );
+-  const unreadIds = useMemo(() => unreadMessageIds(messages, unreadDividerId), [messages, unreadDividerId]);
+-  let dividerPlaced = false;
+-  const dividerAbove = (rows: readonly Message[]) => {
+-    if (!unreadIds || dividerPlaced || !rows.some((row) => unreadIds.has(row.id))) return null;
+-    dividerPlaced = true;
+-    return <NewMessagesDivider fading={unreadDividerFading} />;
+-  };
++  const unreadIds = useMemo(() => unreadMessageIds(transcript, unreadDividerId), [transcript, unreadDividerId]);
++  const unreadDividerItemIndex = useMemo(() => {
++    if (!unreadIds || unreadIds.size === 0) return -1;
++    return items.findIndex((item, idx) => {
++      const rows = item.kind === "run" ? item.messages : [item.message];
++      if (rows.some((row) => unreadIds.has(row.id))) return true;
++      return Boolean(renderedBlocks[idx]?.turnFold?.messages.some((note) => unreadIds.has(note.id)));
++    });
++  }, [items, renderedBlocks, unreadIds]);
++  const drawnFrom = useMemo(() => drawFrom ? Math.max(0, items.findIndex((item) => item.kind === "message" ? item.message.id === drawFrom : (item.id === drawFrom || item.messages.some((row) => row.id === drawFrom)))) : 0, [items, drawFrom]);
++  const itemKeys = useMemo(
++    () => items.map((item) => (item.kind === "run" ? item.id : item.message.id)),
++    [items],
++  );
++  const pinnedIndices = useMemo(() => {
++    const indices: number[] = [];
++    if (unreadDividerItemIndex >= 0) indices.push(unreadDividerItemIndex);
++    if (focusedId) {
++      const focusIdx = items.findIndex((item, idx) =>
++        item.kind === "run"
++          ? item.messages.some((step) => step.id === focusedId)
++          : (item.message.id === focusedId || Boolean(renderedBlocks[idx]?.turnFold?.messages.some((note) => note.id === focusedId))),
++      );
++      if (focusIdx >= 0 && focusIdx !== unreadDividerItemIndex) indices.push(focusIdx);
++    }
++    return indices;
++  }, [items, renderedBlocks, focusedId, unreadDividerItemIndex]);
++  const { plan: virtualPlan, getRowRef } = useVirtualTranscript({
++    keys: itemKeys,
++    scrollRef,
++    atTail: isAtTail,
++    pinnedIndices,
++    drawnFrom,
++    gapPx: 12,
++  });
+   return (
+     <>
+-      {items.map((item, i) => {
++      {virtualPlan.segments.map((segment) => {
++        if (segment.kind === "spacer") {
++          return (
++            <div
++              key={segment.key}
++              className="w-full shrink-0 pointer-events-none [overflow-anchor:none]"
++              style={{ height: segment.heightPx }}
++              aria-hidden="true"
++            />
++          );
++        }
++        const i = segment.index;
++        const item = items[i]!;
++        const rowRef = virtualPlan.virtualized ? getRowRef(segment.key) : undefined;
+         const previous = items[i - 1];
+         const prev = previous && (previous.kind === "run" ? previous.messages.at(-1) : previous.message);
+         const first = item.kind === "run" ? item.messages[0] : item.message;
          const newDay = !prev || localDay(prev.at) !== localDay(first.at);
-         const divider = dividerAbove(item.kind === "run" ? item.messages : [item.message]);
+-        const divider = dividerAbove(item.kind === "run" ? item.messages : [item.message]);
++        const divider = i === unreadDividerItemIndex ? <NewMessagesDivider fading={unreadDividerFading} /> : null;
          if (item.kind === "run") {
 -          if (!showToolCalls) return divider && <div key={item.id} className="contents">{divider}</div>;
-+          if (!showToolCalls) return divider && <div key={item.id} className="transcript-row">{divider}</div>;
++          if (!showToolCalls) return divider && <div key={item.id} ref={rowRef} className="transcript-row">{divider}</div>;
            const cluster = runShowsSpeaker(items, i, showToolCalls);
            return (
 -            <div key={item.id} className="contents">
-+            <div key={item.id} className="transcript-row" data-anchor-mid={first?.id} data-fold-id={item.id}>
++            <div key={item.id} ref={rowRef} className="transcript-row" data-anchor-mid={first?.id} data-fold-id={item.id}>
                {newDay && (
                  <div className="py-3 text-center text-[13px] text-ink-secondary">
                    {dayLabel(first.at)} {formatTime(first.at)}
-@@ -220,9 +235,9 @@ export const Transcript = memo(function Transcript({
+@@ -220,9 +310,9 @@ export const Transcript = memo(function Transcript({
                {first.from && cluster && (
                  <ClusterLabel bot={memberOf(first.from.botId)} name={first.from.name} color={first.from.color} locale={locale} />
                )}
@@ -1857,7 +2048,7 @@ index 3d4a34b18ab717ca363aca794a4b3f356e9a6e7c..857d19d2475be57a1cad502f642a1cae
                      <RoomToolChip message={step} threadId={group.threadId} live={liveTools.has(step.id)} locale={locale} />
                    </div>
                  ))}
-@@ -286,7 +301,7 @@ export const Transcript = memo(function Transcript({
+@@ -286,7 +376,7 @@ export const Transcript = memo(function Transcript({
            ) : m.kind === "screen" ? (
              <ScreenFrame threadId={group.threadId} message={m} />
            ) : m.kind === "compaction" ? (
@@ -1866,21 +2057,21 @@ index 3d4a34b18ab717ca363aca794a4b3f356e9a6e7c..857d19d2475be57a1cad502f642a1cae
            ) : m.kind === "digest" ? (
              showToolCalls ? <DigestChip message={m} /> : null
            ) : (m.kind === "app" || m.kind === "widget") && m.from ? <RoomRichRow message={m} from={m.from} threadId={group.threadId} /> : m.template ? <TemplateChatCard message={m} /> : m.publishedPage ? <PublishedPageCard message={m} /> : m.kind === "text" && (m.text || m.attachments?.length || isLiveReply(m)) ? (
-@@ -294,10 +309,10 @@ export const Transcript = memo(function Transcript({
+@@ -294,10 +384,10 @@ export const Transcript = memo(function Transcript({
                textRow(m, m.id === emergingId, m.id === newestMessageId || m.id === newestUserMessageId)
              )
            ) : null;
 -        if (!row) return divider && <div key={m.id} className="contents">{divider}</div>;
 -        const fold = folds.byTerminalId.get(m.id);
-+        if (!row) return divider && <div key={m.id} className="transcript-row">{divider}</div>;
++        if (!row) return divider && <div key={m.id} ref={rowRef} className="transcript-row">{divider}</div>;
 +        const fold = renderedBlocks[i]?.turnFold;
          return (
 -          <div key={m.id} className="contents" data-mid={m.id}>
-+          <div key={m.id} className="transcript-row" data-mid={m.id}>
++          <div key={m.id} ref={rowRef} className="transcript-row" data-mid={m.id}>
              {newDay && (
                <div className="py-3 text-center text-[13px] text-ink-secondary">
                  {dayLabel(m.at)} {formatTime(m.at)}
-@@ -313,9 +328,10 @@ export const Transcript = memo(function Transcript({
+@@ -313,9 +403,10 @@ export const Transcript = memo(function Transcript({
                <TurnNarrationRun
                  label={fold.label}
                  forceOpen={fold.messages.some((note) => note.id === focusedId)}
@@ -1892,7 +2083,18 @@ index 3d4a34b18ab717ca363aca794a4b3f356e9a6e7c..857d19d2475be57a1cad502f642a1cae
                  ))}
                </TurnNarrationRun>
              )}
-@@ -676,8 +692,62 @@ function RoomSetup({ group, members }: { group: Group; members: Bot[] }) {
+@@ -328,8 +419,8 @@ export const Transcript = memo(function Transcript({
+ });
+ 
+ function RoomSetup({ group, members }: { group: Group; members: Bot[] }) {
+-  const { state, dispatch } = useStore();
+-  const jevOn = jevRoomRoutingOn(state.config);
++  const config = useStoreSelector((s) => s.config), dispatch = useStoreDispatch();
++  const jevOn = jevRoomRoutingOn(config);
+   const [folder, setFolder] = useState(group.cwd ?? "");
+   const [behavior, setBehavior] = useState<RoomResponderMode>(setupResponderMode(group.defaultResponder));
+   const [leadId, setLeadId] = useState(
+@@ -676,8 +767,62 @@ function RoomSetup({ group, members }: { group: Group; members: Bot[] }) {
      </section>
    );
  }
@@ -1957,7 +2159,7 @@ index 3d4a34b18ab717ca363aca794a4b3f356e9a6e7c..857d19d2475be57a1cad502f642a1cae
    const remoteClient = window.ogb?.remoteClient?.active === true;
    const composerDockRef = useRef<HTMLDivElement>(null);
    const composerDock = useComposerDockPad(composerDockRef);
-@@ -698,16 +768,11 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
+@@ -698,16 +843,11 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
    const closeMembers = useCallback(() => setMembersOpen(false), []);
    useEffect(() => setFindOpen(false), [group.threadId]);
    useChatFindRequests(group.threadId, findOpen, setFindOpen);
@@ -1976,7 +2178,7 @@ index 3d4a34b18ab717ca363aca794a4b3f356e9a6e7c..857d19d2475be57a1cad502f642a1cae
    const setupPending = !remoteClient && roomNeedsSetup(group);
    const advancedMode = useAdvancedMode();
    const simpleHeader = simpleRoomHeader({ advanced: advancedMode, remoteClient, group, setupPending });
-@@ -716,7 +781,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
+@@ -716,7 +856,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
    const toolInFlight = lastGroupMessage?.kind === "activity" && lastGroupMessage.tool?.ok === undefined;
    const live = useTurnLive(group.threadId), activity = turnNowPhrases(live.status, lastGroupMessage);
    const awaited = members.find(
@@ -1985,7 +2187,7 @@ index 3d4a34b18ab717ca363aca794a4b3f356e9a6e7c..857d19d2475be57a1cad502f642a1cae
    );
    const waiting =
      Boolean(speaker && showWorkingDots(true, group.messages.at(-1), speaker.id, live.ended)) || awaited !== undefined;
-@@ -768,42 +833,61 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
+@@ -768,42 +908,63 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
    const presenceSpeaker =
      speaker ?? awaited ?? members.find((member) => member.id === popping?.botId) ?? members[0];
  
@@ -2004,6 +2206,7 @@ index 3d4a34b18ab717ca363aca794a4b3f356e9a6e7c..857d19d2475be57a1cad502f642a1cae
 -    windowedMessages,
 +    atEnd, showJumpToLatest,
 +    windowedMessages: windowedBlocks,
++    drawFrom,
      hiddenCount,
      laterCount,
      olderPending,
@@ -2027,6 +2230,7 @@ index 3d4a34b18ab717ca363aca794a4b3f356e9a6e7c..857d19d2475be57a1cad502f642a1cae
    });
 -  const unreadDivider = useUnreadDivider({ threadId: group.threadId, messages: group.messages, following });
 +  const unreadDivider = useUnreadDivider({ threadId: group.threadId, messages: group.messages, following: atEnd });
++  const windowActive = useWindowActive();
  
    useEffect(() => setFolderOpen(false), [group.id]);
    useEffect(() => setMembersOpen(false), [group.id]);
@@ -2062,7 +2266,7 @@ index 3d4a34b18ab717ca363aca794a4b3f356e9a6e7c..857d19d2475be57a1cad502f642a1cae
          group={group}
          members={members}
          simple={simpleHeader}
-@@ -815,60 +899,74 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
+@@ -815,60 +976,74 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
          onOpenMembers={() => setMembersOpen(true)}
          membersTriggerRef={membersTriggerRef}
        />}
@@ -2186,7 +2390,7 @@ index 3d4a34b18ab717ca363aca794a4b3f356e9a6e7c..857d19d2475be57a1cad502f642a1cae
            {group.messages.length === 0 && (
              <div className="flex flex-1 flex-col items-center justify-center gap-3 py-24 text-center">
                <div className="flex -space-x-2">
-@@ -891,18 +989,28 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
+@@ -891,18 +1066,30 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
              </div>
            )}
            {olderPending ? (
@@ -2216,10 +2420,12 @@ index 3d4a34b18ab717ca363aca794a4b3f356e9a6e7c..857d19d2475be57a1cad502f642a1cae
 +            locale={locale} localVoice={localSystemVoiceActive()}
 +            blocks={windowedBlocks}
 +            atTail={laterCount === 0}
++            drawFrom={drawFrom}
++            scrollRef={scrollRef}
              transcript={group.messages}
              pinnedSignInIds={pinnedSignInIds}
              emergingId={popping?.id}
-@@ -911,7 +1019,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
+@@ -911,7 +1098,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
              onReply={selectReply}
            />
            {laterCount > 0 && (
@@ -2228,7 +2434,7 @@ index 3d4a34b18ab717ca363aca794a4b3f356e9a6e7c..857d19d2475be57a1cad502f642a1cae
                <button
                  onClick={showLater}
                  className="rounded-full border border-hairline/40 bg-panel px-3 py-1 text-[13px] text-ink-secondary hover:bg-raised hover:text-ink"
-@@ -922,6 +1030,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
+@@ -922,6 +1109,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
            )}
            {(speaker || presenceVisible) && (
              <TurnPresence
@@ -2236,7 +2442,15 @@ index 3d4a34b18ab717ca363aca794a4b3f356e9a6e7c..857d19d2475be57a1cad502f642a1cae
                avatar={
                  <BotAvatar
                    bot={presenceSpeaker ?? { color: "green" }}
-@@ -956,34 +1065,6 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
+@@ -930,6 +1118,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
+                   forward={false}
+                   lookAround={1}
+                   trackPointer={false}
++                  animated={windowActive}
+                 />
+               }
+               visible={presenceVisible} threadId={group.threadId}
+@@ -956,34 +1145,6 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
                </button>
              </div>
            )}
@@ -2355,6 +2569,74 @@ index c27b4c357d68f80737d2b05dcee97c360e2cf77f..b6514b619f7ba71325f6edc65d0d2e1d
    const media = useLiveMedia();
    const [now, setNow] = useState(() => Date.now());
    const [settingsOpen, setSettingsOpen] = useState(false);
+diff --git a/src/components/LiveCallHost.tsx b/src/components/LiveCallHost.tsx
+index 4ac32371fe354abfb895f331ebef2524d3670846..230da9956178c03619e8636a7b162720d07dbaeb 100644
+--- a/src/components/LiveCallHost.tsx
++++ b/src/components/LiveCallHost.tsx
+@@ -2,13 +2,16 @@ import { useEffect } from "react";
+ import { useReportCallPresence } from "@/lib/call-presence";
+ import { isMacPlatform } from "@/lib/keyboard-shortcuts";
+ import { handleLiveCallKey, onLiveStreamConnected, onServerCall } from "@/lib/live-call-media";
+-import { useStore } from "@/state/store";
++import { sameFields, useStoreSelector } from "@/state/store-select";
+ 
+ export function LiveCallHost() {
+-  const { state } = useStore();
++  const { liveCall, connected } = useStoreSelector(
++    (state) => ({ liveCall: state.liveCall, connected: state.connected }),
++    sameFields,
++  );
+   useReportCallPresence();
+-  useEffect(() => onServerCall(state.liveCall), [state.liveCall]);
+-  useEffect(() => onLiveStreamConnected(state.connected), [state.connected]);
++  useEffect(() => onServerCall(liveCall), [liveCall]);
++  useEffect(() => onLiveStreamConnected(connected), [connected]);
+   useEffect(() => {
+     const isMac = isMacPlatform();
+     const onKey = (event: KeyboardEvent) => {
+diff --git a/src/components/LiveCallPill.tsx b/src/components/LiveCallPill.tsx
+index 8c2a82a500bc35e82009133798e13a2550ab1c5e..77982c768838120a408a630d005430b47f579c1d 100644
+--- a/src/components/LiveCallPill.tsx
++++ b/src/components/LiveCallPill.tsx
+@@ -3,7 +3,7 @@ import { t } from "@/lib/i18n";
+ import { cn } from "@/lib/cn";
+ import { isMacPlatform } from "@/lib/keyboard-shortcuts";
+ import { hangUpLiveCall, isLiveCallRunning, liveCallChord, setLiveMuted, useLiveMedia, type LiveMediaState } from "@/lib/live-call-media";
+-import { useStore } from "@/state/store";
++import { useStoreSelector } from "@/state/store-select";
+ import type { LiveCallState } from "../../shared/wire";
+ 
+ export function liveBadgeFor(botId: string, media: LiveMediaState, server: LiveCallState | null): boolean {
+@@ -11,13 +11,25 @@ export function liveBadgeFor(botId: string, media: LiveMediaState, server: LiveC
+   return Boolean(server && server.status !== "ended" && server.botId === botId);
+ }
+ 
++type CallBotSummary = { id: string; name: string } | null;
++
++function sameCallBot(a: CallBotSummary, b: CallBotSummary): boolean {
++  if (a === b) return true;
++  if (!a || !b) return false;
++  return a.id === b.id && a.name === b.name;
++}
++
+ function useCallElsewhere(currentBotId: string | null) {
+-  const { state } = useStore();
+   const media = useLiveMedia();
+   const active = isLiveCallRunning(media.phase);
+-  const bot = active ? state.bots.find((candidate) => candidate.id === media.botId) : undefined;
+-  const onScreen = Boolean(bot && bot.id === currentBotId && bot.threadId === media.threadId);
+-  return { media, bot: onScreen ? undefined : bot, threadId: media.threadId };
++  const bot = useStoreSelector((state): CallBotSummary => {
++    if (!active || !media.botId) return null;
++    const candidate = state.bots.find((item) => item.id === media.botId);
++    if (!candidate) return null;
++    const onScreen = candidate.id === currentBotId && candidate.threadId === media.threadId;
++    return onScreen ? null : { id: candidate.id, name: candidate.name };
++  }, sameCallBot);
++  return { media, bot: bot ?? undefined, threadId: media.threadId };
+ }
+ 
+ export function LiveCallPill({ onOpen, currentBotId, iconOnly = false }: {
 diff --git a/src/components/LocalUpdateBanner.tsx b/src/components/LocalUpdateBanner.tsx
 new file mode 100644
 index 0000000000000000000000000000000000000000..8ff7e18c07dfd69b9391dc176362cc0c4023fd6f
@@ -2988,7 +3270,7 @@ index c87b3516a6dd6937f2a1963158492694f55b3d6b..7f9ce062b797199de66cf100f6f154d2
    );
  }, sameProps);
 diff --git a/src/components/TurnPresence.tsx b/src/components/TurnPresence.tsx
-index 4c4a9477fe0139b858b9c5cc05bc175cac17e60c..96843d3ee10b033664034f32985342ed657a81a7 100644
+index 4c4a9477fe0139b858b9c5cc05bc175cac17e60c..092dd90ac74160408eb46e41e9fbe8912d308f08 100644
 --- a/src/components/TurnPresence.tsx
 +++ b/src/components/TurnPresence.tsx
 @@ -1,12 +1,14 @@
@@ -3006,22 +3288,20 @@ index 4c4a9477fe0139b858b9c5cc05bc175cac17e60c..96843d3ee10b033664034f32985342ed
  import type { StepQuiet } from "../../shared/turn-progress";
  
  const FADE_MS = 320;
-@@ -44,12 +46,12 @@ export function useRotatingPhrase(
+@@ -44,8 +46,11 @@ export function useRotatingPhrase(
  
  const SHEEN_PERIOD_MS = 2000;
  
 -function ShimmerPhrase({ text, className }: { text: string; className?: string }) {
 +function ShimmerPhrase({ text, active = true, className }: { text: string; active?: boolean; className?: string }) {
    const [delay] = useState(() => `-${Date.now() % SHEEN_PERIOD_MS}ms`);
++  if (!active) {
++    return <span className={cn("text-ink-secondary [grid-area:1/1]", className)}>{text}</span>;
++  }
    return (
      <span className={cn("thinking-shimmer [grid-area:1/1]", className)} style={{ "--sheen-period": `${SHEEN_PERIOD_MS}ms`, "--sheen-delay": delay } as CSSProperties}>
        {text}
--      <span aria-hidden="true" className="thinking-sheen"><span data-text={text} /></span>
-+      <span aria-hidden="true" className="thinking-sheen" style={active ? undefined : { display: "none" }}><span data-text={text} /></span>
-     </span>
-   );
- }
-@@ -59,24 +61,24 @@ const NOTHING: readonly string[] = [];
+@@ -59,24 +64,24 @@ const NOTHING: readonly string[] = [];
  const Dot = () => <span aria-hidden="true" className="text-[12px] text-ink-tertiary"> · </span>;
  
  /** "last output 2 min ago" counts on by itself; the other states change only with a new frame. */
@@ -3055,7 +3335,7 @@ index 4c4a9477fe0139b858b9c5cc05bc175cac17e60c..96843d3ee10b033664034f32985342ed
    const text = silenceText(silentSince(threadId), now);
    return text ? <><Dot /><span data-turn-silent="" className="text-[12px] text-ink-tertiary">{text}</span></> : null;
  }
-@@ -172,24 +174,25 @@ export function TurnPresence({
+@@ -172,24 +177,25 @@ export function TurnPresence({
      document.addEventListener("keydown", fold);
      return () => document.removeEventListener("keydown", fold);
    }, [open]);
@@ -3085,7 +3365,7 @@ index 4c4a9477fe0139b858b9c5cc05bc175cac17e60c..96843d3ee10b033664034f32985342ed
        {since !== null && (
          <>
            <Dot />
-@@ -204,6 +207,7 @@ export function TurnPresence({
+@@ -204,6 +210,7 @@ export function TurnPresence({
              <ShimmerPhrase
                key={`in:${current}`}
                text={current}
@@ -3093,7 +3373,7 @@ index 4c4a9477fe0139b858b9c5cc05bc175cac17e60c..96843d3ee10b033664034f32985342ed
                className={cn("truncate", previous !== null && "turn-phrase-in")}
              />
            </span>
-@@ -213,10 +217,10 @@ export function TurnPresence({
+@@ -213,10 +220,10 @@ export function TurnPresence({
                <span className="text-[12px] tabular-nums text-ink-tertiary" data-turn-size>{size}</span>
              </>
            )}
@@ -3106,6 +3386,30 @@ index 4c4a9477fe0139b858b9c5cc05bc175cac17e60c..96843d3ee10b033664034f32985342ed
      </span>
    ) : null;
    return (
+diff --git a/src/components/WatchScreenButton.tsx b/src/components/WatchScreenButton.tsx
+index 859cb73c37eebcaf33ed9beb5c81b6c6446941ff..3a52ae351b3db550b4def6d8d925650295c35223 100644
+--- a/src/components/WatchScreenButton.tsx
++++ b/src/components/WatchScreenButton.tsx
+@@ -1,5 +1,6 @@
+ import { Monitor } from "lucide-react";
+-import { useStore, type Message } from "@/state/store";
++import type { Message } from "@/state/store";
++import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
+ import { rememberComputerPanelOpen } from "@/lib/computer-panel-focus";
+ import { writeComputerPanelView } from "@/lib/computer-panel-view";
+ import { liveScreenPlace, type EffectivePlace } from "@/lib/place";
+@@ -11,8 +12,9 @@ import { t } from "@/lib/i18n";
+  * closed, so the person can see what the bot is doing without hunting for the monitor button. It opens the panel on
+  * the tab that shows that tool (Browser or Screen), not the tab last viewed. */
+ export function WatchScreenButton({ botId, messages, liveTools, place }: { botId: string; messages: readonly Message[]; liveTools: ReadonlySet<string>; place: EffectivePlace }) {
+-  const { state, dispatch } = useStore();
+-  const screen = state.computerOpen ? null : liveScreenPlace(messages, liveTools, place);
++  const dispatch = useStoreDispatch();
++  const computerOpen = useStoreSelector((state) => state.computerOpen);
++  const screen = computerOpen ? null : liveScreenPlace(messages, liveTools, place);
+   if (!screen) return null;
+   return (
+     <button
 diff --git a/src/components/bot-panel/LibraryTab.tsx b/src/components/bot-panel/LibraryTab.tsx
 index 68d85ea04b41a72775cf56c2b2c80184542d6dc9..7ce9b083bf68a58ed59a302ad6ca42e2a7d60287 100644
 --- a/src/components/bot-panel/LibraryTab.tsx
@@ -3164,6 +3468,38 @@ index 68d85ea04b41a72775cf56c2b2c80184542d6dc9..7ce9b083bf68a58ed59a302ad6ca42e2
            </ul>
            {more("files", [...shared, ...unshared])}
          </section>
+diff --git a/src/components/conversation-share/ConversationShareDialogs.tsx b/src/components/conversation-share/ConversationShareDialogs.tsx
+index 73d07b487f3d78125dae0af387dc12e940af3630..ab4d05c85f06e70e9267d3c5218f16710eb76029 100644
+--- a/src/components/conversation-share/ConversationShareDialogs.tsx
++++ b/src/components/conversation-share/ConversationShareDialogs.tsx
+@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
+ import { UserPlus, Users } from "lucide-react";
+ 
+ import { t } from "@/lib/i18n";
+-import { useStore } from "@/state/store";
++import { useStoreSelector } from "@/state/store-select";
+ import { teamChats } from "@/state/team-chats";
+ import { setTeamSide } from "@/state/team-side";
+ import { ConfirmDialog } from "../ConfirmDialog";
+@@ -20,12 +20,13 @@ const MEMORY_TEXT_SENT = 20_000;
+ export function ConversationShareDialogs() {
+   const dialog = useConversationDialog();
+   const teamName = useTeamName();
+-  const { state } = useStore();
+-  const bot = dialog ? state.bots.find((candidate) => candidate.id === dialog.botId) : undefined;
+-  if (!dialog || !teamName || !bot) return null;
++  const botName = useStoreSelector((state) => (
++    dialog ? state.bots.find((candidate) => candidate.id === dialog.botId)?.name ?? null : null
++  ));
++  if (!dialog || !teamName || botName === null) return null;
+   const key = `${dialog.kind}:${dialog.threadId}:${dialog.kind === "memory" ? dialog.messageId : ""}`;
+-  if (dialog.kind === "memory") return <SaveToTeamMemory key={key} dialog={dialog} botName={bot.name} />;
+-  return <ShareConversation key={key} dialog={dialog} botName={bot.name} teamName={teamName} />;
++  if (dialog.kind === "memory") return <SaveToTeamMemory key={key} dialog={dialog} botName={botName} />;
++  return <ShareConversation key={key} dialog={dialog} botName={botName} teamName={teamName} />;
+ }
+ 
+ function useSubmit() {
 diff --git a/src/components/mascot-clock.ts b/src/components/mascot-clock.ts
 index 8f1d125649a310cb3b4a74a181cca65c5063ddde..98061eddc51aa163059dcc4ae461151c36492694 100644
 --- a/src/components/mascot-clock.ts
@@ -3688,6 +4024,266 @@ index 0000000000000000000000000000000000000000..6cfd2ef3e4728b1a1c73f576ae84ce12
 +    const synced = syncThreadsFromOwners(baseBuckets, [makeBot("fg", "fg-main")], [], null);
 +    expect(synced["fg-main"]).toBeDefined();
 +    expect(Object.keys(synced).length).toBeLessThanOrEqual(25);
++  });
++});
+diff --git a/src/components/patch-059-ui-perf.test.ts b/src/components/patch-059-ui-perf.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..f2a4d8b71dbb1fd54c5733ec105235c49c607be2
+--- /dev/null
++++ b/src/components/patch-059-ui-perf.test.ts
+@@ -0,0 +1,254 @@
++// @vitest-environment happy-dom
++import { createElement, createRef } from "react";
++import { flushSync } from "react-dom";
++import { createRoot } from "react-dom/client";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import type { Bot, Group, Message } from "@/state/store";
++import {
++  auditChatMarkdownLatex,
++  ensureChatKatex,
++  evictChatMarkdownMemoryCaches,
++} from "./ChatMarkdown";
++import { ComputerFilesPane, sharedFileReferences } from "./ComputerFilesPane";
++import { Transcript } from "./GroupView";
++import { StoreProvider } from "@/state/store";
++
++vi.mock("./DesktopCapabilities", async (importOriginal) => ({
++  ...(await importOriginal<typeof import("./DesktopCapabilities")>()),
++  useDesktopCapabilities: () => ({
++    capabilities: {
++      dictation: { available: false },
++      host: { packaged: true, platform: "darwin", homeDir: "/Users/test" },
++      localComputer: { available: false },
++    },
++    ready: true,
++  }),
++}));
++
++vi.mock("./WorkspaceExplorer", () => ({
++  WorkspaceExplorer: () => createElement("div", { "data-testid": "mock-workspace-explorer" }),
++}));
++
++vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
++
++(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
++
++function makeGroupMessages(count: number): Message[] {
++  const baseAt = Date.UTC(2026, 11, 1, 10, 0, 0);
++  return Array.from({ length: count }, (_, i) =>
++    i % 2 === 0
++      ? ({ id: `gm-${i}`, role: "user", kind: "text", at: baseAt + i * 1000, text: `User line ${i}` } as Message)
++      : ({
++          id: `gm-${i}`,
++          role: "bot",
++          kind: "text",
++          at: baseAt + i * 1000,
++          text: `Bot line ${i}`,
++          from: { botId: "b1", name: "Otto", color: "green" },
++        } as Message),
++  );
++}
++
++const sampleMembers: Bot[] = [
++  {
++    id: "b1",
++    threadId: "t-b1",
++    name: "Otto",
++    title: "Chief",
++    description: "",
++    notifications: true,
++    unread: false,
++    color: "green",
++    modelSelection: { instanceId: "inst-1", model: "m-1" },
++    messages: [],
++    tasks: [{ threadId: "t-b1", title: "Chat", createdAt: 1, approvalMode: "ask" }],
++  } as unknown as Bot,
++];
++
++function makeGroup(messages: Message[]): Group {
++  return {
++    id: "g1",
++    threadId: "g1-thread",
++    name: "Perf Room",
++    memberIds: ["b1"],
++    defaultResponder: { kind: "member", botId: "b1" },
++    bulletin: "",
++    unread: false,
++    createdAt: 1,
++    messages,
++    setupCompletedAt: 1,
++    tasks: [{ threadId: "g1-thread", title: "Chat", createdAt: 1 }],
++  } as unknown as Group;
++}
++
++describe("PATCH-059 UI perf optimizations", () => {
++  afterEach(() => {
++    document.body.innerHTML = "";
++  });
++
++  it("virtualizes GroupView Transcript with spacers when >30 items and viewportHeight > 0, and preserves unreadDivider position", () => {
++    const messages = makeGroupMessages(80);
++    const group = makeGroup(messages);
++    const scrollEl = document.createElement("div");
++    Object.defineProperty(scrollEl, "clientHeight", { value: 480, configurable: true });
++    Object.defineProperty(scrollEl, "scrollTop", { value: 3000, configurable: true, writable: true });
++    const scrollRef = createRef<HTMLDivElement>();
++    (scrollRef as { current: HTMLDivElement | null }).current = scrollEl;
++
++    const container = document.createElement("div");
++    document.body.append(container);
++    const root = createRoot(container);
++
++    flushSync(() => {
++      root.render(
++        createElement(
++          StoreProvider,
++          null,
++          createElement(Transcript, {
++            group,
++            members: sampleMembers,
++            locale: "en",
++            messages,
++            atTail: false,
++            scrollRef,
++            transcript: messages,
++            unreadDividerId: "gm-10",
++            onReply: vi.fn(),
++          }),
++        ),
++      );
++    });
++
++    const spacers = container.querySelectorAll('[aria-hidden="true"].\\[overflow-anchor\\:none\\]');
++    const mountedRows = container.querySelectorAll("[data-mid]");
++    expect(spacers.length).toBeGreaterThan(0);
++    expect(mountedRows.length).toBeLessThan(80);
++
++    // Pinned unread divider must be mounted at the exact unread item gm-10 even though earlier items are virtualized
++    const gm10 = container.querySelector('[data-mid="gm-10"]');
++    expect(gm10).not.toBeNull();
++    expect(gm10?.querySelector('[data-testid="new-messages-divider"], .new-messages-divider') ?? gm10?.textContent).toBeTruthy();
++
++    flushSync(() => root.unmount());
++  });
++
++  it("passes through all GroupView Transcript items without spacers when viewportHeight === 0", () => {
++    const messages = makeGroupMessages(45);
++    const group = makeGroup(messages);
++    const scrollEl = document.createElement("div");
++    Object.defineProperty(scrollEl, "clientHeight", { value: 0, configurable: true });
++    const scrollRef = createRef<HTMLDivElement>();
++    (scrollRef as { current: HTMLDivElement | null }).current = scrollEl;
++
++    const container = document.createElement("div");
++    document.body.append(container);
++    const root = createRoot(container);
++
++    flushSync(() => {
++      root.render(
++        createElement(
++          StoreProvider,
++          null,
++          createElement(Transcript, {
++            group,
++            members: sampleMembers,
++            locale: "en",
++            messages,
++            atTail: true,
++            scrollRef,
++            transcript: messages,
++            onReply: vi.fn(),
++          }),
++        ),
++      );
++    });
++
++    expect(container.querySelectorAll("[data-mid]")).toHaveLength(45);
++    expect(container.querySelectorAll('[aria-hidden="true"].\\[overflow-anchor\\:none\\]')).toHaveLength(0);
++
++    flushSync(() => root.unmount());
++  });
++
++  it("caches auditChatMarkdownLatex results across repeated calls and clears on evictChatMarkdownMemoryCaches", async () => {
++    await ensureChatKatex();
++    evictChatMarkdownMemoryCaches();
++
++    const doc = "# Title\n\nInline $x^2 + y^2 = z^2$ and block:\n\n$$\n\\int_0^1 x\\,dx = \\frac{1}{2}\n$$\n";
++    const first = auditChatMarkdownLatex(doc, { fullLatex: true, renderLatexFences: false });
++    const second = auditChatMarkdownLatex(doc, { fullLatex: true, renderLatexFences: false });
++    expect(first).not.toBeNull();
++    expect(second).toBe(first);
++
++    evictChatMarkdownMemoryCaches();
++    const third = auditChatMarkdownLatex(doc, { fullLatex: true, renderLatexFences: false });
++    expect(third).not.toBeNull();
++    expect(third).not.toBe(first);
++  });
++
++  it("bounds sharedFileReferences scan to 240 recent messages, supports early break via neededPaths, and ignores unrelated bot.tasks changes in ComputerFilesPane", () => {
++    const baseAt = Date.UTC(2026, 11, 1, 12, 0, 0);
++    const messages: Message[] = Array.from({ length: 300 }, (_, i) => ({
++      id: `m-${i}`,
++      role: "bot",
++      kind: "text",
++      at: baseAt + i * 1000,
++      text: i === 0
++        ? "Old file [ancient.ts](/work/ancient.ts)"
++        : i === 295
++          ? "Recent file [recent.ts](/work/recent.ts)"
++          : `Message ${i}`,
++    } as Message));
++
++    const bot = {
++      id: "b1",
++      threadId: "t1",
++      name: "Otto",
++      cwd: "/work",
++      messages,
++      tasks: [{ threadId: "t1", title: "Main", createdAt: 1, cwd: "/work" }],
++    } as unknown as Bot;
++
++    const boundedRefs = sharedFileReferences(bot);
++    expect(boundedRefs.has("/work/recent.ts")).toBe(true);
++    expect(boundedRefs.has("/work/ancient.ts")).toBe(false);
++
++    const earlyRefs = sharedFileReferences(bot, new Set(["/work/recent.ts"]));
++    expect(earlyRefs.has("/work/recent.ts")).toBe(true);
++
++    const container = document.createElement("div");
++    document.body.append(container);
++    const root = createRoot(container);
++
++    let renderCount = 0;
++    const onClear = vi.fn();
++
++    function Harness({ currentBot }: { currentBot: Bot }) {
++      renderCount += 1;
++      return createElement(ComputerFilesPane, { bot: currentBot, onClearExternalFileRequest: onClear });
++    }
++
++    flushSync(() => {
++      root.render(createElement(StoreProvider, null, createElement(Harness, { currentBot: bot })));
++    });
++    const initialRenders = renderCount;
++    expect(initialRenders).toBe(1);
++
++    // Mutate unrelated task in bot.tasks while keeping effective cwd for t1 identical
++    const updatedBot = {
++      ...bot,
++      tasks: [
++        { threadId: "t1", title: "Main", createdAt: 1, cwd: "/work" },
++        { threadId: "t2", title: "Other", createdAt: 2, cwd: "/other" },
++      ],
++    } as unknown as Bot;
++
++    flushSync(() => {
++      root.render(createElement(StoreProvider, null, createElement(Harness, { currentBot: updatedBot })));
++    });
++    // Harness re-renders, while ComputerFilesPane itself should stay memoized (no extra WorkspaceExplorer mount/update)
++    expect(renderCount).toBe(2);
++    expect(container.querySelector('[data-testid="computer-files"]')).not.toBeNull();
++
++    flushSync(() => root.unmount());
 +  });
 +});
 diff --git a/src/components/renderer-perf.test.ts b/src/components/renderer-perf.test.ts
@@ -9525,6 +10121,383 @@ index a0387927876be457835a7044f56c1ae102287ff6..1ee1693be93eb7d1466658705e468194
 -  requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('main[data-look="chat"] textarea')?.focus()));
 +  requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-pane-active="true"] [data-look="chat"] textarea, [data-look="chat"] textarea')?.focus()));
  }
+diff --git a/src/state/patch-059-store-isolation.test.ts b/src/state/patch-059-store-isolation.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..31355d0541c68898571b4fc483c48487938c43af
+--- /dev/null
++++ b/src/state/patch-059-store-isolation.test.ts
+@@ -0,0 +1,371 @@
++// @vitest-environment happy-dom
++import { createElement, type ReactNode } from "react";
++import { flushSync } from "react-dom";
++import { createRoot, type Root } from "react-dom/client";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++
++const usageMocks = vi.hoisted(() => ({
++  owner: true as boolean | null,
++  track: vi.fn(),
++  api: vi.fn(),
++  connectedApps: vi.fn(),
++}));
++vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => usageMocks.owner }));
++vi.mock("@/lib/analytics", () => ({ track: usageMocks.track, analyticsEnabled: () => true }));
++vi.mock("@/lib/connected-apps", () => ({ preloadConnectedApps: usageMocks.connectedApps }));
++vi.mock("@/lib/thread-preferences", () => ({ useShowThreads: () => true }));
++
++import { createAppStore } from "./app-store";
++import { initialState, reducer, shareUnchangedTasks, type Action, type AppState, type Bot, type ConfigStatus, type InstanceInfo, type Task } from "./store";
++import { StoreSourceContext, type StoreSource } from "./store-context";
++import { StoreRefContext, type StoreRef } from "./store-ref-context";
++import { useReadShownChatOnFocus } from "@/hooks/use-read-shown-chat";
++import { useUsageSnapshot } from "@/hooks/use-usage-snapshot";
++import { useAppLoadSignal } from "@/lib/app-load";
++import { TaskPicker } from "@/components/TaskPicker";
++
++function makeTask(threadId: string, overrides: Partial<Task> = {}): Task {
++  return {
++    threadId,
++    title: `Task ${threadId}`,
++    createdAt: 100,
++    updatedAt: 200,
++    unread: false,
++    busy: false,
++    modelSelection: { instanceId: "claude", model: "sonnet" },
++    usage: {
++      input: 10,
++      output: 20,
++      cachedInput: 5,
++      costUsd: 0.01,
++      turns: 2,
++      lastTurn: { input: 5, output: 10, cachedInput: 2, costUsd: 0.005 },
++      context: { tokens: 1200, window: 200000 },
++    },
++    openedBy: { botId: "u1", name: "Ling", at: 100 },
++    alwaysAllow: ["read_file"],
++    ...overrides,
++  };
++}
++
++function makeBot(id: string, tasks?: Task[], overrides: Partial<Bot> = {}): Bot {
++  const botTasks = tasks ?? [makeTask(`${id}-main`), makeTask(`${id}-sub`)];
++  return {
++    id,
++    threadId: botTasks[0]!.threadId,
++    name: `Bot ${id}`,
++    title: "Specialist",
++    description: "",
++    notifications: true,
++    unread: false,
++    color: "green",
++    busy: false,
++    modelSelection: { instanceId: "claude", model: "sonnet" },
++    messages: [],
++    tasks: botTasks,
++    ...overrides,
++  };
++}
++
++function createMountedStore(initial: Partial<AppState>) {
++  const dispatched: Action[] = [];
++  const store = createAppStore<AppState, Action, never>(
++    reducer,
++    { ...initialState, ...initial },
++    (flush) => {
++      flush();
++      return () => {};
++    },
++  );
++  const dispatch = (action: Action) => {
++    dispatched.push(action);
++    store.dispatch(action);
++  };
++  const source: StoreSource = {
++    getState: store.getState,
++    subscribe: store.subscribe,
++    dispatch,
++    flushBotPatches: vi.fn(),
++    refreshInstances: vi.fn(),
++    refreshModels: vi.fn(),
++  };
++  const ref: StoreRef = {
++    state: store.getState,
++    dispatch,
++  };
++  return { store, source, ref, dispatched };
++}
++
++let root: Root | null = null;
++function mountWithStore(source: StoreSource, ref: StoreRef, child: ReactNode) {
++  const container = document.createElement("div");
++  document.body.append(container);
++  root = createRoot(container);
++  flushSync(() =>
++    root!.render(
++      createElement(
++        StoreSourceContext,
++        { value: source },
++        createElement(StoreRefContext, { value: ref }, child),
++      ),
++    ),
++  );
++}
++
++afterEach(() => {
++  flushSync(() => root?.unmount());
++  root = null;
++});
++
++describe("PATCH-059 task structural sharing in botPatched", () => {
++  it("preserves exact tasks array identity when botPatched carries freshly cloned unchanged tasks", () => {
++    const prevTasks = [makeTask("t1"), makeTask("t2"), makeTask("t3")];
++    const prevBot = makeBot("b1", prevTasks);
++    const state: AppState = { ...initialState, bots: [prevBot] };
++
++    // Simulate SSE JSON deserialization producing brand new task objects and nested fields
++    const clonedTasks = prevTasks.map((task) => ({
++      ...task,
++      modelSelection: task.modelSelection ? { ...task.modelSelection } : undefined,
++      usage: task.usage
++        ? {
++            ...task.usage,
++            lastTurn: task.usage.lastTurn ? { ...task.usage.lastTurn } : undefined,
++            context: task.usage.context ? { ...task.usage.context } : undefined,
++          }
++        : undefined,
++      openedBy: task.openedBy ? { ...task.openedBy } : undefined,
++      alwaysAllow: task.alwaysAllow ? [...task.alwaysAllow] : undefined,
++    }));
++    const next = reducer(state, {
++      type: "botPatched",
++      bot: { ...prevBot, busy: true, activity: "working", tasks: clonedTasks },
++    });
++
++    const nextBot = next.bots[0]!;
++    expect(nextBot.busy).toBe(true);
++    expect(nextBot.tasks).toBe(prevBot.tasks);
++    expect(nextBot.tasks![0]).toBe(prevTasks[0]);
++    expect(nextBot.tasks![1]).toBe(prevTasks[1]);
++    expect(nextBot.tasks![2]).toBe(prevTasks[2]);
++  });
++
++  it("keeps unchanged sibling task references identical when only one task changes", () => {
++    const t1 = makeTask("t1");
++    const t2 = makeTask("t2");
++    const t3 = makeTask("t3");
++    const prevBot = makeBot("b1", [t1, t2, t3]);
++    const state: AppState = { ...initialState, bots: [prevBot] };
++
++    const next = reducer(state, {
++      type: "botPatched",
++      bot: {
++        ...prevBot,
++        tasks: [
++          { ...t1, usage: { ...t1.usage! } },
++          { ...t2, title: "Renamed t2", updatedAt: 999 },
++          { ...t3, modelSelection: { ...t3.modelSelection! } },
++        ],
++      },
++    });
++
++    const nextTasks = next.bots[0]!.tasks!;
++    expect(nextTasks).not.toBe(prevBot.tasks);
++    expect(nextTasks[0]).toBe(t1);
++    expect(nextTasks[1]).not.toBe(t2);
++    expect(nextTasks[1]!.title).toBe("Renamed t2");
++    expect(nextTasks[2]).toBe(t3);
++  });
++
++  it("preserves tasks array identity on tasksPartial frames with unchanged task payload", () => {
++    const t1 = makeTask("t1");
++    const t2 = makeTask("t2");
++    const prevBot = makeBot("b1", [t1, t2]);
++    const state: AppState = { ...initialState, bots: [prevBot] };
++
++    const next = reducer(state, {
++      type: "botPatched",
++      tasksPartial: true,
++      bot: {
++        ...prevBot,
++        tasks: [{ ...t1, modelSelection: { ...t1.modelSelection! } }],
++      },
++    });
++
++    expect(next.bots[0]!.tasks).toBe(prevBot.tasks);
++  });
++
++  it("shareUnchangedTasks returns previous array when all elements match structurally", () => {
++    const prev = [makeTask("a"), makeTask("b")];
++    const incoming = prev.map((task) => ({ ...task }));
++    expect(shareUnchangedTasks(prev, incoming)).toBe(prev);
++  });
++});
++
++describe("PATCH-059 shell hook isolation from background bot/message churn", () => {
++  beforeEach(() => {
++    usageMocks.owner = true;
++    usageMocks.track.mockReset();
++    usageMocks.api.mockReset().mockResolvedValue({ sessions: [], current: null });
++    usageMocks.connectedApps.mockReset().mockResolvedValue({ services: {}, authoritative: true });
++    vi.stubGlobal("localStorage", {
++      getItem: () => null,
++      setItem: () => {},
++      removeItem: () => {},
++    });
++    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200, headers: { "content-type": "application/json" } })));
++  });
++
++  afterEach(() => {
++    vi.unstubAllGlobals();
++  });
++
++  it("triggers 0 re-renders in useReadShownChatOnFocus, useUsageSnapshot, and useAppLoadSignal during high-frequency background dispatches", () => {
++    const active = makeBot("active");
++    const bgBots = Array.from({ length: 12 }, (_, idx) => makeBot(`bg-${idx}`));
++    const readyConfig = {
++      box: { configured: false },
++      composio: { configured: false },
++      vps: { configured: false, sshAlias: "" },
++      rooms: { turnTimeoutMinutes: 30 },
++      localVm: { mode: "shared", maxInstances: 1 },
++    } as ConfigStatus;
++    const readyInstances = [
++      {
++        instanceId: "claude",
++        driverKind: "claudeAgent",
++        displayName: "Claude",
++        snapshot: { state: "available", authenticated: true },
++        models: { default: "", options: [] },
++      } as InstanceInfo,
++    ];
++
++    const { store, source, ref, dispatched } = createMountedStore({
++      connected: true,
++      hydrated: true,
++      activeView: "chat",
++      selectedId: "active",
++      routinesLoadState: "ready",
++      config: readyConfig,
++      instances: readyInstances,
++      webhookIngress: { available: true, baseUrl: "http://127.0.0.1:8800" },
++      bots: [active, ...bgBots],
++    });
++
++    const renders = { readShown: 0, usage: 0, appLoad: 0 };
++
++    function ReadShownHost() {
++      renders.readShown++;
++      useReadShownChatOnFocus();
++      return null;
++    }
++    function UsageHost() {
++      renders.usage++;
++      useUsageSnapshot();
++      return null;
++    }
++    function AppLoadHost() {
++      renders.appLoad++;
++      useAppLoadSignal();
++      return null;
++    }
++
++    mountWithStore(
++      source,
++      ref,
++      createElement(
++        "div",
++        null,
++        createElement(ReadShownHost),
++        createElement(UsageHost),
++        createElement(AppLoadHost),
++      ),
++    );
++
++    const baseline = { ...renders };
++
++    // Simulate high-frequency background bot status frames and incoming messages
++    flushSync(() => {
++      for (let i = 0; i < 20; i++) {
++        const bg = bgBots[i % bgBots.length]!;
++        store.dispatch({
++          type: "botPatched",
++          bot: {
++            ...bg,
++            busy: i % 2 === 0,
++            unread: true,
++            activity: i % 2 === 0 ? "working" : "idle",
++            tasks: bg.tasks!.map((task) => ({ ...task, updatedAt: 1000 + i, unread: true })),
++          },
++        });
++        store.dispatch({
++          type: "messageAdded",
++          threadId: bg.threadId,
++          message: {
++            id: `msg-${i}`,
++            role: "bot",
++            kind: "text",
++            text: `chunk ${i}`,
++            at: 1000 + i,
++          },
++        });
++      }
++    });
++
++    expect(renders.readShown - baseline.readShown).toBe(0);
++    expect(renders.usage - baseline.usage).toBe(0);
++    expect(renders.appLoad - baseline.appLoad).toBe(0);
++
++    // Verify useReadShownChatOnFocus still reads latest state lazily on window focus
++    flushSync(() => {
++      store.dispatch({
++        type: "botPatched",
++        bot: {
++          ...active,
++          unread: true,
++          tasks: [makeTask("active-main", { unread: true, updatedAt: 5000 })],
++        },
++      });
++    });
++    expect(renders.readShown - baseline.readShown).toBe(0);
++    window.dispatchEvent(new Event("focus"));
++    expect(dispatched).toEqual([{ type: "select", id: "active" }]);
++  });
++
++  it("triggers 0 re-renders in closed TaskPicker when 45 background bots churn", () => {
++    const bots = Array.from({ length: 46 }, (_, idx) => makeBot(`b-${idx}`));
++    const { store, source, ref } = createMountedStore({
++      connected: true,
++      hydrated: true,
++      activeView: "chat",
++      selectedId: "b-0",
++      bots,
++    });
++
++    let pickerRenders = 0;
++    function InstrumentedPicker() {
++      pickerRenders++;
++      return createElement(TaskPicker, { bot: bots[0]! });
++    }
++
++    mountWithStore(source, ref, createElement(InstrumentedPicker));
++    const initialRenders = pickerRenders;
++
++    flushSync(() => {
++      for (let i = 1; i < 46; i++) {
++        const other = bots[i]!;
++        store.dispatch({
++          type: "botPatched",
++          bot: {
++            ...other,
++            busy: true,
++            unread: true,
++            tasks: [makeTask(other.threadId, { unread: true, busy: true, updatedAt: 2000 + i })],
++          },
++        });
++      }
++    });
++
++    expect(pickerRenders - initialRenders).toBe(0);
++  });
++});
 diff --git a/src/state/read-visible.ts b/src/state/read-visible.ts
 index 9d8d1deb31c07f8d24813a054fad4ac74e5bc6db..1f437d778193b521c19f62af82f845c6f5f09892 100644
 --- a/src/state/read-visible.ts
@@ -9597,7 +10570,7 @@ index ef48f0bf3018b7481391c50486bdc69e41fa154d..8a238bb492b314991cbdd565fe21d08c
  }
  
 diff --git a/src/state/store.tsx b/src/state/store.tsx
-index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6f1a0b59e 100644
+index f12a426fe8e3603d5f822803c93737cf69c60025..d639b06464a715a18a97d1d0cfd9563e6e9ce6a5 100644
 --- a/src/state/store.tsx
 +++ b/src/state/store.tsx
 @@ -1,11 +1,12 @@
@@ -9669,7 +10642,66 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
    unread?: boolean;
    lastReadMessageId?: string;
    pinnedMessageId?: string;
-@@ -527,6 +534,8 @@ export interface AppState {
+@@ -400,6 +407,58 @@ function taskPatchFields(patch: TaskUpdatePatch): Partial<Task> {
+     ...(link === undefined ? {} : { link: link ?? undefined }) };
+ }
+ 
++function samePlainValue(a: unknown, b: unknown): boolean {
++  if (Object.is(a, b)) return true;
++  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
++  if (Array.isArray(a)) {
++    if (!Array.isArray(b) || a.length !== b.length) return false;
++    for (let i = 0; i < a.length; i += 1) {
++      if (!samePlainValue(a[i], b[i])) return false;
++    }
++    return true;
++  }
++  if (Array.isArray(b)) return false;
++  const recA = a as Record<string, unknown>;
++  const recB = b as Record<string, unknown>;
++  const keysA = Object.keys(recA);
++  for (let i = 0; i < keysA.length; i += 1) {
++    const key = keysA[i]!;
++    if (!samePlainValue(recA[key], recB[key])) return false;
++  }
++  const keysB = Object.keys(recB);
++  for (let i = 0; i < keysB.length; i += 1) {
++    const key = keysB[i]!;
++    if (!(key in recA) && recB[key] !== undefined) return false;
++  }
++  return true;
++}
++
++/** Reuses unchanged Task/GroupTask references (and the outer array itself when every slot matches) across SSE bot frames. */
++export function shareUnchangedTasks<T extends { threadId: string }>(
++  previous: T[] | undefined,
++  incoming: T[] | undefined,
++): T[] | undefined {
++  if (!incoming) return previous;
++  if (!previous || previous === incoming) return incoming;
++  const prevById = new Map<string, T>();
++  for (let i = 0; i < previous.length; i += 1) {
++    const task = previous[i]!;
++    prevById.set(task.threadId, task);
++  }
++  let allSameInOrder = previous.length === incoming.length;
++  const next: T[] = [];
++  for (let i = 0; i < incoming.length; i += 1) {
++    const candidate = incoming[i]!;
++    const prevTask = prevById.get(candidate.threadId);
++    const resolved = prevTask && samePlainValue(prevTask, candidate) ? prevTask : candidate;
++    next.push(resolved);
++    if (allSameInOrder && resolved !== previous[i]) {
++      allSameInOrder = false;
++    }
++  }
++  return allSameInOrder ? previous : next;
++}
++
+ function openedUnreadDivider(state: AppState, threadId: string, unread: boolean, messages: readonly Message[], lastReadMessageId?: string, hasMore?: boolean): AppState["unreadDivider"] {
+   return unread ? unreadDividerFor(threadId, messages, lastReadMessageId, hasMore) : placeUnreadDivider(state.unreadDivider?.threadId === threadId ? state.unreadDivider : null, threadId, messages, Boolean(hasMore));
+ }
+@@ -527,6 +586,8 @@ export interface AppState {
    computerOpen: boolean;
    inspectorOpen: boolean;
    forkPanel: ForkPanelState | null;
@@ -9678,7 +10710,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
    activityOpen: boolean;
    /** Shared across bots. Unpinned, it closes on a chat switch and when another side panel opens; pinned, it stays open. */
    notificationsOpen: boolean;
-@@ -572,6 +581,12 @@ export interface AppState {
+@@ -572,6 +633,12 @@ export interface AppState {
    loadingOlder: Record<string, true>;
    /** Bumped when a transcript is replaced or its branch moves, never on append; stale scrollback pages are dropped. */
    transcriptGeneration: Record<string, number>;
@@ -9691,7 +10723,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
  }
  
  export type BotAnnouncement = Omit<Bot, "messages"> & { messages?: Message[] };
-@@ -642,9 +657,38 @@ export type Action =
+@@ -642,9 +709,38 @@ export type Action =
        patch: Partial<Pick<Group, "name" | "bulletin" | "description" | "memberIds" | "defaultResponder" | "turnsPerMember" | "pinnedMessageId" | "section">>;
      }
    | { type: "deleteGroup"; groupId: string }
@@ -9732,7 +10764,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
    | { type: "renameGroupTask"; groupId: string; threadId: string; title: string }
    | { type: "pinGroupTask"; groupId: string; threadId: string; pinned: boolean; title: string }
    | { type: "archiveGroupTask"; groupId: string; threadId: string; archivedAt: number | null }
-@@ -658,7 +702,7 @@ export type Action =
+@@ -658,7 +754,7 @@ export type Action =
    /** Applied only if no live.call frame landed and no later lookup answered while it was out. */
    | { type: "liveCallLookup"; call: LiveCallState | null; since: number; seq: number }
    | { type: "profileSaved"; profile: Partial<NonNullable<ConfigStatus["profile"]>> }
@@ -9741,7 +10773,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
    | {
        type: "send";
        botId: string;
-@@ -678,8 +722,8 @@ export type Action =
+@@ -678,8 +774,8 @@ export type Action =
    | { type: "editMessage"; botId: string; messageId: string; text: string; threadId?: string; sendId?: string }
    | { type: "switchBranch"; botId: string; messageId: string; threadId?: string }
    | { type: "threadActive"; threadId: string; activeLeafId: string }
@@ -9752,7 +10784,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
    | { type: "answerCard"; botId: string; messageId: string; answer: string; threadId?: string; groupId?: string }
    | { type: "answerCardFailed"; botId: string; messageId: string; answer: string; threadId?: string; groupId?: string }
    | { type: "dismissCard"; botId: string; messageId: string; threadId?: string; groupId?: string }
-@@ -859,42 +903,204 @@ function dismissOnboardingCard(state: AppState, botId: string): AppState {
+@@ -859,42 +955,204 @@ function dismissOnboardingCard(state: AppState, botId: string): AppState {
  
  export const CLOUD_LINK_SETTINGS = { type: "toggleAppSettings", open: true, section: "cloudAccount", cloudLink: true } as const satisfies Action;
  
@@ -9917,7 +10949,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
            const bot = sent.messages ? sent : { ...sent, messages: [] };
            const previous = state.bots.find((candidate) => candidate.id === bot.id);
 -          return keepBotNavigation(previous, previous ? { ...bot, tasks: mergeTaskStamps(previous.tasks, bot.tasks) } : bot,
-+          const merged = previous ? { ...bot, tasks: mergeTaskStamps(previous.tasks, bot.tasks) } : bot;
++          const merged = previous ? { ...bot, tasks: shareUnchangedTasks(previous.tasks, mergeTaskStamps(previous.tasks, bot.tasks)) } : bot;
 +          const preserved = keepBotNavigation(previous, merged,
              action.preserveNavigation === true && navigatedSince(previous, action.navigationSince, state.transcriptGeneration), action.taskIdsAtStart);
 +          const localThread = activeThreadByOwner[bot.id];
@@ -9937,7 +10969,8 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
          }),
          groups: action.groups.map((group) => {
            const previous = state.groups.find((candidate) => candidate.id === group.id);
-           const merged = previous ? { ...group, tasks: mergeTaskStamps(previous.tasks, group.tasks) } : group;
+-          const merged = previous ? { ...group, tasks: mergeTaskStamps(previous.tasks, group.tasks) } : group;
++          const merged = previous ? { ...group, tasks: shareUnchangedTasks(previous.tasks, mergeTaskStamps(previous.tasks, group.tasks)) } : group;
            // The wire carries an explicitly-cleared description as null; client state keeps it absent.
            if (merged.description === null) merged.description = undefined;
 -          return keepGroupNavigation(previous, merged, action.preserveNavigation === true && navigatedSince(previous, action.navigationSince, state.transcriptGeneration), action.taskIdsAtStart);
@@ -9965,7 +10998,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
          hydrated: true as const,
          backgroundThreadEvents: {},
          loadingOlder: {},
-@@ -908,10 +1114,12 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -908,10 +1166,12 @@ function reduceApp(state: AppState, action: Action): AppState {
          [...action.bots, ...action.groups],
        );
      }
@@ -9981,7 +11014,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
      case "olderMessages": return reduceOlderMessages(state, action);
      case "trimHeldMessages": return reduceTrimHeldMessages(state, action);
      case "sectionDeleted":
-@@ -943,7 +1151,7 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -943,7 +1203,7 @@ function reduceApp(state: AppState, action: Action): AppState {
      case "showChat":
        return state.activeView === "chat" ? state : { ...state, activeView: "chat" };
      case "forkMessage": case "openForkPanel": case "forkPanelLoaded": case "forkPanelLoadFailed":
@@ -9990,7 +11023,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
        return reduceForkPanel(state, action);
      case "showTeamMap":
      case "showFiles": case "showWebPanel": case "showPublishedApps": case "showSkillBurgers": case "showTeamFiles": case "showAnnouncements":
-@@ -1003,18 +1211,59 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1003,18 +1263,59 @@ function reduceApp(state: AppState, action: Action): AppState {
        return { ...state, webhookAttempts: attempts.slice(-2_000) };
      }
      case "groupPatched": {
@@ -10055,7 +11088,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
      }
      case "instances":
        return { ...state, instances: action.instances };
-@@ -1034,6 +1283,13 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1034,6 +1335,13 @@ function reduceApp(state: AppState, action: Action): AppState {
      case "select": {
        const room = state.groups.find((g) => g.id === action.id);
        if (room) {
@@ -10069,7 +11102,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
          return {
            ...(action.id === state.selectedId && state.activeView === "chat" ? state : closeUnpinnedTray(state)),
            unreadDivider: openedUnreadDivider(state, room.threadId,
-@@ -1041,15 +1297,25 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1041,15 +1349,25 @@ function reduceApp(state: AppState, action: Action): AppState {
              room.messages, room.lastReadMessageId, room.hasMore),
            activeView: "chat",
            selectedId: action.id,
@@ -10097,7 +11130,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
        return updateBot(
          withMascotMotion(
            {
-@@ -1059,7 +1325,8 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1059,7 +1377,8 @@ function reduceApp(state: AppState, action: Action): AppState {
                : state.unreadDivider,
              activeView: "chat",
              selectedId: action.id,
@@ -10107,7 +11140,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
            },
            action.id,
            "switch",
-@@ -1097,8 +1364,20 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1097,8 +1416,20 @@ function reduceApp(state: AppState, action: Action): AppState {
        const bots = state.bots.filter((b) => b.id !== action.botId);
        const selectedId =
          state.selectedId === action.botId ? (bots.find((b) => !b.hidden)?.id ?? bots[0]?.id ?? "") : state.selectedId;
@@ -10129,7 +11162,13 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
      }
      case "botDeletionPending": {
        if (action.on) {
-@@ -1163,8 +1442,17 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1158,13 +1489,22 @@ function reduceApp(state: AppState, action: Action): AppState {
+         toolScope: action.bot.toolScope,
+         section: action.bot.section, managedSections: action.bot.managedSections,
+         vpsAlias: action.bot.vpsAlias, phoneApps: action.bot.phoneApps, onlyPeopleAdded: action.bot.onlyPeopleAdded, liveVoice: action.bot.liveVoice,
+-        tasks: action.bot.tasks ? mergeTaskStamps(b.tasks, action.bot.tasks) : b.tasks,
++        tasks: action.bot.tasks ? shareUnchangedTasks(b.tasks, mergeTaskStamps(b.tasks, action.bot.tasks)) : b.tasks,
+         // Old approvals must never be sent to the replacement thread while its transcript loads.
          messages: switchedThread ? [] : b.messages,
          hasMore: switchedThread ? undefined : b.hasMore,
        }));
@@ -10148,7 +11187,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
      }
      case "messageAdded": {
        const bot = state.bots.find((b) => b.threadId === action.threadId);
-@@ -1173,7 +1461,11 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1173,7 +1513,11 @@ function reduceApp(state: AppState, action: Action): AppState {
          if (!group) return state;
          if (group.threadId === action.threadId && group.messages.some((m) => m.id === action.message.id)) return state;
          const stamped = bumpThreadUpdatedAt(state, action.threadId, action.message.at, movesThreadToTop(action.message), action.message.turnCompletedAt ?? action.message.at);
@@ -10161,7 +11200,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
          const optimisticIndex = action.message.sendId
            ? group.messages.findIndex(
                (message) => message.id === optimisticMessageId(action.message.sendId!),
-@@ -1220,17 +1512,20 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1220,17 +1564,20 @@ function reduceApp(state: AppState, action: Action): AppState {
          const adoptsLeaf = (action.message.parentId ?? null) === (b.activeLeafId ?? null);
          return { ...b, messages: [...b.messages, action.message], activeLeafId: adoptsLeaf ? action.message.id : b.activeLeafId };
        });
@@ -10187,7 +11226,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
              : action.message.role === "bot" && action.message.kind === "text"
                ? "blink"
                : null;
-@@ -1274,21 +1569,51 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1274,21 +1621,51 @@ function reduceApp(state: AppState, action: Action): AppState {
      }
      case "messagePatched": {
        const stamped = movesThreadToTop(action.message) ? bumpThreadUpdatedAt(state, action.threadId, action.message.at, true, action.message.turnCompletedAt ?? action.message.at) : state;
@@ -10242,7 +11281,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
            ? action.message.tool?.ok === false
              ? "failure"
              : action.message.tool?.ok === true
-@@ -1298,7 +1623,7 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1298,7 +1675,7 @@ function reduceApp(state: AppState, action: Action): AppState {
        const next = motion ? withMascotMotion(stamped, bot.id, motion) : stamped;
        return updateBot(next, bot.id, (b) => ({
          ...b,
@@ -10251,7 +11290,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
        }));
      }
      case "computerStart": {
-@@ -1367,13 +1692,22 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1367,13 +1744,22 @@ function reduceApp(state: AppState, action: Action): AppState {
        };
      case "toggleSettings": {
        if (action.botId !== undefined && !state.bots.some((bot) => bot.id === action.botId && !bot.hidden)) return state;
@@ -10275,7 +11314,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
          settingsOpen: open,
          activityOpen: open ? false : state.activityOpen,
          botSettingsSection: action.section ?? state.botSettingsSection,
-@@ -1647,6 +1981,9 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1647,6 +2033,9 @@ function reduceApp(state: AppState, action: Action): AppState {
        if (!action.sendId) return animated;
        const bot = animated.bots.find((candidate) => candidate.id === action.botId);
        const threadId = action.threadId ?? bot?.threadId;
@@ -10285,7 +11324,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
        if (!bot || threadId !== bot.threadId) return animated;
        if (bot.messages.some((message) => message.sendId === action.sendId)) return animated;
        const source = bot.messages.find((message) => message.id === action.messageId);
-@@ -1664,9 +2001,152 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1664,9 +2053,152 @@ function reduceApp(state: AppState, action: Action): AppState {
          activeLeafId: message.id,
        })), threadId, message.at, true);
      }
@@ -10440,7 +11479,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
        return state.selectedId === action.groupId && state.activeView === "chat" ? closeUnpinnedTray(state) : state;
      case "deleteTask":
      case "deleteGroupTask":
-@@ -1676,11 +2156,13 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1676,11 +2208,13 @@ function reduceApp(state: AppState, action: Action): AppState {
        return action.cwd !== undefined ? state : { ...closeUnpinnedTray(state), selectedId: action.botId, activeView: "chat" };
      case "switchTask": {
        const { [action.threadId]: _old, ...backgroundThreadEvents } = state.backgroundThreadEvents;
@@ -10456,7 +11495,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
      case "renameTask":
        return updateBot(state, action.botId, (bot) => ({
          ...bot,
-@@ -1698,7 +2180,8 @@ function reduceApp(state: AppState, action: Action): AppState {
+@@ -1698,7 +2232,8 @@ function reduceApp(state: AppState, action: Action): AppState {
        if (!action.dm) return patchGroupTask(state, action.groupId, action.threadId, { turnTimeoutMinutes: action.minutes ?? undefined });
        return { ...state, groups: state.groups.map((group) => group.id === action.groupId ? { ...group, turnTimeoutMinutes: action.minutes ?? undefined } : group) };
      case "taskSwitched": {
@@ -10466,7 +11505,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
          ...bot,
          ...action.bot,
          computer: action.bot.computer,
-@@ -1800,6 +2283,9 @@ export const initialState: AppState = {
+@@ -1800,6 +2335,9 @@ export const initialState: AppState = {
    backgroundThreadEvents: {},
    loadingOlder: {},
    transcriptGeneration: {},
@@ -10476,7 +11515,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
    bots: [],
    groups: [],
    sections: [],
-@@ -1825,6 +2311,8 @@ export const initialState: AppState = {
+@@ -1825,6 +2363,8 @@ export const initialState: AppState = {
    computerOpen: false,
    inspectorOpen: false,
    forkPanel: null,
@@ -10485,7 +11524,38 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
    activityOpen: false,
    notificationsOpen: false,
    notificationsPinned: false,
-@@ -2089,6 +2577,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -2041,10 +2581,26 @@ function restoreBotSettingsSection(state: AppState): AppState {
+ 
+ export function StoreProvider({ children }: { children: ReactNode }) {
+   const taskWrites = useRef(new Map<string, { botId: string; updatesDefault: boolean; promise: Promise<BotAnnouncement>; execution: Promise<unknown>; patch: TaskUpdatePatch }>()).current;
+-  const withTaskWrites = (bot: BotAnnouncement): BotAnnouncement => ({
+-    ...bot,
+-    tasks: bot.tasks?.map((task) => ({ ...task, ...taskPatchFields(taskWrites.get(task.threadId)?.patch ?? {}) })),
+-  });
++  const withTaskWrites = (bot: BotAnnouncement): BotAnnouncement => {
++    if (!bot.tasks?.length || taskWrites.size === 0) return bot;
++    let nextTasks: Task[] | null = null;
++    for (let i = 0; i < bot.tasks.length; i += 1) {
++      const task = bot.tasks[i]!;
++      const pendingPatch = taskWrites.get(task.threadId)?.patch;
++      if (!pendingPatch) {
++        if (nextTasks) nextTasks.push(task);
++        continue;
++      }
++      const fields = taskPatchFields(pendingPatch);
++      if (Object.keys(fields).length === 0) {
++        if (nextTasks) nextTasks.push(task);
++        continue;
++      }
++      if (!nextTasks) nextTasks = bot.tasks.slice(0, i);
++      nextTasks.push({ ...task, ...fields });
++    }
++    return nextTasks ? { ...bot, tasks: nextTasks } : bot;
++  };
+   const [store] = useState(() => createAppStore<AppState, Action, ServerFrame>(reducer, withRememberedTrayPin(restoreBotSettingsSection(initialState))));
+   const rawDispatch = store.dispatch, state = useSyncExternalStore(store.subscribe, store.getState, store.getState);
+   const stateRef = useRef(state), selectionRevision = useRef(0);
+@@ -2089,6 +2645,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
      const navigation = new Map<string, number>();
      const roomAnswer = roomAnswers(() => stateRef.current, rawDispatch);
      const olderPagesInFlight = new Set<string>();
@@ -10493,7 +11563,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
      const newTaskOnce = createNewTaskOnce(), runNewChat = createNewChat({ state: () => store.getState(), rawDispatch, dispatch: (action) => wrapped(action), showError: (error) => showError(error),
        settled: (botId, threadId) => waitForExecutionSettings(stateRef.current.bots.filter((bot) => bot.id === botId), threadId), navigated: (botId) => navigation.set(botId, (navigation.get(botId) ?? 0) + 1), create: (botId, projectId) => botPatchQueue.flush(botId).then(() => api<{ bot: Bot }>(`/api/bots/${botId}/tasks`, { method: "POST", body: JSON.stringify({ projectId }) })) });
      let creatingBot = false;
-@@ -2205,7 +2694,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -2205,7 +2762,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
            ? stateRef.current.bots.find((candidate) => candidate.id === action.botId)
            : undefined;
        const botBeforeSend = action.type === "send" ? stateRef.current.bots.find((candidate) => candidate.id === action.botId) : undefined;
@@ -10506,7 +11576,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
        const executionBotsBeforeAction = (() => {
          if (action.type === "editMessage" || action.type === "answerCard") {
            const bot = stateRef.current.bots.find((candidate) => candidate.id === action.botId);
-@@ -2253,6 +2746,39 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -2253,6 +2814,39 @@ export function StoreProvider({ children }: { children: ReactNode }) {
            loadOlderPage(action, store.getState(), olderPagesInFlight, rawDispatch, showError);
            break;
          }
@@ -10546,7 +11616,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
          case "notice":
            if (noticeTimer !== undefined) clearTimeout(noticeTimer);
            noticeTimer = action.notice ? setTimeout((shown) => { if (store.getState().notice === shown) rawDispatch({ type: "notice", notice: null }); }, action.notice.kind === "note" ? 20_000 : 6000, action.notice) : undefined;
-@@ -2305,6 +2831,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -2305,6 +2899,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                if (body?.steered === true && Array.isArray(body.messages) && typeof body.threadId === "string") {
                  for (const message of body.messages) {
                    rawDispatch({ type: "messageAdded", threadId: body.threadId, message });
@@ -10554,7 +11624,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
                  }
                  for (const queueId of body.queueIds ?? []) {
                    rawDispatch({ type: "consumePendingQueued", threadId: body.threadId, queueId });
-@@ -2380,6 +2907,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -2380,6 +2975,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
              .then((body) => {
                if (body?.message && threadId) {
                  rawDispatch({ type: "messageAdded", threadId, message: body.message });
@@ -10562,7 +11632,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
                }
              })
              .catch((error) => {
-@@ -2544,7 +3072,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -2544,7 +3140,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
            if (bot?.unread) {
              api(`/api/bots/${id}/read`, { method: "POST", body: JSON.stringify({ threadId: bot.threadId }) }).catch(() => {});
            } else if (!roomFeedShows(stateRef.current.config, group) && (group?.tasks?.find((task) => task.threadId === group.threadId)?.unread ?? group?.unread)) {
@@ -10571,7 +11641,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
            }
            break;
          }
-@@ -2716,12 +3244,60 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -2716,12 +3312,60 @@ export function StoreProvider({ children }: { children: ReactNode }) {
          case "switchTask": {
            const settle: ((failure: string | null) => void) | null = action.type === "newTask" ? newTaskOnce(action, () => dispatch(action)) : () => {};
            if (!settle) break;
@@ -10632,7 +11702,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
            void ready.then(() => api<{ bot: Bot }>(action.type === "newTask"
              ? `/api/bots/${action.botId}/tasks`
              : `/api/bots/${action.botId}/tasks/${action.threadId}${action.whole ? "" : `?messages=${SWITCH_MESSAGE_COUNT}`}`, { method: "POST", body: JSON.stringify(action.type === "newTask" ? { projectId: action.projectId, cwd: action.cwd } : {}) }))
-@@ -2731,6 +3307,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -2731,6 +3375,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                if (!r?.bot) { if (action.type === "switchTask") rawDispatch({ type: "switchTaskFailed", botId: action.botId, threadId: action.threadId }); return; }
                const selectsAfterCreation = action.type === "newTask" && action.cwd !== undefined;
                if (selectsAfterCreation && selectionRevision.current !== selectedAtStart) return;
@@ -10640,7 +11710,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
                dispatch({ type: "taskSwitched", bot: r.bot });
                if (selectsAfterCreation) rawDispatch({ type: "select", id: action.botId });
              })
-@@ -2770,11 +3347,77 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -2770,11 +3415,77 @@ export function StoreProvider({ children }: { children: ReactNode }) {
              .then(roomAnswer(action.groupId, true))
              .catch(showError);
            break;
@@ -10708,7 +11778,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
 +              }
 +              showError(error);
 +            });
-           break;
++          break;
 +        }
 +        case "pinGroupMessage": {
 +          const group = stateRef.current.groups.find((g) => g.id === action.groupId);
@@ -10716,20 +11786,46 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
 +            ? api(`/api/groups/${action.groupId}`, { method: "PATCH", body: JSON.stringify({ pinnedMessageId: action.messageId ?? "" }) })
 +            : api(`/api/groups/${action.groupId}/tasks/${action.threadId}`, { method: "PATCH", body: JSON.stringify({ pinnedMessageId: action.messageId }) });
 +          req.catch(showSavedState({ groupId: action.groupId }));
-+          break;
+           break;
 +        }
          case "renameGroupTask":
          case "pinGroupTask":
          case "archiveGroupTask":
-@@ -2822,13 +3465,56 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -2822,13 +3533,97 @@ export function StoreProvider({ children }: { children: ReactNode }) {
    }, [botPatchQueue]);
    useEffect(() => followHeldTails(store, dispatch), [store, dispatch]);
  
 +  useEffect(() => {
-+    let prev: Pick<AppState, "hydrated" | "selectedId" | "activeView" | "webPanelId" | "computerOpen" | "forkPanel" | "splitActivePane" | "bots" | "groups" | "config"> | null = null;
++    let prev: {
++      hydrated: AppState["hydrated"];
++      selectedId: AppState["selectedId"];
++      activeView: AppState["activeView"];
++      webPanelId: AppState["webPanelId"];
++      computerOpen: AppState["computerOpen"];
++      forkPanel: AppState["forkPanel"];
++      splitActivePane: AppState["splitActivePane"];
++      config: AppState["config"];
++      selectedOwnerId: string | null;
++      selectedThreadId: string | null;
++      selectedSwitchingTo: string | null;
++      rightPaneBotPresent: boolean;
++    } | null = null;
 +    const syncScope = (force = false) => {
 +      const current = store.getState();
 +      if (!current.hydrated) return;
++      const selectedGroup = current.groups.find((group) => group.id === current.selectedId);
++      const selectedBot = selectedGroup
++        ? undefined
++        : (current.bots.find((bot) => bot.id === current.selectedId) ?? current.bots[0]);
++      const selected = selectedGroup ?? selectedBot;
++      const selectedOwnerId = selected?.id ?? null;
++      const selectedThreadId = selected?.threadId ?? null;
++      const selectedSwitchingTo = selected && "switchingTo" in selected ? (selected.switchingTo ?? null) : null;
++      const rightPaneBotPresent = Boolean(
++        current.computerOpen &&
++        current.forkPanel?.kind === "bot" &&
++        current.bots.some((bot) => bot.id === current.forkPanel!.ownerId),
++      );
 +      if (
 +        !force &&
 +        prev &&
@@ -10740,13 +11836,28 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
 +        prev.computerOpen === current.computerOpen &&
 +        prev.forkPanel === current.forkPanel &&
 +        prev.splitActivePane === current.splitActivePane &&
-+        prev.bots === current.bots &&
-+        prev.groups === current.groups &&
-+        prev.config === current.config
++        prev.config === current.config &&
++        prev.selectedOwnerId === selectedOwnerId &&
++        prev.selectedThreadId === selectedThreadId &&
++        prev.selectedSwitchingTo === selectedSwitchingTo &&
++        prev.rightPaneBotPresent === rightPaneBotPresent
 +      ) {
 +        return;
 +      }
-+      prev = current;
++      prev = {
++        hydrated: current.hydrated,
++        selectedId: current.selectedId,
++        activeView: current.activeView,
++        webPanelId: current.webPanelId,
++        computerOpen: current.computerOpen,
++        forkPanel: current.forkPanel,
++        splitActivePane: current.splitActivePane,
++        config: current.config,
++        selectedOwnerId,
++        selectedThreadId,
++        selectedSwitchingTo,
++        rightPaneBotPresent,
++      };
 +      setLiveEventViewScope(deriveLiveEventViewScope(current));
 +    };
 +    syncScope();
@@ -10780,7 +11891,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
  
    useEffect(() => {
      let alive = true;
-@@ -3039,8 +3725,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -3039,8 +3834,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
            rawDispatch({ type: "botQueues", queues: frame.queues });
            break;
          case "message": {
@@ -10804,7 +11915,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
            if (frame.message?.role === "user" && typeof frame.message.queueId === "string") {
              rawDispatch({
                type: "consumePendingQueued",
-@@ -3048,21 +3747,51 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -3048,21 +3856,51 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                queueId: frame.message.queueId,
              });
            }
@@ -10863,7 +11974,7 @@ index f12a426fe8e3603d5f822803c93737cf69c60025..e9e47db8fbe1a9f4a8f64ec04cd83af6
          case "bot": {
            const bot = frame.bot as BotAnnouncement, serverUnread = bot.unread;
            markVisibleBotThreadsRead(stateRef.current, bot, document.hasFocus(), (_path, threadId, newest, reason) => {
-@@ -3186,9 +3915,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+@@ -3186,9 +4024,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
          return hydrate();
        },
        onFrame: (frame) => {

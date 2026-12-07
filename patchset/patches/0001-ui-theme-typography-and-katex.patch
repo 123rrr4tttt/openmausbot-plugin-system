@@ -1,5 +1,5 @@
 diff --git a/src/components/ChatMarkdown.test.ts b/src/components/ChatMarkdown.test.ts
-index cdb2f14..56bcc79 100644
+index cdb2f146c30118f58cf1f00356c4a861e50c3e35..56bcc79ef627bc58644d71a125153fd53785100e 100644
 --- a/src/components/ChatMarkdown.test.ts
 +++ b/src/components/ChatMarkdown.test.ts
 @@ -11,6 +11,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -110,10 +110,10 @@ index cdb2f14..56bcc79 100644
      "R$ 120.\n\n![receipt](/workspace/receipt.png)",
      "Pay $5.\n\n![receipt][image]\n\n[image]: /workspace/receipt.png",
 diff --git a/src/components/ChatMarkdown.tsx b/src/components/ChatMarkdown.tsx
-index 8274b34..8c3f51b 100644
+index 8274b346caf327e52c3897951b93b2a29468cf36..7ea7fb36f0ede7fc15f5a6af85463909e78eecb4 100644
 --- a/src/components/ChatMarkdown.tsx
 +++ b/src/components/ChatMarkdown.tsx
-@@ -1,16 +1,27 @@
+@@ -1,16 +1,28 @@
  // Security: model output never reaches the DOM as raw HTML (no rehype-raw); Shiki's output is generator-escaped.
 -import { createContext, Fragment, memo, use, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 +import { createContext, Fragment, memo, use, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactElement, type ReactNode } from "react";
@@ -121,11 +121,13 @@ index 8274b34..8c3f51b 100644
  import remarkGfm from "remark-gfm";
  import remarkMath from "remark-math";
 -import { fromMarkdown, type Options as MarkdownParseOptions } from "mdast-util-from-markdown";
+-import { Check, Copy, Download, Eye, FolderOpen, LoaderCircle, RotateCcw, WrapText, X } from "lucide-react";
 +import type { Options as MarkdownParseOptions } from "mdast-util-from-markdown";
- import { Check, Copy, Download, Eye, FolderOpen, LoaderCircle, RotateCcw, WrapText, X } from "lucide-react";
++import { Check, Copy, Download, Eye, FolderOpen, LoaderCircle, Maximize2, RotateCcw, WrapText, X } from "lucide-react";
  import { useCopyFeedback } from "@/lib/copy-text";
  import { t } from "@/lib/i18n";
  import { cn } from "@/lib/cn";
++import { explorerText, fetchExplorerRawBlob, isExternalOrInlineImageSrc } from "@/lib/workspace-explorer";
  import { useAdvancedMode } from "@/lib/interface-mode";
  import { remarkMentions, sameMentionPerson, type MentionPeer, type MentionPerson } from "@/lib/mentions";
 +import {
@@ -143,7 +145,7 @@ index 8274b34..8c3f51b 100644
  import { closedFence, mayHoldMath, openFence, splitMarkdownBlocks, splitStreamPieces, type StreamPieces } from "@/lib/markdown-stream-blocks";
  import { drawStreamPieces, type ItemScope, type ParsePiece } from "@/lib/markdown-stream-pieces";
  import { StreamingReplyContext } from "@/state/live-reply";
-@@ -39,6 +50,7 @@ import { useRevealOriginalMenu } from "./RevealOriginalMenu";
+@@ -39,6 +51,7 @@ import { useRevealOriginalMenu } from "./RevealOriginalMenu";
  
  const mermaidCache = new Map<string, string>();
  const MERMAID_CACHE_MAX = 50;
@@ -151,7 +153,22 @@ index 8274b34..8c3f51b 100644
  // mermaid.render() needs an id no earlier call used, failed calls included (they can leave an orphan element).
  let mermaidRenderId = 0;
  const mermaidKey = (scheme: "dark" | "light", code: string) => `${scheme}:${codeHash(code)}`;
-@@ -222,10 +234,37 @@ export interface MermaidDiagramProps {
+@@ -216,16 +229,52 @@ function mermaidScheme(element: HTMLElement | null): "dark" | "light" {
+   }
+ }
+ 
++export interface MarkdownMediaContextValue {
++  onOpenMermaid?: (payload: { svg: string; code: string; element: HTMLElement | null }) => void;
++  onOpenImage?: (payload: { src: string; alt?: string; name?: string; element: HTMLElement | null }) => void;
++  resolveWorkspaceImage?: (rawSrc: string) => string | null;
++  workspaceRoot?: string | null;
++}
++
++export const MarkdownMediaContext = createContext<MarkdownMediaContextValue | null>(null);
++
+ export interface MermaidDiagramProps {
+   code: string;
+ }
  
  const MERMAID_FONT = '"Inter", -apple-system, BlinkMacSystemFont, "SF UI Text", "Segoe UI", system-ui, sans-serif';
  
@@ -190,9 +207,12 @@ index 8274b34..8c3f51b 100644
    const [svg, setSvg] = useState<string | null>(() =>
      mermaidCache.get(mermaidKey(mermaidScheme(typeof document === "undefined" ? null : document.documentElement), code)) ?? null);
    const markup = useMemo(() => (svg ? { __html: svg } : null), [svg]);
-@@ -234,13 +273,6 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
+@@ -233,13 +282,20 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
+   const [showSource, setShowSource] = useState(false);
    const { state: copied, copy } = useCopyFeedback(code);
    const simple = !useAdvancedMode();
++  const mediaCtx = useContext(MarkdownMediaContext);
++  const canOpenMedia = Boolean(mediaCtx?.onOpenMermaid && svg);
  
 -  useEffect(() => {
 -    if (typeof MutationObserver === "undefined" || typeof document === "undefined") return;
@@ -200,11 +220,21 @@ index 8274b34..8c3f51b 100644
 -    observer.observe(document.documentElement, { subtree: true, attributeFilter: ["data-skin"] });
 -    return () => observer.disconnect();
 -  }, []);
--
++  const handleOpenMermaid = () => {
++    if (!svg || !mediaCtx?.onOpenMermaid) return;
++    mediaCtx.onOpenMermaid({ svg, code, element: frame.current });
++  };
++
++  const handleDiagramClick = () => {
++    if (!canOpenMedia) return;
++    const sel = typeof window !== "undefined" ? window.getSelection() : null;
++    if (sel && !sel.isCollapsed) return;
++    handleOpenMermaid();
++  };
+ 
    useEffect(() => {
      const scheme = mermaidScheme(frame.current);
-     const key = mermaidKey(scheme, code);
-@@ -267,9 +299,15 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
+@@ -267,9 +323,15 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
          if (!alive) return;
          if (mermaidCache.size >= MERMAID_CACHE_MAX) {
            const first = mermaidCache.keys().next().value;
@@ -221,7 +251,57 @@ index 8274b34..8c3f51b 100644
          setSvg(out.svg);
          setError(null);
        })
-@@ -363,7 +401,7 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
+@@ -289,7 +351,20 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
+         {t("chat.mermaid.failed", { error })}
+       </p>
+     )}
+-    {markup && <div data-stream-fade className="overflow-x-auto p-3 [&_svg]:!max-w-full" dangerouslySetInnerHTML={markup} />}
++    {markup && (
++      <div
++        data-stream-fade
++        data-mermaid-diagram=""
++        data-mermaid-code={code}
++        onClick={handleDiagramClick}
++        title={canOpenMedia ? explorerText("点击单独阅览图谱", "Click to open diagram viewer") : undefined}
++        className={cn(
++          "overflow-x-auto p-3 [&_svg]:!max-w-full",
++          canOpenMedia && "cursor-zoom-in transition-opacity hover:opacity-95",
++        )}
++        dangerouslySetInnerHTML={markup}
++      />
++    )}
+     {(showSource || !svg || error) && (
+       <pre className={cn("overflow-x-auto text-[13px]", simple ? "px-3 py-2 leading-5 text-ink-secondary" : "p-3 leading-relaxed text-ink")}>{code}</pre>
+     )}
+@@ -298,6 +373,7 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
+     return (
+       <div ref={frame} dir="ltr" className="group/code relative my-2.5 overflow-hidden rounded-xl bg-ink/[0.04]">
+         <CodePlate copied={copied} onCopy={copy} copyLabel={t("code.copySource")} items={[
++          ...(canOpenMedia ? [{ key: "viewer", label: explorerText("单独阅览", "Open viewer"), icon: <Maximize2 size={14} aria-hidden="true" />, onSelect: handleOpenMermaid }] : []),
+           { key: "source", label: t(showSource ? "code.hideSource" : "code.showSource"), icon: <WrapText size={14} aria-hidden="true" />, active: showSource, onSelect: () => setShowSource((shown) => !shown) },
+           { key: "about", label: t("code.mermaid"), disabled: true, separatorBefore: true, onSelect: () => {} },
+         ]} />
+@@ -312,6 +388,19 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
+           {t("chat.mermaid.title")}
+         </span>
+         <div className="flex shrink-0 items-center gap-1 whitespace-nowrap">
++          {canOpenMedia && (
++            <button
++              type="button"
++              data-testid="mermaid-open-viewer"
++              onClick={handleOpenMermaid}
++              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-ink-secondary hover:bg-raised hover:text-ink transition-colors"
++              title={explorerText("单独阅览图谱", "Open diagram viewer")}
++              aria-label={explorerText("单独阅览图谱", "Open diagram viewer")}
++            >
++              <Maximize2 size={12} aria-hidden="true" />
++              <span className="hidden sm:inline">{explorerText("单独阅览", "Viewer")}</span>
++            </button>
++          )}
+           <button
+             type="button"
+             onClick={() => setShowSource((visible) => !visible)}
+@@ -363,7 +452,7 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
  // source: the original a delivered copy came from, offered on right-click (Show in Finder) like in the gallery.
  function LocalFileLink({ filePath, shownPath, shownName, name, source, children, message }: { filePath: string; shownPath: string; shownName: string; name?: string; source?: string; children?: ReactNode; message?: MessageAttachmentContext }) {
    const save = useLocalFileSave(filePath, name, message);
@@ -230,7 +310,7 @@ index 8274b34..8c3f51b 100644
    const revealMenu = useRevealOriginalMenu();
    const fileOutsideWorkspace = useMessageFileOutsideWorkspace(filePath, message);
    const revealHere = typeof window !== "undefined" && Boolean(window.ogb?.revealInFolder) && !window.ogb?.remoteClient?.active;
-@@ -489,125 +527,77 @@ const NO_MENTION_PEERS: readonly MentionPeer[] = [];
+@@ -489,125 +578,77 @@ const NO_MENTION_PEERS: readonly MentionPeer[] = [];
  
  const MARKDOWN_IMAGE = "![";
  
@@ -269,15 +349,8 @@ index 8274b34..8c3f51b 100644
 -    escaped = escaped.split(`\u0000OMB_MATH_${index}\u0000`).join(math);
 -  });
 -  return escaped;
-+export function normalizeMathDelimiters(
-+  text: string,
-+  imageOffsets?: Map<number, number>,
-+  options: LatexNormalizeOptions = {},
-+): string {
-+  if (!imageOffsets && !options.renderLatexFences && !mayHoldMath(text)) return text;
-+  return normalizeMarkdownLatex(text, normalizationParseOptions, options, imageOffsets);
- }
- 
+-}
+-
 -export function normalizeMathDelimiters(text: string, imageOffsets?: Map<number, number>): string {
 -  if (!imageOffsets && !mayHoldMath(text)) return text;
 -  const protectedCode: Array<{ value: string; sourceOffset: number }> = [];
@@ -326,8 +399,15 @@ index 8274b34..8c3f51b 100644
 -    return value;
 -  });
 -  return normalized;
--}
--
++export function normalizeMathDelimiters(
++  text: string,
++  imageOffsets?: Map<number, number>,
++  options: LatexNormalizeOptions = {},
++): string {
++  if (!imageOffsets && !options.renderLatexFences && !mayHoldMath(text)) return text;
++  return normalizeMarkdownLatex(text, normalizationParseOptions, options, imageOffsets);
+ }
+ 
 -const normalizedCache = new Map<string, Pick<MessageScope, "imageOffsets"> & { source: string }>();
 +const normalizedCache = new Map<string, Pick<MessageScope, "imageOffsets"> & { source: string; chars: number }>();
  const NORMALIZED_CACHE_MAX = TRANSCRIPT_WINDOW_SIZE * 2;
@@ -405,12 +485,12 @@ index 8274b34..8c3f51b 100644
    }).catch(error => {
      katexLoad = null;
      throw error;
-@@ -615,6 +605,44 @@ export function ensureChatKatex(): Promise<void> {
+@@ -615,6 +656,44 @@ export function ensureChatKatex(): Promise<void> {
    return katexLoad;
  }
  
 +const latexAuditCache = new Map<string, LatexAuditReport>();
-+const LATEX_AUDIT_CACHE_MAX = 8;
++const LATEX_AUDIT_CACHE_MAX = 24;
 +
 +function auditTextHash(text: string): string {
 +  let h1 = 0x811c9dc5;
@@ -450,7 +530,132 @@ index 8274b34..8c3f51b 100644
  function normalizedSourceHasMath(source: string): boolean {
    for (let i = 0; i < source.length; i++) {
      if (source.charCodeAt(i) === 92) {
-@@ -721,6 +749,47 @@ function MarkdownLink({ href, children, ...rest }: { href?: string; children?: R
+@@ -680,12 +759,124 @@ function MarkdownCode({ node, children, fence }: BlockProps & { fence?: OpenFenc
+   return <CodeBlock code={code} lang={lang} initialWrap={wrap} open={open} />;
+ }
+ 
++function WorkspaceMarkdownImage({
++  src,
++  alt,
++  mediaCtx,
++}: {
++  src: string;
++  alt?: string;
++  mediaCtx: MarkdownMediaContextValue;
++}) {
++  const imgRef = useRef<HTMLImageElement | null>(null);
++  const external = isExternalOrInlineImageSrc(src);
++  const resolved = external ? src : (mediaCtx.resolveWorkspaceImage?.(src) ?? null);
++  const isDirectBlobOrUrl = Boolean(resolved && (external || /^(?:blob:|data:|https?:)/i.test(resolved)));
++  const [blobUrl, setBlobUrl] = useState<string | null>(() => (isDirectBlobOrUrl ? resolved : null));
++  const [loading, setLoading] = useState(() => Boolean(!isDirectBlobOrUrl && resolved && mediaCtx.workspaceRoot));
++  const [failed, setFailed] = useState(() => Boolean(!external && !resolved));
++
++  useEffect(() => {
++    if (isDirectBlobOrUrl) {
++      setBlobUrl(resolved);
++      setLoading(false);
++      setFailed(false);
++      return;
++    }
++    const root = mediaCtx.workspaceRoot;
++    if (!resolved || !root) {
++      setBlobUrl(null);
++      setLoading(false);
++      setFailed(true);
++      return;
++    }
++
++    const controller = new AbortController();
++    let objectUrl: string | null = null;
++    let disposed = false;
++    setLoading(true);
++    setFailed(false);
++    setBlobUrl(null);
++
++    void fetchExplorerRawBlob({ root, path: resolved }, controller.signal)
++      .then((blob) => {
++        if (controller.signal.aborted || disposed) return;
++        objectUrl = URL.createObjectURL(blob);
++        setBlobUrl(objectUrl);
++        setLoading(false);
++      })
++      .catch(() => {
++        if (controller.signal.aborted || disposed) return;
++        setFailed(true);
++        setLoading(false);
++      });
++
++    return () => {
++      disposed = true;
++      controller.abort();
++      if (objectUrl) URL.revokeObjectURL(objectUrl);
++    };
++  }, [isDirectBlobOrUrl, mediaCtx.workspaceRoot, resolved]);
++
++  const name = markdownImageName(src, alt);
++  if (loading) {
++    return (
++      <span className="my-2 inline-flex items-center gap-2 rounded-lg border border-hairline/40 bg-inset px-3 py-2 text-[12px] text-ink-secondary">
++        <LoaderCircle size={14} className="animate-spin" />
++        <span>{explorerText("正在加载图片...", "Loading image...")}</span>
++      </span>
++    );
++  }
++  if (failed || !blobUrl) {
++    return (
++      <span
++        data-image-failed="true"
++        className="my-2 inline-flex items-center gap-1.5 rounded-lg border border-danger/30 bg-danger/10 px-2.5 py-1.5 text-[12px] text-danger"
++        role="alert"
++      >
++        {explorerText("图片无法加载或超出工作区范围", "Image unavailable or outside workspace")}
++      </span>
++    );
++  }
++  const canOpen = Boolean(mediaCtx.onOpenImage);
++  return (
++    <span className="my-2 block max-w-full">
++      <img
++        ref={imgRef}
++        src={blobUrl}
++        alt={alt ?? name}
++        onError={() => setFailed(true)}
++        onClick={(event) => {
++          if (!canOpen) return;
++          event.preventDefault();
++          event.stopPropagation();
++          mediaCtx.onOpenImage?.({
++            src: blobUrl,
++            alt,
++            name,
++            element: imgRef.current,
++          });
++        }}
++        title={canOpen ? explorerText("点击单独阅览图片", "Click to open image viewer") : undefined}
++        className={cn(
++          "max-h-[420px] max-w-full rounded-lg border border-hairline/30 object-contain",
++          canOpen && "cursor-zoom-in transition-opacity hover:opacity-95",
++        )}
++      />
++    </span>
++  );
++}
++
+ function MarkdownImage(props: ComponentProps<"img"> & ExtraProps) {
+   const { message, imageOffsets } = useContext(MessageScopeContext);
++  const mediaCtx = useContext(MarkdownMediaContext);
+   const { src, alt } = props;
+   if (!src) {
+     return <span className="text-[12px] text-danger" role="alert">{t("attach.imageUnavailable")}</span>;
+   }
++  if (mediaCtx) {
++    return <WorkspaceMarkdownImage src={src} alt={alt} mediaCtx={mediaCtx} />;
++  }
+   const filePath = localFilePath(src) ?? undefined;
+   const sourceOffset = props.node?.position?.start.offset;
+   return (
+@@ -721,6 +912,47 @@ function MarkdownLink({ href, children, ...rest }: { href?: string; children?: R
      const shownName = copy ? fileName(localPath) : fileName(shownPath);
      return <LocalFileLink filePath={copy ?? localPath} shownPath={shownPath} shownName={shownName} name={copy ? fileName(localPath) : undefined} source={copy ? original : shownPath} message={message}>{children}</LocalFileLink>;
    }
@@ -498,7 +703,7 @@ index 8274b34..8c3f51b 100644
    if (!/^https?:\/\//i.test(href)) {
      return (
        <a href={href} target="_blank" rel="noreferrer" dir="auto" className={LINK_CLASS}>
-@@ -782,23 +851,32 @@ const MARKDOWN_COMPONENTS: Components = {
+@@ -782,23 +1014,32 @@ const MARKDOWN_COMPONENTS: Components = {
    ol({ node, children }: BlockProps) {
      return <ol dir={blockDirection(node)} className="list-decimal space-y-1 ps-5">{children}</ol>;
    },
@@ -543,7 +748,7 @@ index 8274b34..8c3f51b 100644
    },
    blockquote({ node, children }: BlockProps) {
      return (
-@@ -821,14 +899,62 @@ const NO_THREAD_REFS: ThreadRefsValue = { threads: [] };
+@@ -821,14 +1062,62 @@ const NO_THREAD_REFS: ThreadRefsValue = { threads: [] };
  // links only when it may name one, so most messages render the same way whatever the bot list holds.
  const BASE_REMARK_PLUGINS: NonNullable<MarkdownOptions["remarkPlugins"]> = [[remarkGfm, GFM_OPTIONS], remarkMath, remarkWindowsPathDestinations, remarkPlainPaths, unwrapLinkedImages, remarkSoftBreaks, remarkGithubRefs];
  const NO_REHYPE_PLUGINS: NonNullable<MarkdownOptions["rehypePlugins"]> = [];
@@ -608,7 +813,7 @@ index 8274b34..8c3f51b 100644
  const peerSignatures = new WeakMap<readonly MentionPeer[], string>();
  const peerSignature = (peers: readonly MentionPeer[]) => {
    let signature = peerSignatures.get(peers);
-@@ -847,11 +973,21 @@ const threadListId = (threads: object) => {
+@@ -847,11 +1136,21 @@ const threadListId = (threads: object) => {
    return id;
  };
  
@@ -631,7 +836,7 @@ index 8274b34..8c3f51b 100644
  interface MarkdownPart {
    text: string;
    source: string;
-@@ -874,31 +1010,49 @@ function remarkLooseList() {
+@@ -874,31 +1173,49 @@ function remarkLooseList() {
  
  /** A finished message is one part. A streaming one is its blocks: the finished ones are parsed once and kept, and only
   * the last is parsed again as text arrives. */
@@ -687,7 +892,7 @@ index 8274b34..8c3f51b 100644
    // One answer for the whole text, as a finished message gets: a block alone may hold half of a pair.
    const needsMath = useMemo(() => normalizedSourceHasMath(parts.length === 1 ? parts[0]!.source : parts.map((part) => part.source).join("")), [parts]);
    const [katexReady, setKatexReady] = useState(() => katexPlugin !== null);
-@@ -921,17 +1075,18 @@ function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS,
+@@ -921,17 +1238,18 @@ function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS,
    const linksThreads = threads.length > 0;
    const parse = (source: string, cacheKey: string | null, loose = false, joined?: () => ReactElement | null) => {
      const mentions = source.includes("@");
@@ -710,7 +915,7 @@ index 8274b34..8c3f51b 100644
    };
    const piece: ParsePiece = (source, cacheKey, loose) => parse(source, cacheKey, loose);
    const itemScope: ItemScope = (nodes, index, open) => <StreamSourceContext key={index} value={open}>{nodes}</StreamSourceContext>;
-@@ -946,7 +1101,7 @@ function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS,
+@@ -946,7 +1264,7 @@ function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS,
      }
      const joined = pieces && drawStreamPieces(pieces, true, piece, itemScope);
      if (joined) return <StreamSourceContext value={null}><>{joined}</></StreamSourceContext>;
@@ -719,7 +924,7 @@ index 8274b34..8c3f51b 100644
      return <StreamSourceContext value={whole}>{parse(whole, null)}</StreamSourceContext>;
    };
    // A message still streaming has no saved files to fetch yet.
-@@ -974,6 +1129,9 @@ export function samePeers(previous: readonly MentionPeer[], next: readonly Menti
+@@ -974,6 +1292,9 @@ export function samePeers(previous: readonly MentionPeer[], next: readonly Menti
  
  export const ChatMarkdown = memo(ChatMarkdownComponent, (previous, next) => (
    previous.text === next.text
@@ -730,7 +935,7 @@ index 8274b34..8c3f51b 100644
    && previous.everyone === next.everyone && sameMentionPerson(previous.mentionPerson, next.mentionPerson)
    && previous.message?.threadId === next.message?.threadId
 diff --git a/src/components/CodeBlock.tsx b/src/components/CodeBlock.tsx
-index 60ac6be..c4a5ed2 100644
+index 60ac6bef8de30b5677c32aa64b6e13a0ad54ed3a..c4a5ed2f232713d5a7f4942dba34b37dd8668282 100644
 --- a/src/components/CodeBlock.tsx
 +++ b/src/components/CodeBlock.tsx
 @@ -1,5 +1,5 @@
@@ -932,7 +1137,7 @@ index 60ac6be..c4a5ed2 100644
 -}
 +});
 diff --git a/src/components/HtmlFilePreview.tsx b/src/components/HtmlFilePreview.tsx
-index d9cefd4..02195e4 100644
+index d9cefd40f5c81aafbb44b1b9b62501a517e2e58c..02195e430d75f0ad8e48a131eac6035a27892df3 100644
 --- a/src/components/HtmlFilePreview.tsx
 +++ b/src/components/HtmlFilePreview.tsx
 @@ -8,6 +8,8 @@ import { cn } from "@/lib/cn";
@@ -973,7 +1178,7 @@ index d9cefd4..02195e4 100644
      : isHtmlFile(name) || isHtmlFile(path) ? "html"
        : isMarkdownFile(name) || isMarkdownFile(path) ? "markdown" : null;
 diff --git a/src/components/TableFilePreview.tsx b/src/components/TableFilePreview.tsx
-index ea34cb6..72e6d43 100644
+index ea34cb6027a3ced1d5ea1928db3207251ad1720f..72e6d433fc2f16ef6877649a17d9ae4f585ad1a9 100644
 --- a/src/components/TableFilePreview.tsx
 +++ b/src/components/TableFilePreview.tsx
 @@ -5,6 +5,8 @@ import { OutsideWorkspacePreview, refusedAsOutsideWorkspace } from "./OutsideWor
@@ -1009,7 +1214,7 @@ index ea34cb6..72e6d43 100644
  
 diff --git a/src/lib/latex-markdown.ts b/src/lib/latex-markdown.ts
 new file mode 100644
-index 0000000..1249232
+index 0000000000000000000000000000000000000000..1249232cfa6ac6d42d7833236627f03294fe13b0
 --- /dev/null
 +++ b/src/lib/latex-markdown.ts
 @@ -0,0 +1,863 @@
@@ -1878,7 +2083,7 @@ index 0000000..1249232
 +}
 diff --git a/src/lib/markdown-anchors.test.ts b/src/lib/markdown-anchors.test.ts
 new file mode 100644
-index 0000000..0bcae84
+index 0000000000000000000000000000000000000000..0bcae840b989ead84d1b5e19aac8afa021dc530c
 --- /dev/null
 +++ b/src/lib/markdown-anchors.test.ts
 @@ -0,0 +1,239 @@
@@ -2123,7 +2328,7 @@ index 0000000..0bcae84
 +});
 diff --git a/src/lib/markdown-anchors.ts b/src/lib/markdown-anchors.ts
 new file mode 100644
-index 0000000..67e2908
+index 0000000000000000000000000000000000000000..67e290835b7689ae4b0f65c524446f870d3be61f
 --- /dev/null
 +++ b/src/lib/markdown-anchors.ts
 @@ -0,0 +1,246 @@
@@ -2374,7 +2579,7 @@ index 0000000..67e2908
 +  return true;
 +}
 diff --git a/src/lib/markdown-render-cache.ts b/src/lib/markdown-render-cache.ts
-index 2c2a948..0f60452 100644
+index 2c2a94807234a2dfb5bcdb4de01d66d0742d5039..0f604529c46cbbe7e88ec41ec08736e447be4edd 100644
 --- a/src/lib/markdown-render-cache.ts
 +++ b/src/lib/markdown-render-cache.ts
 @@ -8,9 +8,13 @@ import type { ReactElement } from "react";
@@ -2427,7 +2632,7 @@ index 2c2a948..0f60452 100644
        entries.clear();
        held = 0;
 diff --git a/src/lib/markdown-stream-blocks.ts b/src/lib/markdown-stream-blocks.ts
-index 594ed52..e024ca6 100644
+index 594ed52a311a7473cb5f4224021253360fde54a0..e024ca6361c2518ca94a58252c3f6440c2be2af4 100644
 --- a/src/lib/markdown-stream-blocks.ts
 +++ b/src/lib/markdown-stream-blocks.ts
 @@ -11,9 +11,19 @@ const MATH_DELIMITER = /\$\$|\\[[\]()]/;
@@ -2452,7 +2657,7 @@ index 594ed52..e024ca6 100644
  
  /** A line whose only math delimiters are `\(…\)` pairs that open and close on it. */
 diff --git a/src/styles.css b/src/styles.css
-index 81fdb75..abc48ba 100644
+index 81fdb7529454d0ed546301912133cf56b38d7178..1eacdbd55e74257eb6fe05fef50633a3a7e05be7 100644
 --- a/src/styles.css
 +++ b/src/styles.css
 @@ -1328,6 +1328,18 @@
@@ -2474,7 +2679,44 @@ index 81fdb75..abc48ba 100644
  /* A card under its own bot's bubble (and a bubble under its card) sits 12px below it, not the 16px between senders. */
  [data-simple-rows] > [data-tuck] > :first-child {
    margin-top: -4px;
-@@ -3939,6 +3951,12 @@ button:disabled.bg-danger {
+@@ -2539,6 +2551,7 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
+   position: absolute;
+   inset: 0;
+   overflow: hidden;
++  contain: paint;
+   pointer-events: none;
+   user-select: none;
+ }
+@@ -3433,10 +3446,15 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
+ 
+ @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+   @scope ([data-skin="aurora"]:not([data-skin-preview])) to ([data-skin]) {
+-    main.bg-app :is(.bg-card, .bg-composer, .bg-bubble-user) {
++    main.bg-app :is(.bg-card, .bg-composer) {
+       -webkit-backdrop-filter: blur(28px) saturate(150%);
+       backdrop-filter: blur(28px) saturate(150%);
+     }
++    main.bg-app .glass-scroller :is(.bg-card, .bg-bubble-user),
++    main.bg-app .transcript-row :is(.bg-card, .bg-bubble-user) {
++      -webkit-backdrop-filter: none;
++      backdrop-filter: none;
++    }
+     main.bg-app .glass-bar[data-glass-fade]::before,
+     main.bg-app [data-composer-backdrop] {
+       background: color-mix(in srgb, var(--color-app) 35%, transparent);
+@@ -3463,6 +3481,11 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
+   }
+ }
+ 
++[data-testid="explorer-markdown-preview"] .chat-md > * {
++  content-visibility: auto;
++  contain-intrinsic-size: auto 80px;
++}
++
+ /* Disabled buttons.
+    Upstream fades them with `disabled:opacity-40`. On a dark ground that holds:
+    the button stays darker than the page and the white label survives. On a
+@@ -3939,6 +3962,12 @@ button:disabled.bg-danger {
    [data-chathead-tabs]::before { left: 0; background: radial-gradient(circle at 100% 100%, transparent calc(var(--chat-card-radius) - 0.5px), var(--color-edge) calc(var(--chat-card-radius) - 0.5px), var(--color-edge) var(--chat-card-radius), var(--color-panel) calc(var(--chat-card-radius) + 0.5px)); }
    [data-chathead-tabs]::after { right: 0; background: radial-gradient(circle at 0 100%, transparent calc(var(--chat-card-radius) - 0.5px), var(--color-edge) calc(var(--chat-card-radius) - 0.5px), var(--color-edge) var(--chat-card-radius), var(--color-panel) calc(var(--chat-card-radius) + 0.5px)); }
    [data-chathead-tabs]:has([data-panel-beside])::after { display: none; }
@@ -2487,7 +2729,7 @@ index 81fdb75..abc48ba 100644
    :root:has([data-chathead-tabs="simple"]) [data-sidebar] { border-image: linear-gradient(to bottom, transparent 60px, var(--color-edge) 60px) 1; }
    :root:has([data-chathead-tabs="advanced"]) [data-sidebar] { border-image: linear-gradient(to bottom, transparent 54px, var(--color-edge) 54px) 1; }
    :root[data-skin="midnight"]:has([data-chathead-tabs]) { --color-frame: #0a0a0a; }
-@@ -3947,6 +3965,9 @@ button:disabled.bg-danger {
+@@ -3947,6 +3976,9 @@ button:disabled.bg-danger {
    :root:has([data-chathead-tabs="simple"]) [data-sidebar-top-row="simple"] :is([data-rail-toggle], [data-sidebar-top-buttons] button.size-9) { width: 32px; height: 32px; }
    [data-chathead-tabs] [data-chathead-row] { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; height: 100%; }
    [data-chathead-tabs] [data-chathead-identity] { grid-column: 2; justify-self: stretch; align-self: stretch; -webkit-app-region: drag !important; }
@@ -2497,7 +2739,7 @@ index 81fdb75..abc48ba 100644
    [data-chathead-tabs] [data-chathead-identity] > :not([data-thread-tabs], [data-chathead-status]) { display: none; }
    [data-chathead-tabs="advanced"] [data-chathead-identity] { margin-inline-start: 8px; }
    [data-chathead-tabs] [data-chathead-controls] { grid-column: 3; margin-inline-start: 8px; gap: 10px; }
-@@ -3971,6 +3992,8 @@ button:disabled.bg-danger {
+@@ -3971,6 +4003,8 @@ button:disabled.bg-danger {
  }
  .thread-tab[aria-selected="true"]::before,
  .thread-tab[aria-selected="true"] + .thread-tab::before,
@@ -2506,7 +2748,7 @@ index 81fdb75..abc48ba 100644
  .thread-tab:hover::before,
  .thread-tab:hover + .thread-tab::before { opacity: 0; }
  .thread-tab[data-entering] { animation: thread-tab-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both; }
-@@ -3983,3 +4006,157 @@ button:disabled.bg-danger {
+@@ -3983,3 +4017,157 @@ button:disabled.bg-danger {
  :root[data-reduced-motion="true"] .thread-tab,
  :root[data-reduced-motion="true"] .thread-tab::before,
  :root[data-reduced-motion="true"] .thread-tab-indicator { animation: none !important; transition: none !important; }

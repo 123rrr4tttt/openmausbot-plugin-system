@@ -89,14 +89,14 @@
       "id": "TOPIC-03",
       "title": "顶部标签页、分组栏、右侧分屏面板与房间解耦导航",
       "category": "navigation",
-      "lastLiveRelease": "v0.1.181-hotupdate-055",
-      "stagedInRelease": "v0.1.181-hotupdate-057",
+      "lastLiveRelease": "v0.1.181-hotupdate-037",
+      "stagedInRelease": null,
       "designIntents": [
         {
           "id": "T03-TABS-SPLIT-NAV",
-          "patch": "PATCH-011..037 / PATCH-057",
-          "title": "顶部标签页分组、显式分屏与主窗口四栏容器零越界裁切",
-          "intent": "生效后无标签页卡死、误弹分屏、房间/单聊串页，且主窗口 [data-window-card] 与四栏顶栏永不因内部 .sr-only 或 scrollIntoView 发生整栏上移裁切或底部留白。",
+          "patch": "PATCH-011..037",
+          "title": "顶部标签页分组、显式分屏与房间解耦稳定无卡顿",
+          "intent": "生效后无标签页卡死、误弹分屏或房间/单聊串页反馈。",
           "check": "no_tabs_split_regression",
           "blocking": true
         }
@@ -585,23 +585,6 @@
           "title": "热更完整性与空闲排空平滑切换",
           "intent": "manifest 11 专题 SHA-256 与 35 份服务端脚本校验全通过，由空闲监控在全线程空闲时自动排空重载生效，零打断活跃回合。",
           "check": "hotupdate_integrity_and_no_restart_drop",
-          "blocking": true
-        }
-      ]
-    },
-    "v0.1.181-hotupdate-057": {
-      "previousReleaseId": "v0.1.181-hotupdate-056",
-      "deltaPatches": [
-        "PATCH-057"
-      ],
-      "summary": "根治主窗口四栏整栏上移裁切 187px 与底部空白带显示错误：主窗口壳与 [data-window-card] 升级为非滚动 overflow-clip 裁剪边界；GlassScrollFrame(fade)/SidebarSectionHeader/BotThreadList/InboxPanel/RoomFeedView 补齐内层 relative 包含块防止 .sr-only 绝对节点越界撑高祖先；HeaderThreadTabs、focusMessage 与 SidebarThreadRow 收敛为容器内局部滚动。",
-      "designIntents": [
-        {
-          "id": "INTENT-057-WINDOW-CARD-NO-SCROLL-CLIP",
-          "patch": "PATCH-057",
-          "title": "主窗口卡片零编程滚动偏移与四栏顶栏/底栏完整对齐",
-          "intent": "多部门折叠侧栏、收件箱、电脑面板与对话视口并开且触发消息跳转或标签切换时，[data-window-card].scrollTop 恒锁 0，四栏顶栏恒对齐 y=28px，底边恒贴合窗口底部无空白带。",
-          "check": "no_ui_viewport_regression",
           "blocking": true
         }
       ]

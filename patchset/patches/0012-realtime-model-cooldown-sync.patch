@@ -1,0 +1,1146 @@
+diff --git a/server/drivers/antigravity-turn-outcome.ts b/server/drivers/antigravity-turn-outcome.ts
+index 22db939..6ce732b 100644
+--- a/server/drivers/antigravity-turn-outcome.ts
++++ b/server/drivers/antigravity-turn-outcome.ts
+@@ -42,10 +42,12 @@ const QUOTA_EXHAUSTED = /\breason:QUOTA_EXHAUSTED\b/;
+ // to that session fails the same way.
+ const INVALID_THINKING_SIGNATURE = /\bmessages\.\d+\.content\.\d+(?:\.thinking\.signature: Field required|: Invalid `signature` in `thinking` block)/;
+ const RESET_TIMESTAMP = /\bquotaResetTimeStamp:([^\s\]]+)/;
+-const RESET_DELAY = /\bquotaResetDelay:((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)(?=[\s\]])/;
++const RESET_DELAY = /\bquotaResetDelay:((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|d|h|m|s))+)(?=[\s\]])/;
+ // google.rpc.RetryInfo, which plain rate limits carry instead of a quota reset.
+-const RETRY_DELAY = /\bretryDelay:((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)(?=[\s\]])/;
+-const GO_DURATION_PART = /(\d+(?:\.\d+)?)(ns|us|µs|μs|ms|h|m|s)/g;
++const RETRY_DELAY = /\bretryDelay:((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|d|h|m|s))+)(?=[\s\]])/;
++// Antigravity CLI 1.5+ human-readable reset delays, e.g. "Resets in 7m8s." or "Try again in 2m 30s".
++const HUMAN_RESET_DELAY = /\b(?:resets?|try\s+again|retry)\s+in\s+((?:\d+(?:\.\d+)?\s*(?:ns|us|µs|μs|ms|d|h|m|s)\s*)+)/iu;
++const GO_DURATION_PART = /(\d+(?:\.\d+)?)\s*(ns|us|µs|μs|ms|d|h|m|s)/gi;
+ const GO_DURATION_UNIT_MS: Record<string, number> = {
+   ns: 1e-6,
+   us: 1e-3,
+@@ -55,6 +57,7 @@ const GO_DURATION_UNIT_MS: Record<string, number> = {
+   s: 1_000,
+   m: 60_000,
+   h: 3_600_000,
++  d: 86_400_000,
+ };
+ const NATIVE_SESSION_ID = /^[\w-]+$/;
+ // A log or an error step past these sizes is not read: the turn then ends as the runtime reported it.
+@@ -125,10 +128,10 @@ function resetAtFrom(text: string, now: number): number | undefined {
+   // A bare number is no timestamp, though Date.parse reads "5" as a year.
+   const at = timestamp === undefined || !/^\d{4}-\d{2}-\d{2}T/u.test(timestamp) ? Number.NaN : Date.parse(timestamp);
+   if (within(at)) return at;
+-  const delay = RESET_DELAY.exec(text)?.[1] ?? RETRY_DELAY.exec(text)?.[1];
++  const delay = RESET_DELAY.exec(text)?.[1] ?? RETRY_DELAY.exec(text)?.[1] ?? HUMAN_RESET_DELAY.exec(text)?.[1];
+   if (delay === undefined) return undefined;
+   let delayMs = 0;
+-  for (const [, amount, unit] of delay.matchAll(GO_DURATION_PART)) delayMs += Number(amount) * (GO_DURATION_UNIT_MS[unit!] ?? 0);
++  for (const [, amount, unit] of delay.matchAll(GO_DURATION_PART)) delayMs += Number(amount) * (GO_DURATION_UNIT_MS[unit!.toLowerCase()] ?? 0);
+   const after = Math.round(now + delayMs);
+   return within(after) ? after : undefined;
+ }
+diff --git a/server/host/limit-takeover.ts b/server/host/limit-takeover.ts
+index 1fe2f05..56c15d5 100644
+--- a/server/host/limit-takeover.ts
++++ b/server/host/limit-takeover.ts
+@@ -3,18 +3,22 @@ import { type ServerToolText } from "../../shared/server-text.ts";
+ // until that limit resets or the AI is signed in again, without anyone being asked, and the person hears it once
+ // for that stretch. What is held (an engine's limit on the reset clock, one model's own limit, a sign-in that expired)
+ // is saved, so every new turn and thread of every bot starts on the AI that carries on, a restart included.
+-import { readFileSync } from "node:fs";
++import { readFileSync, statSync } from "node:fs";
+ 
+ import { approvalModeFor, modelSwitchNeedsAsk, type ApprovalMode } from "../../shared/approval-mode.ts";
++import { OPENCODE_GO_MODEL_PREFIX, typedOpenCodeModel } from "../../shared/opencode-model-id.ts";
+ import { writeFileAtomic } from "../atomic.ts";
+ import { recoveryCapabilityError } from "../automatic-recovery.ts";
++import { codexHasCreditRoom } from "../codex-credits.ts";
+ import type { InstanceConfigMap, ProviderAdapter, RuntimeEvent } from "../contracts.ts";
+ import { readyToRun, signedOut as statusSignedOut, type DefaultSelectionContext, type SelectableInstance } from "../default-model-selection.ts";
++import { antigravityQuotaFamily } from "../drivers/antigravity-turn-outcome.ts";
+ import { engineFailureKind } from "../drivers/engine-errors.ts";
+ import { classifyError } from "../drivers/retry.ts";
+ import { failoverLine, limitBackupAllowed, signedOutLine, type LimitFailover } from "../limit-failover.ts";
+ import { LimitNotices, limitNoticeText, signedOutNoticeText } from "../limit-notices.ts";
+ import { UNNAMED_LIMIT_MS } from "../limit-resets.ts";
++import { claudeHasExtraUsageRoom, type PlanProviderRow, type PlanUsageReport, type PlanWindow } from "../plan-usage.ts";
+ import { redactSecretsInText } from "../redact.ts";
+ import type { ModelSelection } from "../../shared/wire.ts";
+ 
+@@ -26,6 +30,10 @@ export type TakeoverScope = LimitScope | "signed-out";
+ 
+ /** A model's own limit holds that model at most this long before it is tried again, in case its window ended early. */
+ export const MODEL_HOLD_MS = 6 * 60 * 60_000;
++/** How far apart a refusal's reset and its live usage window's reset can be (minute vs second rounding). */
++const SAME_RESET_MS = 5 * 60_000;
++/** For an unmeasured provider whose refusal named no reset time, re-probe after this cooldown instead of locking for an hour. */
++export const UNMEASURED_GUESS_RECHECK_MS = 5 * 60_000;
+ /** A signed-out AI is tried again by a new turn no sooner than this after its last refusal, in case it signed in again
+  * some way this server did not see; a finished sign-in in the app, or a turn on it that works, ends the hold at once. */
+ export const SIGNED_OUT_RECHECK_MS = UNNAMED_LIMIT_MS;
+@@ -82,9 +90,90 @@ export interface LimitTakeoverDeps {
+   botsOn?(instanceId: string): Array<ThreadBot & { modelSelection: ModelSelection }>;
+   log?(line: string): void;
+   now?(): number;
++  /** Called whenever a model hold is newly recorded or updated, so live usage polling can start immediately. */
++  onHold?(selection: ModelSelection): void;
++  /** Called whenever one or more model holds are released (by live usage alignment, explicit release, or disk sync). */
++  onHoldsReleased?(instanceId: string, model?: string): void;
+ }
+ 
+-interface SavedHolds { models?: Record<string, ModelHold>; signedOut?: Record<string, number> }
++interface SavedModelHold extends ModelHold { heldAt?: number; guessed?: boolean }
++interface SavedHolds { models?: Record<string, SavedModelHold>; signedOut?: Record<string, number> }
++
++interface ModelQuotaWindow { usedPercent: number; resetsAt: number | null }
++export interface ModelQuotaAlignment {
++  hasData: boolean;
++  exhausted: boolean;
++  resetsAt: number | null;
++  windows: ModelQuotaWindow[];
++}
++
++function toQuotaWindow(window: Pick<PlanWindow, "available" | "usedPercent" | "resetsAt"> | { usedPercent: number; resetsAt: string | null }): ModelQuotaWindow | null {
++  if ("available" in window && !window.available) return null;
++  if (window.usedPercent === null || !Number.isFinite(window.usedPercent)) return null;
++  const parsed = window.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
++  return { usedPercent: window.usedPercent, resetsAt: Number.isFinite(parsed) ? parsed : null };
++}
++
++/** Extracts the live quota windows governing `(row, model)` from a fresh `PlanProviderRow`. */
++export function modelQuotaFromUsageRow(row: PlanProviderRow, model: string, scope: "model" | "credits" = "model"): ModelQuotaAlignment {
++  if (!row.ok) return { hasData: false, exhausted: false, resetsAt: null, windows: [] };
++  const collected: ModelQuotaWindow[] = [];
++  const pushPlanWindow = (window: PlanWindow) => {
++    const parsed = toQuotaWindow(window);
++    if (parsed) collected.push(parsed);
++  };
++  const pushExtras = (entries: ReadonlyArray<{ usedPercent: number; resetsAt: string | null }>) => {
++    for (const entry of entries) {
++      const parsed = toQuotaWindow(entry);
++      if (parsed) collected.push(parsed);
++    }
++  };
++  if (row.driver === "antigravity") {
++    const family = antigravityQuotaFamily(model);
++    if (family === "gemini") {
++      pushPlanWindow(row.fiveHour);
++      pushPlanWindow(row.weekly);
++      for (const entry of row.models) if (entry.name.trim().toLowerCase() === "gemini") pushExtras(entry.windows);
++    } else if (family === "gemini-carbon") {
++      for (const entry of row.models) if (/carbon/i.test(entry.name)) pushExtras(entry.windows);
++    } else if (family === "gemini-argon") {
++      for (const entry of row.models) if (/argon/i.test(entry.name)) pushExtras(entry.windows);
++    } else {
++      const pattern = /^claude-/i.test(model) ? /shared|claude/i : /^gpt-/i.test(model) ? /shared|gpt/i : /shared/i;
++      for (const entry of row.models) if (pattern.test(entry.name)) pushExtras(entry.windows);
++    }
++  } else if (row.driver === "claude") {
++    const lower = model.toLowerCase();
++    for (const entry of row.models) if (lower.includes(entry.name.toLowerCase())) pushExtras(entry.windows);
++    if (scope !== "credits" && !claudeHasExtraUsageRoom(row)) {
++      pushPlanWindow(row.fiveHour);
++      pushPlanWindow(row.weekly);
++    }
++  } else if (row.driver === "codex") {
++    const lower = model.toLowerCase();
++    for (const entry of row.models) if (lower.includes(entry.name.toLowerCase())) pushExtras(entry.windows);
++    if (!codexHasCreditRoom(row)) {
++      pushPlanWindow(row.fiveHour);
++      pushPlanWindow(row.weekly);
++    }
++  } else if (row.driver === "opencode") {
++    if ((typedOpenCodeModel(model) ?? model).startsWith(OPENCODE_GO_MODEL_PREFIX)) {
++      pushPlanWindow(row.fiveHour);
++      pushPlanWindow(row.weekly);
++      pushExtras(row.extra.filter((entry) => entry.label === "Monthly"));
++    }
++  } else if (row.driver === "grok") {
++    const lower = model.toLowerCase();
++    for (const entry of row.models) if (lower.includes(entry.name.toLowerCase())) pushExtras(entry.windows);
++    pushPlanWindow(row.fiveHour);
++    pushPlanWindow(row.weekly);
++  }
++  if (!collected.length) return { hasData: false, exhausted: false, resetsAt: null, windows: [] };
++  const full = collected.filter((window) => window.usedPercent >= 100);
++  if (!full.length) return { hasData: true, exhausted: false, resetsAt: null, windows: collected };
++  const latest = full.reduce((left, right) => (right.resetsAt ?? 0) > (left.resetsAt ?? 0) ? right : left);
++  return { hasData: true, exhausted: true, resetsAt: full.some((window) => window.resetsAt === null) ? null : latest.resetsAt, windows: collected };
++}
+ 
+ /** A turn its AI stopped for want of a sign-in. ACP engines stop an account out of credit or with no active plan as
+  * "auth_required" too; signing in again fixes neither, so those words are no sign-out. */
+@@ -98,23 +187,43 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
+   const now = deps.now ?? Date.now;
+   const notices = new LimitNotices(deps.file, now);
+   const heldModels = new Map<string, ModelHold>();
++  const heldModelMeta = new Map<string, { heldAt: number; guessed: boolean }>();
++  let lastHoldsFileMtimeMs: number | null = null;
+   /** Each signed-out AI and when it last refused a turn for that. */
+   const signedOut = new Map<string, number>();
+   /** What each thread's turn said in its last setup error, until that turn ends. */
+   const setupSaid = new Map<string, string>();
+   const modelKey = (selection: ModelSelection) => `${selection.instanceId}\u0000${selection.model}`;
++  const splitModelKey = (key: string): { instanceId: string; model: string } | null => {
++    const sep = key.indexOf("\u0000");
++    return sep > 0 && sep < key.length - 1 ? { instanceId: key.slice(0, sep), model: key.slice(sep + 1) } : null;
++  };
+   const signedOutKey = (instanceId: string) => `signed-out\u0000${instanceId}`;
+   const incidentKey = (botId: string) => `incident\u0000${botId}`;
+   /** The notice and incident key of what refused: the account on an engine, a sign-in, or one model. */
+   const limitedKey = (from: ModelSelection, scope: TakeoverScope) => scope === "engine" ? from.instanceId
+     : scope === "signed-out" ? signedOutKey(from.instanceId) : modelKey(from);
+ 
++  const fileMtime = (file: string): number | null => {
++    try { return statSync(file).mtimeMs; } catch { return null; }
++  };
++
+   /** What a restart left held, without what has run out. */
+   const load = (file: string): void => {
++    heldModels.clear();
++    heldModelMeta.clear();
++    signedOut.clear();
++    lastHoldsFileMtimeMs = fileMtime(file);
+     let saved: SavedHolds;
+     try { saved = JSON.parse(readFileSync(file, "utf8")) as SavedHolds; } catch { return; }
+     for (const [key, hold] of Object.entries(saved?.models ?? {})) {
+-      if (Number.isFinite(hold?.until) && hold.until > now() && (hold.scope === "model" || hold.scope === "credits")) heldModels.set(key, hold);
++      if (Number.isFinite(hold?.until) && hold.until > now() && (hold.scope === "model" || hold.scope === "credits")) {
++        heldModels.set(key, { until: hold.until, ...(typeof hold.resetsAt === "number" && Number.isFinite(hold.resetsAt) ? { resetsAt: hold.resetsAt } : {}), scope: hold.scope });
++        heldModelMeta.set(key, {
++          heldAt: typeof hold.heldAt === "number" && Number.isFinite(hold.heldAt) ? hold.heldAt : now(),
++          guessed: typeof hold.guessed === "boolean" ? hold.guessed : hold.resetsAt === undefined,
++        });
++      }
+     }
+     for (const [instanceId, at] of Object.entries(saved?.signedOut ?? {})) {
+       if (Number.isFinite(at) && at > now() - SIGNED_OUT_STRETCH_MS) signedOut.set(instanceId, at);
+@@ -122,29 +231,182 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
+   };
+   if (deps.holdsFile) load(deps.holdsFile);
+ 
++  /** Picks up external edits or removals of `limit-takeover-holds.json` without a server restart. */
++  const syncFromDisk = (): void => {
++    if (!deps.holdsFile) return;
++    const mtime = fileMtime(deps.holdsFile);
++    if (mtime === lastHoldsFileMtimeMs) return;
++    if (mtime === null) {
++      heldModels.clear();
++      heldModelMeta.clear();
++      signedOut.clear();
++      lastHoldsFileMtimeMs = null;
++      return;
++    }
++    load(deps.holdsFile);
++  };
++
+   const save = (): void => {
+     if (!deps.holdsFile) return;
+-    const holds: SavedHolds = { models: Object.fromEntries(heldModels), signedOut: Object.fromEntries(signedOut) };
++    const models: Record<string, SavedModelHold> = {};
++    for (const [key, hold] of heldModels.entries()) {
++      const meta = heldModelMeta.get(key);
++      models[key] = { ...hold, ...(meta ? { heldAt: meta.heldAt, guessed: meta.guessed } : {}) };
++    }
++    const holds: SavedHolds = { models, signedOut: Object.fromEntries(signedOut) };
+     try {
+       writeFileAtomic(deps.holdsFile, JSON.stringify(holds), { mode: 0o600 });
++      lastHoldsFileMtimeMs = fileMtime(deps.holdsFile);
+     } catch (error) {
+       console.error(`limit takeover: could not save holds: ${error instanceof Error ? error.message : String(error)}`);
+     }
+   };
+ 
+   const modelHeld = (selection: ModelSelection): ModelHold | null => {
+-    const held = heldModels.get(modelKey(selection));
++    syncFromDisk();
++    const key = modelKey(selection);
++    const held = heldModels.get(key);
+     if (!held) return null;
+     if (held.until > now()) return held;
+-    heldModels.delete(modelKey(selection));
++    heldModels.delete(key);
++    heldModelMeta.delete(key);
+     save();
+     return null;
+   };
+ 
+   const holdModel = (selection: ModelSelection, scope: "model" | "credits", resetsAt?: number): void => {
++    syncFromDisk();
+     const at = now(), named = resetsAt !== undefined && resetsAt > at ? resetsAt : undefined;
+-    heldModels.set(modelKey(selection), { until: Math.min(named ?? at + UNNAMED_LIMIT_MS, at + MODEL_HOLD_MS), ...(named ? { resetsAt: named } : {}), scope });
++    const key = modelKey(selection);
++    heldModels.set(key, { until: Math.min(named ?? at + UNNAMED_LIMIT_MS, at + MODEL_HOLD_MS), ...(named ? { resetsAt: named } : {}), scope });
++    heldModelMeta.set(key, { heldAt: at, guessed: named === undefined });
+     save();
++    deps.onHold?.(selection);
++  };
++
++  /** Aligns cached model cooldown holds against a live `PlanUsageReport`: unlocks immediately when fresh quota shows
++   * room, snaps reset timestamps to upstream truth when still full, and re-probes unmeasured guessed holds sooner. */
++  const reconcileUsage = (report: PlanUsageReport): boolean => {
++    syncFromDisk();
++    const fetchedAt = Date.parse(report.fetchedAt);
++    if (!Number.isFinite(fetchedAt) || heldModels.size === 0) return false;
++    const at = now();
++    let changed = false;
++    const released: Array<{ instanceId: string; model: string }> = [];
++    for (const [key, hold] of heldModels.entries()) {
++      const parsed = splitModelKey(key);
++      if (!parsed || hold.until <= at) {
++        heldModels.delete(key);
++        heldModelMeta.delete(key);
++        changed = true;
++        if (parsed) released.push(parsed);
++        continue;
++      }
++      const meta = heldModelMeta.get(key);
++      const heldAt = meta?.heldAt ?? 0;
++      const guessed = meta?.guessed ?? (hold.resetsAt === undefined);
++      if (fetchedAt < heldAt) continue;
++      const row = report.providers.find((provider) => provider.id === parsed.instanceId);
++      const quota = row?.ok ? modelQuotaFromUsageRow(row, parsed.model, hold.scope) : null;
++      if (quota?.hasData) {
++        if (!quota.exhausted) {
++          const sameNearlyFull = !guessed && hold.resetsAt !== undefined && quota.windows.some((window) =>
++            window.usedPercent >= 99 && window.resetsAt !== null && Math.abs(window.resetsAt - hold.resetsAt!) <= SAME_RESET_MS);
++          if (!sameNearlyFull) {
++            heldModels.delete(key);
++            heldModelMeta.delete(key);
++            notices.endedEverywhere(key);
++            released.push(parsed);
++            changed = true;
++          }
++        } else if (quota.resetsAt !== null && quota.resetsAt > at) {
++          const nextUntil = Math.min(quota.resetsAt, at + MODEL_HOLD_MS);
++          if (hold.until !== nextUntil || hold.resetsAt !== quota.resetsAt || guessed) {
++            heldModels.set(key, { until: nextUntil, resetsAt: quota.resetsAt, scope: hold.scope });
++            heldModelMeta.set(key, { heldAt, guessed: false });
++            changed = true;
++          }
++        }
++        continue;
++      }
++      if (guessed && at - heldAt >= UNMEASURED_GUESS_RECHECK_MS) {
++        heldModels.delete(key);
++        heldModelMeta.delete(key);
++        notices.endedEverywhere(key);
++        released.push(parsed);
++        changed = true;
++      }
++    }
++    if (changed) {
++      save();
++      for (const entry of released) deps.onHoldsReleased?.(entry.instanceId, entry.model);
++    }
++    return changed;
++  };
++
++  /** Immediately releases cached model holds for `instanceId` (or one `model`), clearing their notice stretch too. */
++  const release = (instanceId: string, model?: string): boolean => {
++    syncFromDisk();
++    let changed = false;
++    for (const key of heldModels.keys()) {
++      const parsed = splitModelKey(key);
++      if (!parsed || parsed.instanceId !== instanceId) continue;
++      if (model !== undefined && parsed.model !== model) continue;
++      heldModels.delete(key);
++      heldModelMeta.delete(key);
++      notices.endedEverywhere(key);
++      changed = true;
++    }
++    if (!model) notices.endedEverywhere(instanceId);
++    if (changed) {
++      save();
++      deps.onHoldsReleased?.(instanceId, model);
++    }
++    return changed;
++  };
++
++  const pruneExpiredModelHolds = (): void => {
++    syncFromDisk();
++    const at = now();
++    let changed = false;
++    for (const [key, hold] of heldModels.entries()) {
++      if (hold.until <= at) {
++        heldModels.delete(key);
++        heldModelMeta.delete(key);
++        changed = true;
++      }
++    }
++    if (changed) save();
++  };
++
++  const hasActiveModelHolds = (): boolean => {
++    pruneExpiredModelHolds();
++    return heldModels.size > 0;
++  };
++
++  const activeModelHoldResets = (): number[] => {
++    pruneExpiredModelHolds();
++    return [...heldModels.values()].map((hold) => hold.resetsAt ?? hold.until);
++  };
++
++  const heldEngineSummaries = (): Array<{ engine: string; resetsAt: number | null; guessed: boolean }> => {
++    pruneExpiredModelHolds();
++    const byEngine = new Map<string, { resetsAt: number | null; guessed: boolean }>();
++    for (const [key, hold] of heldModels.entries()) {
++      const parsed = splitModelKey(key);
++      if (!parsed) continue;
++      const meta = heldModelMeta.get(key);
++      const guessed = meta?.guessed ?? (hold.resetsAt === undefined);
++      const resetsAt = guessed ? null : (hold.resetsAt ?? hold.until);
++      const prev = byEngine.get(parsed.instanceId);
++      if (!prev) {
++        byEngine.set(parsed.instanceId, { resetsAt, guessed });
++      } else {
++        const nextReset = prev.resetsAt !== null && resetsAt !== null ? Math.min(prev.resetsAt, resetsAt) : prev.resetsAt ?? resetsAt;
++        byEngine.set(parsed.instanceId, { resetsAt: nextReset, guessed: prev.guessed && guessed });
++      }
++    }
++    return [...byEngine.entries()].map(([engine, info]) => ({ engine, ...info }));
+   };
+ 
+   /** A new turn on this AI goes to another one: it refused a sign-in within the re-check interval, or its status says
+@@ -265,7 +527,11 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
+       notices.ended(who, selection.instanceId);
+       notices.ended(who, modelKey(selection));
+     }
+-    if (heldModels.delete(modelKey(selection))) save();
++    if (heldModels.delete(modelKey(selection))) {
++      heldModelMeta.delete(modelKey(selection));
++      save();
++      deps.onHoldsReleased?.(selection.instanceId, selection.model);
++    }
+     signedIn(selection.instanceId);
+   };
+ 
+@@ -301,6 +567,11 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
+     /** This model's own limit refused a turn: it is held until the reset the limit named, an hour when it named none,
+      * and at most MODEL_HOLD_MS. */
+     holdModel,
++    reconcileUsage,
++    release,
++    hasActiveModelHolds,
++    activeModelHoldResets,
++    heldEngineSummaries,
+     /** The AI refused a turn because it is signed out. */
+     noteSignedOut,
+     signedIn,
+diff --git a/server/index.ts b/server/index.ts
+index c89eba5..2d59abc 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -7528,7 +7528,14 @@ function threadTitleGate(bot: Pick<BotRecord, "modelSelection">): { ok: true; in
+ const titleRegenerations = new Set<string>();
+ 
+ /** The turn's start saves its thread's bookkeeping (title, last asked, read) once, when its synchronous part returns. */
+-function startTurn(...args: Parameters<typeof beginTurn>): ReturnType<typeof beginTurn> { return batchSaves(() => beginTurn(...args)); }
++async function startTurn(...args: Parameters<typeof beginTurn>): ReturnType<typeof beginTurn> {
++  const [botId, , opts] = args;
++  const threadId = opts?.threadId ?? store.bot(botId)?.threadId;
++  if (threadId && limitFailovers.has(botId, threadId) && !threadBusy(botId, threadId)) {
++    await limitClock.alignNow();
++  }
++  return batchSaves(() => beginTurn(...args));
++}
+ async function beginTurn(
+   botId: string,
+   text: string,
+@@ -8435,7 +8442,11 @@ async function beginTurn(
+       const clock = takesTurnClock(userTurnText) ? turnClockLine(Date.now(), hostTimeZone()) + nearLimitNote(limitClock.limit(instanceId), engineName(instanceId), hostTimeZone()) : "";
+       const shareNote = skillsHost.shareNote(bot, threadId, Boolean(privateWorkspace));
+       const startupRecovery = (opts?.automaticRecoveryIndex ?? 0) < startupBackups(liveBot ?? bot, cfg.automaticRecovery).length; const posted = unreadThreadPosts(store.activePath(threadId)); // post_to_thread messages left here since its last run
+-      const held = limitTakeover.heldAtStart(bot, { instanceId, model }, startupRecovery); // a limit or a sign-out already known: straight to an AI that can carry on, with the reset only when one was named
++      let held = limitTakeover.heldAtStart(bot, { instanceId, model }, startupRecovery); // a limit or a sign-out already known: straight to an AI that can carry on, with the reset only when one was named
++      if (held && held.scope !== "signed-out") {
++        await limitClock.alignNow();
++        held = limitTakeover.heldAtStart(bot, { instanceId, model }, startupRecovery);
++      }
+       if (held) throw held.scope === "signed-out" ? Object.assign(new TurnAuthenticationRefusedError(`signed-out-${randomUUID()}`, `${engineName(instanceId)} is signed out.`, true), userErrorFields(userError("serverError.engine.signedOut", { name: engineName(instanceId) }))) : new TurnUsageLimitRefusedError(`limit-${randomUUID()}`, `${engineName(instanceId)} is at its usage limit.`, held.resetsAt, held.scope, true); perf.noteSetup(threadId, setup.done());
+       const dispatch = await guardTurnDispatch(shareNote.after(savedSteps.dispatch.sendTurn(instance, personLine && !opts?.unattended && !opts?.app?.context && !guestConfined ? { botId: bot.id, message: userMessage, turnText: text, placePicked: wants === "local" && placeSource !== "auto-pin" } : null, linkLimits.input(linkLimited, instance, {
+         threadId,
+@@ -8771,8 +8782,13 @@ async function stopBotForEmergencyApprovalDowngrade(botId: string): Promise<void
+ 
+ const engineName = (engine: string) => engineLabel(engine, registry.get(engine) ?? undefined);
+ const limitClock = new LimitResetClock({ file: join(DATA_DIR, "limit-holds.json"), accounts: () => planAccountsFromInstances(instanceConfigs(cfg)), onChange: () => routines?.retimeLimitResets(),
+-  waiting: () => Boolean(routines?.listRoutines().some((routine) => routine.enabled && routine.schedule.type === "limit_reset")) }); const limitTakeover = createLimitTakeover({ file: join(DATA_DIR, "limit-notices.json"), holdsFile: join(DATA_DIR, "limit-takeover-holds.json"), configs: () => instanceConfigs(cfg), context: selectionContext, blockedUntil: (engine, model) => limitClock.blockedUntil(engine, model), resetAt: (engine, model) => limitClock.resetAt(engine, model), meterOnly: (engine, model) => limitClock.meterOnly(engine, model), enabled: () => quotaSwitchEnabled(), where: CLOUD_HOME ? "on the Cloud" : "on this computer", signedOutNow: (id) => registry.knownSnapshot(id)?.authenticated === false, signedOutNoticed: () => registry.forgetSnapshots(), botsOn: (id) => store.bots.filter((bot) => !bot.hidden && bot.modelSelection.instanceId === id), engineName, engines: () => selectableInstances(registry.instances().map((engine) => ({ instanceId: engine.instanceId, driverKind: engine.driverKind, displayName: engine.displayName, enabled: engine.enabled, access: registry.access(engine.instanceId), models: engine.models, snapshot: registry.knownSnapshot(engine.instanceId) ?? { state: "unavailable" as const, reason: "not read yet" }, capabilities: engine.adapter.capabilities }))), chosen: (botId) => chosenBackups(store.bot(botId), cfg.automaticRecovery), signedOutChosen: (botId) => { const bot = store.bot(botId); return bot ? startupBackups(bot, cfg.automaticRecovery) : []; }, tell: (about, text) => notify(buildNoticeNotification(about, store.bot(about.id)?.threadId ?? "", text)), record: (failover) => { limitFailovers.record(failover); perf.noteFailover(failover.threadId, failover.why === "signed-out" ? "signed-out" : "limit"); } }); registry.onSignedIn((instanceId) => limitTakeover.signedIn(instanceId));
+-const limitFailovers = new LimitFailovers({ file: join(DATA_DIR, "limit-failovers.json"), blockedUntil: (engine, model) => limitClock.blockedUntil(engine, model), signedOut: (engine) => limitTakeover.stillSignedOut(engine), engineName,
++  onUsage: (report) => { limitTakeover.reconcileUsage(report); },
++  onRelease: (engine) => { limitFailovers.release(engine); },
++  hasExternalHolds: () => limitTakeover.hasActiveModelHolds(),
++  externalResets: () => limitTakeover.activeModelHoldResets(),
++  externalHeldEngines: () => limitTakeover.heldEngineSummaries(),
++  waiting: () => Boolean(routines?.listRoutines().some((routine) => routine.enabled && routine.schedule.type === "limit_reset")) }); const limitTakeover = createLimitTakeover({ file: join(DATA_DIR, "limit-notices.json"), holdsFile: join(DATA_DIR, "limit-takeover-holds.json"), configs: () => instanceConfigs(cfg), context: selectionContext, blockedUntil: (engine, model) => limitClock.blockedUntil(engine, model), resetAt: (engine, model) => limitClock.resetAt(engine, model), meterOnly: (engine, model) => limitClock.meterOnly(engine, model), enabled: () => quotaSwitchEnabled(), where: CLOUD_HOME ? "on the Cloud" : "on this computer", signedOutNow: (id) => registry.knownSnapshot(id)?.authenticated === false, signedOutNoticed: () => registry.forgetSnapshots(), botsOn: (id) => store.bots.filter((bot) => !bot.hidden && bot.modelSelection.instanceId === id), engineName, engines: () => selectableInstances(registry.instances().map((engine) => ({ instanceId: engine.instanceId, driverKind: engine.driverKind, displayName: engine.displayName, enabled: engine.enabled, access: registry.access(engine.instanceId), models: engine.models, snapshot: registry.knownSnapshot(engine.instanceId) ?? { state: "unavailable" as const, reason: "not read yet" }, capabilities: engine.adapter.capabilities }))), chosen: (botId) => chosenBackups(store.bot(botId), cfg.automaticRecovery), signedOutChosen: (botId) => { const bot = store.bot(botId); return bot ? startupBackups(bot, cfg.automaticRecovery) : []; }, tell: (about, text) => notify(buildNoticeNotification(about, store.bot(about.id)?.threadId ?? "", text)), record: (failover) => { limitFailovers.record(failover); perf.noteFailover(failover.threadId, failover.why === "signed-out" ? "signed-out" : "limit"); }, onHold: () => { limitClock.scheduleSoon(); }, onHoldsReleased: (engine, model) => { limitFailovers.release(engine, model); routines?.retimeLimitResets(); } }); registry.onSignedIn((instanceId) => limitTakeover.signedIn(instanceId));
++const limitFailovers = new LimitFailovers({ file: join(DATA_DIR, "limit-failovers.json"), blockedUntil: (engine, model) => limitClock.blockedUntil(engine, model) ?? (model ? limitTakeover.modelHeld({ instanceId: engine, model })?.until ?? null : null), signedOut: (engine) => limitTakeover.stillSignedOut(engine), engineName,
+   threadModel: (botId, threadId) => store.projectBotForTask(botId, threadId)?.modelSelection ?? null,
+   note: (threadId, line, text) => store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: `recovery: ${line}`, ok: true, ...(text ? { nameCode: text.key, nameParams: text.params } : {}) } }),
+   switchBack: ({ botId, threadId, from, to }) => {
+@@ -9489,6 +9505,7 @@ tieAutomationsToBots(store, { routines: routines!, webhooks, apps: appTriggers.m
+ ROUTES.push(appTriggers.routes); ROUTES.unshift(createMoveFreezeRoutes({ freeze: moveFreeze, automationsOff: () => switchAutomationsOff({ routines: () => routines, calls: () => calendarCalls, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits }), restart: () => { restartRequested = true; gracefulShutdown(); }, busy: createMoveWaits({ bots: () => store.bots, rooms: () => store.groups, answering: (id) => watchdog.answering(id), turn: botHasActiveTurn, runs: () => routines?.listRuns() ?? [], roomWorking: (id) => { const group = store.group(id); return Boolean(group && groupIsWorking(group)); }, handoffs: () => coordinator.active(), exists: (node) => !(!node.parentId && node.groupId ? roomRootProblem(node) : roomHandoffProblem(node)), signingIn: () => providerAuthSessions.active }) }));
+ ROUTES.push(createPerfDiagnosticsRoutes({ text: perf.text, bots: perf.bots, storage: () => withCacheCounters(perf.storage(), cacheSweeper), serverId: ENVIRONMENT_ID, storageNow: perf.storageNow, storageMeasureInS: perf.storageMeasureInS, measureStorage: perf.measureStorage, launch: perf.noteLaunch })); ROUTES.push(createCachesRoutes(cacheSweeper)); ROUTES.push(createLimitResetRoutes({ clock: limitClock, routines: routines!, requests: routineRequests, engineName, threadEngine: (botId, threadId) => turnSelection(botId, threadId)?.instanceId,
+   threadTitle: (botId, threadId) => store.bot(botId) && !store.bot(botId)!.hidden ? store.taskByThread(botId, threadId)?.title ?? null : null,
++  onRelease: (engine, model) => { limitTakeover.release(engine, model); limitFailovers.release(engine, model); },
+   created: (id, auth) => cloudRoutineAuthors?.wrote(id, auth.kind === "session" ? actorKey(auth) : CLOUD_NOBODY_KEY) }));
+ 
+ let webhookIngress: WebhookIngress | null = null;
+@@ -9740,7 +9757,12 @@ async function runClaimedGroupMemberTurn(
+   const preparedApprovalMode = roomTurnApprovalMode(bot, threadId, orchestration);
+   const preparedSelection = { ...bot.modelSelection };
+   const preparedComposio = bot.composio;
+-  const ownInstance = registry.get(bot.modelSelection.instanceId), roomTakeover = roomLimits.atStart(bot, preparedApprovalMode);
++  const ownInstance = registry.get(bot.modelSelection.instanceId);
++  let roomTakeover = roomLimits.atStart(bot, preparedApprovalMode);
++  if (roomTakeover && roomTakeover.scope !== "signed-out") {
++    await limitClock.alignNow();
++    roomTakeover = roomLimits.atStart(bot, preparedApprovalMode);
++  }
+   const turnSelection: ModelSelection = roomTakeover?.to ?? preparedSelection, instance = registry.get(turnSelection.instanceId);
+   const userName = userNameFor(threadId);
+   if (providerInstancesChanging.has(bot.modelSelection.instanceId) || providerInstancesChanging.has(turnSelection.instanceId)) {
+@@ -12506,6 +12528,7 @@ ROUTES.push(createStatusRoutes({
+   store, cfg,
+   staticDir: STATIC_DIR,
+   sharedWorkspaceFullAccessEnabled, adminActivityRecording, configStatus, broadcast, threadShown, records: privateRecords, boxOn: () => botBox.enabled(),
++  onPlanUsage: (report) => limitClock.noteUsage(report),
+   browserEngineInstall: { get: () => browserEngineInstall, set: (install) => { browserEngineInstall = install; } },
+   browserEngineInstallError: { set: (error) => { browserEngineInstallError = error; } },
+ }));
+diff --git a/server/limit-failover.ts b/server/limit-failover.ts
+index 8b50ca3..4e9b6cc 100644
+--- a/server/limit-failover.ts
++++ b/server/limit-failover.ts
+@@ -66,6 +66,8 @@ export interface LimitFailover {
+   why?: "signed-out";
+   /** Only the usage meter held `from`, not a refusal: the conversation goes back once the meter no longer holds it. */
+   meter?: true;
++  /** The hold that caused this failover was cleared by live usage alignment or explicit release. */
++  released?: true;
+ }
+ 
+ /** With no reset time known, a conversation tries its own engine again no sooner than this. */
+@@ -92,7 +94,8 @@ function load(file: string): LimitFailover[] {
+     const rows = JSON.parse(readFileSync(file, "utf8")) as unknown;
+     return Array.isArray(rows) ? rows.filter((row): row is LimitFailover => typeof row?.botId === "string" && typeof row?.threadId === "string" &&
+       typeof row?.from?.instanceId === "string" && typeof row?.to?.instanceId === "string" && (row.resetsAt === null || Number.isFinite(row.resetsAt)) &&
+-      Number.isFinite(row.at) && (row.why === undefined || row.why === "signed-out") && (row.meter === undefined || row.meter === true)) : [];
++      Number.isFinite(row.at) && (row.why === undefined || row.why === "signed-out") && (row.meter === undefined || row.meter === true) &&
++      (row.released === undefined || row.released === true)) : [];
+   } catch {
+     return [];
+   }
+@@ -127,7 +130,7 @@ export class LimitFailovers {
+     const current = this.deps.threadModel(botId, threadId);
+     if (!current || !sameModelSelection(current, row.to)) return this.forget(threadId);
+     const blocked = this.deps.blockedUntil(row.from.instanceId, row.from.model) !== null;
+-    const waitUntil = row.why === "signed-out" ? row.at : row.meter ? row.at : row.resetsAt ?? row.at + UNKNOWN_RESET_WAIT_MS;
++    const waitUntil = row.why === "signed-out" ? row.at : row.meter || row.released ? row.at : row.resetsAt ?? row.at + UNKNOWN_RESET_WAIT_MS;
+     if (waitUntil > now || blocked) return false;
+     if (row.why === "signed-out" && this.deps.signedOut?.(row.from.instanceId)) return false;
+     if (!this.deps.switchBack(row)) return false;
+@@ -136,6 +139,25 @@ export class LimitFailovers {
+     return true;
+   }
+ 
++  /** Whether this thread is currently recorded on a backup awaiting restoration. */
++  has(botId: string, threadId: string): boolean {
++    return this.rows.some((row) => row.threadId === threadId && row.botId === botId);
++  }
++
++  /** Marks limit-based failovers for `engine` (and optionally `model`) ready to restore on the next turn. */
++  release(engine: string, model?: string): boolean {
++    let changed = false;
++    this.rows = this.rows.map((row) => {
++      if (row.why === "signed-out" || row.from.instanceId !== engine) return row;
++      if (model !== undefined && row.from.model !== model) return row;
++      if (row.released) return row;
++      changed = true;
++      return { ...row, released: true as const };
++    });
++    if (changed) this.save();
++    return changed;
++  }
++
+   forget(threadId: string): false {
+     const kept = this.rows.filter((row) => row.threadId !== threadId);
+     if (kept.length !== this.rows.length) {
+diff --git a/server/limit-resets.ts b/server/limit-resets.ts
+index 0d5dac0..83f8cbe 100644
+--- a/server/limit-resets.ts
++++ b/server/limit-resets.ts
+@@ -1,7 +1,7 @@
+ // When each engine's usage limit resets, from its plan usage and from the refusals its turns meet, so a limit-reset
+ // automation knows when to run, the app can warn before a limit is reached, and every new turn of every bot goes
+ // straight to another AI while one is held. The holds are saved: a restart or a sleep the Cloud was stopped for keeps them.
+-import { readFileSync } from "node:fs";
++import { readFileSync, statSync } from "node:fs";
+ 
+ import { NEAR_LIMIT_PERCENT, type EngineLimit, type EngineLimitsReport, type LimitWindowName } from "../shared/limit-reset.ts";
+ import { writeFileAtomic } from "./atomic.ts";
+@@ -54,12 +54,13 @@ const SAME_RESET_MS = 5 * 60_000;
+ 
+ /** A refusal's hold that fresh usage shows is over: no window at its limit and none resetting at the hold's time, so the
+  * window that refused is gone (a plan upgrade, a reset moved early or done outside the app). Every new turn goes to another
+- * AI while the engine is held, so no turn could end the hold. Claude too: if it still refuses on a limit these windows do
+- * not show, that refusal holds it again. A guessed hold (no reset named) has no time to compare and runs out in an hour. */
++ * AI while the engine is held, so no turn could end the hold. For a guessed hold (no reset named), fresh usage showing room
++ * ends it immediately as well. */
+ function holdGone(row: PlanProviderRow, limit: EngineLimit, held: number | undefined, guessed: boolean): boolean {
+-  if (held === undefined || guessed || limit.blocked || limit.usedPercent === null || limit.usedPercent >= 100) return false;
++  if (held === undefined || limit.blocked || limit.usedPercent === null || limit.usedPercent >= 100) return false;
+   // OpenCode Go also refuses on its month, which its row carries as an extra line: a full month keeps the hold.
+   if (row.driver === "opencode" && row.extra.some((line) => line.label === "Monthly" && line.usedPercent >= 100)) return false;
++  if (guessed) return true;
+   const windows = [windowLine("5-hour", row.fiveHour), windowLine("weekly", row.weekly)];
+   return windows.every((line) => line === null || (line.resetsAt !== null && Math.abs(line.resetsAt - held) > SAME_RESET_MS));
+ }
+@@ -91,6 +92,16 @@ export interface LimitClockOptions {
+   waiting?: () => boolean;
+   /** The known reset times changed. */
+   onChange?: () => void;
++  /** Every live usage report read by the clock or fed in from `/api/plan-usage`, for reconciling model-level holds. */
++  onUsage?: (report: PlanUsageReport) => void;
++  /** Called when an engine-level hold is released by live usage or explicit release. */
++  onRelease?: (engine: string) => void;
++  /** True when model-level holds exist outside this clock, so background polling stays active. */
++  hasExternalHolds?: () => boolean;
++  /** Reset timestamps of model-level holds, so background polling ticks right after them. */
++  externalResets?: () => number[];
++  /** Engines currently holding one or more models, surfaced as `held: true` so the UI offers "Try again now". */
++  externalHeldEngines?: () => Array<{ engine: string; resetsAt: number | null; guessed: boolean }>;
+   now?: () => number;
+   /** Where the refusals' holds are kept across restarts; none in tests that need no file. */
+   file?: string;
+@@ -108,6 +119,10 @@ function fixtureUsage(path: string, now: number): PlanUsageReport {
+ 
+ /** With no reset time named, a usage limit holds its engine this long after its last refusal. */
+ export const UNNAMED_LIMIT_MS = 60 * 60_000;
++/** Minimum interval between forced pre-turn live quota alignments when a hold is active. */
++export const REALTIME_ALIGN_MIN_INTERVAL_MS = 15_000;
++/** Maximum time a turn waits on a pre-turn live quota alignment before falling back to current state. */
++const REALTIME_ALIGN_TIMEOUT_MS = 3_500;
+ 
+ export class LimitResetClock {
+   private readonly options: LimitClockOptions;
+@@ -121,6 +136,7 @@ export class LimitResetClock {
+   /** When each hold began: a usage read from before it (a cached one) says nothing about whether it is over. */
+   private readonly heldAt = new Map<string, number>();
+   private readonly turnEngines = new Map<string, string>();
++  private lastHoldsFileMtimeMs: number | null = null;
+   private checkedAt = 0;
+   /** The last runtime event of any turn: while turns run, usage is kept five minutes fresh (limit-poll.ts). */
+   private lastTurnAt = -Infinity;
+@@ -174,6 +190,7 @@ export class LimitResetClock {
+   }
+ 
+   report(): EngineLimitsReport {
++    this.syncHoldsFromDisk();
+     const engines = new Map([...this.usage].filter(([engine]) => this.reading(engine)));
+     for (const engine of this.refusals.keys()) {
+       const until = this.blockedUntil(engine);
+@@ -184,6 +201,14 @@ export class LimitResetClock {
+       if (!known?.blocked) limit.held = true;
+       engines.set(engine, limit);
+     }
++    for (const heldModel of this.options.externalHeldEngines?.() ?? []) {
++      const existing = engines.get(heldModel.engine);
++      if (existing) {
++        if (!existing.held) engines.set(heldModel.engine, { ...existing, held: true, blocked: true, resetsAt: existing.resetsAt ?? heldModel.resetsAt });
++      } else {
++        engines.set(heldModel.engine, { ...this.unnamed(heldModel.engine), blocked: true, held: true, usedPercent: 100, resetsAt: heldModel.resetsAt });
++      }
++    }
+     return { checkedAt: this.checkedAt, engines: [...engines.values()] };
+   }
+ 
+@@ -237,15 +262,40 @@ export class LimitResetClock {
+     this.heldAt.set(engine, this.now());
+     this.saveHolds();
+     this.options.onChange?.();
++    this.scheduleSoon();
++  }
++
++  /** Schedules a forced live usage read shortly after a refusal (engine-level or model-level). */
++  scheduleSoon(): void {
+     if (this.soon) clearTimeout(this.soon);
+     this.soon = setTimeout(() => { this.soon = null; void this.refresh(true); }, SOON_AFTER_REFUSAL_MS);
+     this.soon.unref?.();
+   }
+ 
++  /** Pre-turn real-time alignment: refreshes live usage when stale past `maxAgeMs`, bounded by `timeoutMs`. */
++  async alignNow(opts?: { maxAgeMs?: number; timeoutMs?: number }): Promise<void> {
++    const maxAgeMs = opts?.maxAgeMs ?? REALTIME_ALIGN_MIN_INTERVAL_MS;
++    if (this.checkedAt > 0 && this.now() - this.checkedAt < maxAgeMs) return;
++    const timeoutMs = opts?.timeoutMs ?? REALTIME_ALIGN_TIMEOUT_MS;
++    let timer: ReturnType<typeof setTimeout> | null = null;
++    try {
++      await Promise.race([
++        this.refresh(true),
++        new Promise<void>((resolve) => {
++          timer = setTimeout(resolve, timeoutMs);
++          timer.unref?.();
++        }),
++      ]);
++    } finally {
++      if (timer) clearTimeout(timer);
++    }
++  }
++
+   noteUsage(report: PlanUsageReport): void {
++    this.syncHoldsFromDisk();
+     const next = new Map<string, EngineLimit>();
+     const fetchedAt = Date.parse(report.fetchedAt);
+-    let released = false;
++    const releasedEngines: string[] = [];
+     for (const row of report.providers) {
+       const limit = engineLimitFromUsage(row);
+       if (!limit) {
+@@ -257,13 +307,16 @@ export class LimitResetClock {
+       this.readAt.set(limit.engine, this.now());
+       if (meterHoldsEngine(row.driver) && fetchedAt >= (this.heldAt.get(limit.engine) ?? 0) && holdGone(row, limit, this.refusals.get(limit.engine), this.guessed.has(limit.engine))) {
+         this.refusals.delete(limit.engine);
++        this.guessed.delete(limit.engine);
+         this.heldAt.delete(limit.engine);
+-        released = true;
++        releasedEngines.push(limit.engine);
+       }
+     }
+-    if (released) this.saveHolds();
++    if (releasedEngines.length) this.saveHolds();
+     this.usage = next;
+     this.checkedAt = this.now();
++    this.options.onUsage?.(report);
++    for (const engine of releasedEngines) this.options.onRelease?.(engine);
+     this.options.onChange?.();
+   }
+ 
+@@ -279,10 +332,12 @@ export class LimitResetClock {
+ 
+   /** The person's "Try again now": the engine's hold ends at once, so the next turn goes to it. A refusal holds it again. */
+   release(engine: string): boolean {
++    this.syncHoldsFromDisk();
+     if (!this.refusals.delete(engine)) return false;
+     this.guessed.delete(engine);
+     this.heldAt.delete(engine);
+     this.saveHolds();
++    this.options.onRelease?.(engine);
+     this.options.onChange?.();
+     return true;
+   }
+@@ -318,15 +373,15 @@ export class LimitResetClock {
+     // While an engine is held its usage is read again too, so a limit that reset early ends the hold: every few minutes
+     // while turns run, else just after each known reset and hourly (limit-poll.ts), so a quiet home reads nothing more.
+     this.timer = setInterval(() => {
+-      if (!this.holding() && !this.options.waiting?.()) return;
++      if (!this.holding() && !this.options.hasExternalHolds?.() && !this.options.waiting?.()) return;
+       if (limitReadDue({ now: this.now(), checkedAt: this.checkedAt, lastTurnAt: this.lastTurnAt, resets: this.knownResets(), failures: this.failures })) void this.refresh(false);
+     }, 60_000);
+     this.timer.unref?.();
+   }
+ 
+-  /** Every reset time known now: the holds' and each usage window's. */
++  /** Every reset time known now: the holds' (engine and model) and each usage window's. */
+   private knownResets(): number[] {
+-    const resets = [...this.refusals.values()];
++    const resets = [...this.refusals.values(), ...(this.options.externalResets?.() ?? [])];
+     for (const limit of this.usage.values()) for (const window of limit.windows ?? []) if (window.resetsAt !== null) resets.push(window.resetsAt);
+     return resets;
+   }
+@@ -350,6 +405,7 @@ export class LimitResetClock {
+   }
+ 
+   private refusal(engine: string): number | null {
++    this.syncHoldsFromDisk();
+     const at = this.refusals.get(engine);
+     if (at === undefined) return null;
+     if (at < this.now() - REFUSAL_GRACE_MS) {
+@@ -361,9 +417,32 @@ export class LimitResetClock {
+     return at;
+   }
+ 
++  private holdsFileMtime(): number | null {
++    if (!this.options.file) return null;
++    try { return statSync(this.options.file).mtimeMs; } catch { return null; }
++  }
++
++  private syncHoldsFromDisk(): void {
++    if (!this.options.file) return;
++    const mtime = this.holdsFileMtime();
++    if (mtime === this.lastHoldsFileMtimeMs) return;
++    if (mtime === null) {
++      this.refusals.clear();
++      this.guessed.clear();
++      this.heldAt.clear();
++      this.lastHoldsFileMtimeMs = null;
++      return;
++    }
++    this.loadHolds();
++  }
++
+   /** The holds a restart left, without the ones already past. */
+   private loadHolds(): void {
+     if (!this.options.file) return;
++    this.refusals.clear();
++    this.guessed.clear();
++    this.heldAt.clear();
++    this.lastHoldsFileMtimeMs = this.holdsFileMtime();
+     let saved: unknown;
+     try { saved = JSON.parse(readFileSync(this.options.file, "utf8")); } catch { return; }
+     if (!saved || typeof saved !== "object" || Array.isArray(saved)) return;
+@@ -383,6 +462,7 @@ export class LimitResetClock {
+     const holds = Object.fromEntries([...this.refusals].map(([engine, until]) => [engine, { until, guessed: this.guessed.has(engine), heldAt: this.heldAt.get(engine) ?? this.now() }]));
+     try {
+       writeFileAtomic(this.options.file, JSON.stringify(holds), { mode: 0o600 });
++      this.lastHoldsFileMtimeMs = this.holdsFileMtime();
+     } catch (error) {
+       console.error(`limit holds: could not save: ${error instanceof Error ? error.message : String(error)}`);
+     }
+diff --git a/server/realtime-cooldown-sync.test.ts b/server/realtime-cooldown-sync.test.ts
+new file mode 100644
+index 0000000..0501195
+--- /dev/null
++++ b/server/realtime-cooldown-sync.test.ts
+@@ -0,0 +1,274 @@
++import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { afterEach, describe, expect, it, vi } from "vitest";
++
++import { antigravityTurnFailure } from "./drivers/antigravity-turn-outcome.ts";
++import { createLimitTakeover, modelQuotaFromUsageRow, UNMEASURED_GUESS_RECHECK_MS, type TakeoverEngine } from "./host/limit-takeover.ts";
++import { LimitFailovers } from "./limit-failover.ts";
++import { LimitResetClock } from "./limit-resets.ts";
++import type { PlanProviderRow, PlanUsageReport } from "./plan-usage.ts";
++import { createLimitResetRoutes } from "./routes/limit-resets.ts";
++
++const NOW = Date.parse("2026-12-07T06:00:00.000Z");
++const MIN = 60_000;
++const HOUR = 60 * MIN;
++const iso = (at: number) => new Date(at).toISOString();
++
++const ANTIGRAVITY_ENGINE: TakeoverEngine = {
++  instanceId: "antigravity",
++  driverKind: "antigravityAgent",
++  displayName: "Google Gemini (Antigravity)",
++  enabled: true,
++  models: {
++    default: "gemini-4-neon",
++    options: [
++      { id: "gemini-4-neon", label: "Gemini 4 Neon" },
++      { id: "gemini-4-carbon", label: "Gemini 4 Carbon" },
++      { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen" },
++    ],
++  },
++  snapshot: { state: "available", authenticated: true },
++  capabilities: { customMcp: true } as TakeoverEngine["capabilities"],
++};
++
++const CODEX_ENGINE: TakeoverEngine = {
++  instanceId: "codex",
++  driverKind: "codex",
++  displayName: "Codex",
++  enabled: true,
++  models: { default: "gpt-6", options: [{ id: "gpt-6", label: "GPT-6" }] },
++  snapshot: { state: "available", authenticated: true },
++  capabilities: { customMcp: true } as TakeoverEngine["capabilities"],
++};
++
++function antigravityUsageRow(opts: {
++  gemini5hUsed?: number;
++  gemini5hReset?: number | null;
++  geminiWeeklyUsed?: number;
++  geminiWeeklyReset?: number | null;
++  carbonUsed?: number;
++  carbonReset?: number | null;
++}): PlanProviderRow {
++  const closed = { available: false, usedPercent: null, remainingPercent: null, resetsAt: null };
++  const open = (used: number, reset?: number | null) => ({
++    available: true,
++    usedPercent: used,
++    remainingPercent: Math.max(0, 100 - used),
++    resetsAt: reset ? iso(reset) : null,
++  });
++  return {
++    id: "antigravity",
++    name: "Antigravity",
++    driver: "antigravity",
++    plan: null,
++    ok: true,
++    error: null,
++    fiveHour: opts.gemini5hUsed === undefined ? closed : open(opts.gemini5hUsed, opts.gemini5hReset),
++    weekly: opts.geminiWeeklyUsed === undefined ? closed : open(opts.geminiWeeklyUsed, opts.geminiWeeklyReset),
++    extra: [],
++    models: opts.carbonUsed === undefined ? [] : [{
++      name: "Gemini Carbon",
++      windows: [{
++        label: "5-hour",
++        usedPercent: opts.carbonUsed,
++        remainingPercent: Math.max(0, 100 - opts.carbonUsed),
++        resetsAt: opts.carbonReset ? iso(opts.carbonReset) : null,
++      }],
++    }],
++  };
++}
++
++describe("antigravityTurnFailure human-readable reset delay parsing", () => {
++  it("parses 'Resets in 7m8s.' from Antigravity 1.5+ 429 errors", () => {
++    const payload = new TextEncoder().encode(
++      "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 7m8s.",
++    );
++    const failure = antigravityTurnFailure("Antigravity", "end_turn", { type: 17, payload }, NOW);
++    expect(failure?.facts.limitResetsAt).toBe(NOW + 7 * MIN + 8_000);
++  });
++
++  it("parses multi-unit delays including days and 'try again in'", () => {
++    const payloadA = new TextEncoder().encode("RESOURCE_EXHAUSTED (code 429): Quota reached. Resets in 1d 2h 3m 4s.");
++    expect(antigravityTurnFailure("Antigravity", "end_turn", { type: 17, payload: payloadA }, NOW)?.facts.limitResetsAt)
++      .toBe(NOW + 86_400_000 + 2 * HOUR + 3 * MIN + 4_000);
++    const payloadB = new TextEncoder().encode("RESOURCE_EXHAUSTED (code 429): Busy, try again in 45s.");
++    expect(antigravityTurnFailure("Antigravity", "end_turn", { type: 17, payload: payloadB }, NOW)?.facts.limitResetsAt)
++      .toBe(NOW + 45_000);
++  });
++});
++
++describe("real-time model cooldown lock alignment", () => {
++  const dirs: string[] = [];
++  afterEach(() => {
++    vi.useRealTimers();
++    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
++  });
++
++  function setup() {
++    const dir = mkdtempSync(join(tmpdir(), "omb-rt-cooldown-"));
++    dirs.push(dir);
++    let now = NOW;
++    const released: Array<{ instanceId: string; model?: string }> = [];
++    const onHold = vi.fn();
++    const holdsFile = join(dir, "limit-takeover-holds.json");
++    const takeover = createLimitTakeover({
++      file: join(dir, "limit-notices.json"),
++      holdsFile,
++      engines: () => [ANTIGRAVITY_ENGINE, CODEX_ENGINE],
++      configs: () => ({}),
++      context: {},
++      blockedUntil: () => null,
++      chosen: () => [{ instanceId: "codex", model: "gpt-6" }],
++      engineName: (id) => id,
++      tell: () => {},
++      record: () => {},
++      now: () => now,
++      onHold,
++      onHoldsReleased: (instanceId, model) => released.push({ instanceId, model }),
++    });
++    return { dir, holdsFile, takeover, released, onHold, setNow: (next: number) => { now = next; } };
++  }
++
++  it("maps Antigravity quota families to their live PlanUsageReport windows", () => {
++    const row = antigravityUsageRow({ gemini5hUsed: 25, carbonUsed: 100, carbonReset: NOW + 10 * MIN });
++    expect(modelQuotaFromUsageRow(row, "gemini-4-neon")).toMatchObject({ hasData: true, exhausted: false });
++    expect(modelQuotaFromUsageRow(row, "gemini-4-carbon")).toMatchObject({ hasData: true, exhausted: true, resetsAt: NOW + 10 * MIN });
++  });
++
++  it("immediately unlocks held Antigravity models when fresh usage shows quota available, while ignoring pre-refusal reads", () => {
++    const { takeover, released, setNow } = setup();
++    takeover.holdModel({ instanceId: "antigravity", model: "gemini-4-neon" }, "model");
++    takeover.holdModel({ instanceId: "antigravity", model: "gemini-4-carbon" }, "model");
++
++    // A stale cached report fetched before the refusal must NOT clear it.
++    expect(takeover.reconcileUsage({
++      fetchedAt: iso(NOW - 10_000),
++      providers: [antigravityUsageRow({ gemini5hUsed: 10, carbonUsed: 5 })],
++    })).toBe(false);
++    expect(takeover.modelHeld({ instanceId: "antigravity", model: "gemini-4-neon" })).not.toBeNull();
++
++    // A fresh report fetched after the refusal unlocks gemini-4-neon and snaps gemini-4-carbon to its real 8-minute reset.
++    setNow(NOW + 20_000);
++    expect(takeover.reconcileUsage({
++      fetchedAt: iso(NOW + 20_000),
++      providers: [antigravityUsageRow({ gemini5hUsed: 12, carbonUsed: 100, carbonReset: NOW + 8 * MIN })],
++    })).toBe(true);
++    expect(takeover.modelHeld({ instanceId: "antigravity", model: "gemini-4-neon" })).toBeNull();
++    expect(takeover.modelHeld({ instanceId: "antigravity", model: "gemini-4-carbon" })).toEqual({
++      until: NOW + 8 * MIN,
++      resetsAt: NOW + 8 * MIN,
++      scope: "model",
++    });
++    expect(released).toEqual([{ instanceId: "antigravity", model: "gemini-4-neon" }]);
++  });
++
++  it("releases unmeasured guessed model holds after UNMEASURED_GUESS_RECHECK_MS so turns live-probe instead of deadlocking", () => {
++    const { takeover, setNow } = setup();
++    takeover.holdModel({ instanceId: "antigravity", model: "gemini-4-neon" }, "model");
++    setNow(NOW + 2 * MIN);
++    expect(takeover.reconcileUsage({ fetchedAt: iso(NOW + 2 * MIN), providers: [] })).toBe(false);
++    expect(takeover.modelHeld({ instanceId: "antigravity", model: "gemini-4-neon" })).not.toBeNull();
++
++    setNow(NOW + UNMEASURED_GUESS_RECHECK_MS);
++    expect(takeover.reconcileUsage({ fetchedAt: iso(NOW + UNMEASURED_GUESS_RECHECK_MS), providers: [] })).toBe(true);
++    expect(takeover.modelHeld({ instanceId: "antigravity", model: "gemini-4-neon" })).toBeNull();
++  });
++
++  it("syncs external edits or clears of limit-takeover-holds.json immediately without restart", () => {
++    const { takeover, holdsFile } = setup();
++    takeover.holdModel({ instanceId: "antigravity", model: "gemini-4-neon" }, "model");
++    expect(takeover.modelHeld({ instanceId: "antigravity", model: "gemini-4-neon" })).not.toBeNull();
++
++    writeFileSync(holdsFile, JSON.stringify({ models: {}, signedOut: {} }));
++    expect(takeover.modelHeld({ instanceId: "antigravity", model: "gemini-4-neon" })).toBeNull();
++  });
++
++  it("wires LimitResetClock, LimitTakeover, LimitFailovers, and /api/limit-resets/release into one real-time loop", async () => {
++    const dir = mkdtempSync(join(tmpdir(), "omb-rt-loop-"));
++    dirs.push(dir);
++    let now = NOW;
++    let usageReport: PlanUsageReport = {
++      fetchedAt: iso(NOW),
++      providers: [antigravityUsageRow({ gemini5hUsed: 100, gemini5hReset: NOW + 10 * MIN })],
++    };
++    const loadUsage = vi.fn(async () => ({ ...usageReport, fetchedAt: iso(now) }));
++    const from = { instanceId: "antigravity", model: "gemini-4-neon" };
++    const to = { instanceId: "codex", model: "gpt-6" };
++    let threadCurrent = to;
++    const switched: unknown[] = [];
++
++    const failovers = new LimitFailovers({
++      file: join(dir, "limit-failovers.json"),
++      now: () => now,
++      blockedUntil: (engine, model) => clock.blockedUntil(engine, model) ?? (model ? takeover.modelHeld({ instanceId: engine, model })?.until ?? null : null),
++      threadModel: () => threadCurrent,
++      switchBack: (row) => { switched.push(row); threadCurrent = row.from; return true; },
++      note: () => {},
++      engineName: (id) => id,
++    });
++    const clock = new LimitResetClock({
++      accounts: () => [{ id: "antigravity", name: "Antigravity", driver: "antigravity", environment: {} }],
++      loadUsage,
++      now: () => now,
++      onUsage: (report) => { takeover.reconcileUsage(report); },
++      onRelease: (engine) => { failovers.release(engine); },
++      hasExternalHolds: () => takeover.hasActiveModelHolds(),
++      externalResets: () => takeover.activeModelHoldResets(),
++      externalHeldEngines: () => takeover.heldEngineSummaries(),
++    });
++    const takeover = createLimitTakeover({
++      file: join(dir, "limit-notices.json"),
++      holdsFile: join(dir, "limit-takeover-holds.json"),
++      engines: () => [ANTIGRAVITY_ENGINE, CODEX_ENGINE],
++      configs: () => ({}),
++      context: {},
++      blockedUntil: (engine, model) => clock.blockedUntil(engine, model),
++      chosen: () => [to],
++      engineName: (id) => id,
++      tell: () => {},
++      record: (row) => failovers.record(row),
++      now: () => now,
++      onHoldsReleased: (engine, model) => { failovers.release(engine, model); },
++    });
++
++    // Simulate refusal with unknown reset (guessed 60m hold) + failover to Codex.
++    takeover.holdModel(from, "model");
++    failovers.record({ botId: "b1", threadId: "t1", from, to, resetsAt: null, at: now });
++    expect(clock.report().engines).toContainEqual(expect.objectContaining({ engine: "antigravity", held: true }));
++    expect(failovers.restore("b1", "t1")).toBe(false);
++
++    // 30 seconds later, Google quota is available again: alignNow() unlocks model hold AND allows immediate restore!
++    now = NOW + 30_000;
++    usageReport = {
++      fetchedAt: iso(now),
++      providers: [antigravityUsageRow({ gemini5hUsed: 15, gemini5hReset: now + 4 * HOUR })],
++    };
++    await clock.alignNow();
++    expect(takeover.modelHeld(from)).toBeNull();
++    expect(failovers.restore("b1", "t1")).toBe(true);
++    expect(threadCurrent).toEqual(from);
++    expect(switched).toHaveLength(1);
++
++    // Verify POST /api/limit-resets/release also releases model holds + failovers, and GET ?refresh=1 forces refresh.
++    takeover.holdModel(from, "model", now + HOUR);
++    const handler = createLimitResetRoutes({
++      clock,
++      routines: { listRoutines: () => [], deferNextRun: () => null } as never,
++      requests: { submit: vi.fn() } as never,
++      threadTitle: () => null,
++      threadEngine: () => undefined,
++      engineName: (id) => id,
++      onRelease: (engine, model) => { takeover.release(engine, model); failovers.release(engine, model); },
++    });
++    const res = { setHeader: vi.fn() } as never;
++    const json = vi.fn();
++    loadUsage.mockClear();
++    await handler({ req: {} as never, res, url: new URL("http://localhost/api/limit-resets?refresh=1"), path: "/api/limit-resets", method: "GET", auth: {} as never, json, readBody: vi.fn() } as never);
++    expect(loadUsage).toHaveBeenCalledWith(expect.anything(), true);
++
++    takeover.holdModel(from, "model", now + HOUR);
++    await handler({ req: {} as never, res, url: new URL("http://localhost/api/limit-resets/release"), path: "/api/limit-resets/release", method: "POST", auth: {} as never, json, readBody: async () => ({ engine: "antigravity" }) } as never);
++    expect(takeover.modelHeld(from)).toBeNull();
++  });
++});
+diff --git a/server/routes/limit-resets.ts b/server/routes/limit-resets.ts
+index d7bc11a..ccf1514 100644
+--- a/server/routes/limit-resets.ts
++++ b/server/routes/limit-resets.ts
+@@ -23,6 +23,8 @@ export interface LimitResetRouteDeps {
+   engineName(engine: string): string;
+   /** The automation the button made, for whoever's it is (a Cloud home's authors). */
+   created?(routineId: string, auth: RequestAuth): void;
++  /** Also releases model-level holds and failovers for `engine` (or one `model`) on "Try again now". */
++  onRelease?(engine: string, model?: string): void;
+ }
+ 
+ const MAX_TITLE = 60;
+@@ -48,15 +50,21 @@ export function createLimitResetRoutes(deps: LimitResetRouteDeps): RouteHandler
+   return async ({ req, res, url, path, method, auth, json, readBody }) => {
+     if (path === "/api/limit-resets" && method === "GET") {
+       res.setHeader("cache-control", "no-store");
+-      const fresh = deps.clock.ensureFresh();
+-      if (url.searchParams.get("refresh") === "1" || deps.clock.report().checkedAt === 0) await fresh;
++      if (url.searchParams.get("refresh") === "1") {
++        await deps.clock.refresh(true);
++      } else {
++        const fresh = deps.clock.ensureFresh();
++        if (deps.clock.report().checkedAt === 0) await fresh;
++      }
+       return json(res, 200, deps.clock.report());
+     }
+     if (path === "/api/limit-resets/release" && method === "POST") {
+       const body = await readBody(req, 4096) as Record<string, unknown> | null;
+       const engine = exactId(body?.engine);
+-      if (!engine) return json(res, 400, { error: "engine is required" });
+-      deps.clock.release(engine);
++      const model = body?.model === undefined ? undefined : exactId(body?.model);
++      if (!engine || (body?.model !== undefined && !model)) return json(res, 400, { error: "engine is required" });
++      if (!model) deps.clock.release(engine);
++      deps.onRelease?.(engine, model ?? undefined);
+       return json(res, 200, deps.clock.report());
+     }
+     if (path === "/api/limit-resets/continue" && method === "POST") {
+diff --git a/server/routes/status.ts b/server/routes/status.ts
+index 13bb4bb..859497f 100644
+--- a/server/routes/status.ts
++++ b/server/routes/status.ts
+@@ -10,7 +10,7 @@ import { editionForMembers, editionStatus, entitled } from "../enterprise.ts";
+ import { reportableServerVersion } from "../environment.ts";
+ import { fleetAvailable, fleetRequest, fleetSocketPath } from "../fleet-client.ts";
+ import { noteKeyAccepted, noteKeyRejected } from "../key-rejections.ts";
+-import { loadPlanUsage, planAccountsFromInstances } from "../plan-usage.ts";
++import { loadPlanUsage, planAccountsFromInstances, type PlanUsageReport } from "../plan-usage.ts";
+ import { tregProviderApi } from "../included-services.ts";
+ import { checkProviderKey, PROVIDER_KEY_KINDS, providerBaseUrl, type ProviderKeyKind } from "../provider-key-check.ts";
+ import { checkTregKey } from "../research.ts";
+@@ -38,6 +38,8 @@ export interface StatusRouteDeps {
+   records?: Pick<PrivateRecords, "decisionRow" | "adminActionShown">;
+   /** Whether bots run in the bot box: the MausBot connector reads it on a server its owner runs, on or off and nothing more. */
+   boxOn?(): boolean;
++  /** Called whenever `/api/plan-usage` fetches a report, so limit clocks and model holds stay aligned in real time. */
++  onPlanUsage?(report: PlanUsageReport): void;
+ }
+ 
+ 
+@@ -140,6 +142,7 @@ export function createStatusRoutes(deps: StatusRouteDeps): RouteHandler {
+         accounts: planAccountsFromInstances(instanceConfigs(cfg)),
+         refresh: url.searchParams.get("refresh") === "1",
+       });
++      deps.onPlanUsage?.(report);
+       return json(res, 200, report);
+     }
+ 

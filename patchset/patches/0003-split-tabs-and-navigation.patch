@@ -1,5 +1,5 @@
 diff --git a/packages/phone-protocol/src/open-bot-avatar/dom/clock.ts b/packages/phone-protocol/src/open-bot-avatar/dom/clock.ts
-index 6129e6a..12e99c1 100644
+index 6129e6a523ea57f75d2ce06b9111a7767aff4372..12e99c11991f0a3420f24df8ba1c5d9d5cdcf6c8 100644
 --- a/packages/phone-protocol/src/open-bot-avatar/dom/clock.ts
 +++ b/packages/phone-protocol/src/open-bot-avatar/dom/clock.ts
 @@ -25,33 +25,99 @@ export interface FrameSubscriber {
@@ -121,7 +121,7 @@ index 6129e6a..12e99c1 100644
    };
  }
 diff --git a/packages/phone-protocol/src/open-bot-avatar/dom/mount.ts b/packages/phone-protocol/src/open-bot-avatar/dom/mount.ts
-index e1700b7..b3ce73a 100644
+index e1700b78e0890c3b890ae31694d6cc84b5c8ce41..b3ce73a983f606e6d612386b5f3bd96ec978e2cf 100644
 --- a/packages/phone-protocol/src/open-bot-avatar/dom/mount.ts
 +++ b/packages/phone-protocol/src/open-bot-avatar/dom/mount.ts
 @@ -247,16 +247,30 @@ export function mountAvatar(host: HTMLElement, initial: AvatarOptions): MountedA
@@ -170,27 +170,66 @@ index e1700b7..b3ce73a 100644
        requestFrame();
 diff --git a/scripts/check-store-usage.mjs b/scripts/check-store-usage.mjs
 new file mode 100644
-index 0000000..c4d430f
+index 0000000000000000000000000000000000000000..6d5d4d0f1162519c684c9c70ee0a9a0882cc83b1
 --- /dev/null
 +++ b/scripts/check-store-usage.mjs
-@@ -0,0 +1,145 @@
+@@ -0,0 +1,342 @@
 +// Architecture gate: prevent regressions back to full `useStore()` subscriptions.
 +//
 +// Core entry points (Shell, Sidebar, store-slices) must have 0 `useStore()` calls,
 +// and total production `useStore()` calls across `src/` must never exceed the locked ceiling.
 +//
 +//   node scripts/check-store-usage.mjs [--json]
-+import { readdirSync, readFileSync } from "node:fs";
-+import { join, relative, resolve } from "node:path";
++import { existsSync, readdirSync, readFileSync } from "node:fs";
++import { dirname, join, relative, resolve } from "node:path";
 +
 +const REPO_ROOT = resolve(import.meta.dirname, "..");
 +const SRC_ROOT = join(REPO_ROOT, "src");
 +
-+/** Core entry modules that must remain strictly at 0 full `useStore()` calls. */
++/** Core entry and permanently mounted shell modules that must remain strictly at 0 full `useStore()` calls. */
 +const CORE_ZERO_FILES = [
 +  "src/App.tsx",
 +  "src/components/Sidebar.tsx",
 +  "src/state/store-slices.ts",
++  "src/hooks/use-read-shown-chat.ts",
++  "src/hooks/use-usage-snapshot.ts",
++  "src/lib/app-load.ts",
++  "src/components/TaskPicker.tsx",
++  "src/components/SidebarFooter.tsx",
++  "src/components/SidebarFooterNav.tsx",
++  "src/components/SidebarInboxRow.tsx",
++  "src/components/SidebarPeople.tsx",
++  "src/components/LiveCallPill.tsx",
++  "src/components/LiveCallHost.tsx",
++  "src/components/WatchScreenButton.tsx",
++  "src/components/HomeLine.tsx",
++  "src/components/AppNotices.tsx",
++  "src/components/BotLimitPopup.tsx",
++  "src/components/AppGrantPrompt.tsx",
++  "src/components/published-apps/AppPreviewPanel.tsx",
++  "src/components/FilePreviewPanel.tsx",
++  "src/components/conversation-share/ConversationShareDialogs.tsx",
++  "src/components/onboarding/WelcomeGate.tsx",
++  "src/components/onboarding/GuidedTour.tsx",
++  "src/components/onboarding/FirstConversationTour.tsx",
++  "src/components/MausBotWelcome.tsx",
++  "src/components/CloudTimeZone.tsx",
++  "src/components/CloudHowTo.tsx",
++  "src/components/CloudSetup.tsx",
++  "src/components/cloud-welcome/WelcomeKeeper.tsx",
++];
++
++/** Entry shells checked for transitive `useStore()` leaks via directly imported hooks/modules. */
++const TRANSITIVE_ENTRY_FILES = [
++  "src/App.tsx",
++  "src/components/Sidebar.tsx",
++];
++
++/** Non-component module directories whose direct import into a shell entry must never call `useStore()`. */
++const TRANSITIVE_ZERO_PREFIXES = [
++  "src/hooks/",
++  "src/lib/",
++  "src/state/",
 +];
 +
 +/** Store kernel modules permitted to define or adapt `useStore()` internally. */
@@ -200,12 +239,14 @@ index 0000000..c4d430f
 +  ["src/state/store-ref.ts", 1],
 +]);
 +
-+/** Locked Phase 2 ceiling for remaining production callers outside the store kernel. */
-+const MAX_PROD_CALLS = 247;
-+const MAX_PROD_FILES = 180;
++/** Locked PATCH-059 ceiling for remaining production callers outside the store kernel. */
++const MAX_PROD_CALLS = 210;
++const MAX_PROD_FILES = 153;
 +
 +const TEST_FILE_PATTERN = /\.(?:test|spec)\.tsx?$/;
 +const USE_STORE_CALL_PATTERN = /\buseStore\s*\(/g;
++const HOOK_NAME_PATTERN = /^use[A-Z]/;
++const IMPORT_STATEMENT_PATTERN = /import\s+(?!type\b)([\s\S]*?)\s+from\s+["']([^"']+)["']/g;
 +
 +function stripComments(source) {
 +  return source
@@ -229,11 +270,135 @@ index 0000000..c4d430f
 +  return relative(REPO_ROOT, absPath).split("\\").join("/");
 +}
 +
++function resolveLocalImport(fromRel, specifier) {
++  let baseAbs;
++  if (specifier.startsWith("@/")) {
++    baseAbs = join(SRC_ROOT, specifier.slice(2));
++  } else if (specifier.startsWith("./") || specifier.startsWith("../")) {
++    baseAbs = resolve(dirname(join(REPO_ROOT, fromRel)), specifier);
++  } else {
++    return null;
++  }
++  const candidates = [
++    baseAbs,
++    `${baseAbs}.ts`,
++    `${baseAbs}.tsx`,
++    join(baseAbs, "index.ts"),
++    join(baseAbs, "index.tsx"),
++  ];
++  for (const candidate of candidates) {
++    if (existsSync(candidate) && (candidate.endsWith(".ts") || candidate.endsWith(".tsx"))) {
++      return toPosixRelative(candidate);
++    }
++  }
++  return null;
++}
++
++function parseStaticImports(cleaned) {
++  const imports = [];
++  for (const match of cleaned.matchAll(IMPORT_STATEMENT_PATTERN)) {
++    const clause = match[1].trim();
++    const specifier = match[2];
++    const importedNames = [];
++    let hasRuntimeBinding = false;
++    const braceStart = clause.indexOf("{");
++    const braceEnd = clause.lastIndexOf("}");
++    const beforeBraces = (braceStart === -1 ? clause : clause.slice(0, braceStart)).replace(/,\s*$/, "").trim();
++    if (beforeBraces && !beforeBraces.startsWith("type ")) {
++      hasRuntimeBinding = true;
++      if (!beforeBraces.startsWith("*")) importedNames.push(beforeBraces);
++    }
++    if (braceStart !== -1 && braceEnd > braceStart) {
++      const inner = clause.slice(braceStart + 1, braceEnd);
++      for (const part of inner.split(",")) {
++        const trimmed = part.trim();
++        if (!trimmed || trimmed.startsWith("type ")) continue;
++        hasRuntimeBinding = true;
++        const [orig] = trimmed.split(/\s+as\s+/);
++        if (orig) importedNames.push(orig.trim());
++      }
++    }
++    if (!hasRuntimeBinding) continue;
++    imports.push({
++      specifier,
++      importedHooks: importedNames.filter((name) => HOOK_NAME_PATTERN.test(name)),
++    });
++  }
++  return imports;
++}
++
++function extractBraceBlock(source, openBraceIndex) {
++  let depth = 0;
++  for (let i = openBraceIndex; i < source.length; i++) {
++    const ch = source[i];
++    if (ch === "{") depth++;
++    else if (ch === "}") {
++      depth--;
++      if (depth === 0) return source.slice(openBraceIndex, i + 1);
++    }
++  }
++  return null;
++}
++
++function extractHookBody(cleaned, hookName) {
++  const escaped = hookName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
++  const fnMatch = new RegExp(`(?:export\\s+)?(?:async\\s+)?function\\s+${escaped}\\s*(?:<[^>]*>)?\\s*\\(`).exec(cleaned);
++  if (fnMatch) {
++    const openParen = cleaned.indexOf("(", fnMatch.index);
++    let parenDepth = 0;
++    let cursor = openParen;
++    for (; cursor < cleaned.length; cursor++) {
++      if (cleaned[cursor] === "(") parenDepth++;
++      else if (cleaned[cursor] === ")") {
++        parenDepth--;
++        if (parenDepth === 0) {
++          cursor++;
++          break;
++        }
++      }
++    }
++    const openBrace = cleaned.indexOf("{", cursor);
++    if (openBrace !== -1) return extractBraceBlock(cleaned, openBrace);
++  }
++  const constMatch = new RegExp(`(?:export\\s+)?const\\s+${escaped}\\s*(?::[^=]+)?=`).exec(cleaned);
++  if (constMatch) {
++    const arrow = cleaned.indexOf("=>", constMatch.index + constMatch[0].length);
++    if (arrow !== -1) {
++      let cursor = arrow + 2;
++      while (cursor < cleaned.length && /\s/.test(cleaned[cursor])) cursor++;
++      if (cleaned[cursor] === "{") return extractBraceBlock(cleaned, cursor);
++      const semi = cleaned.indexOf(";", cursor);
++      return cleaned.slice(cursor, semi === -1 ? cleaned.length : semi);
++    }
++  }
++  return null;
++}
++
++function hookCallsUseStore(cleaned, hookName, seen = new Set()) {
++  if (seen.has(hookName)) return false;
++  seen.add(hookName);
++  const body = extractHookBody(cleaned, hookName);
++  if (body === null) {
++    // Conservative fallback: if hook definition cannot be isolated (e.g. re-export/indirection), fail when file uses useStore().
++    return /\buseStore\s*\(/.test(cleaned);
++  }
++  if (/\buseStore\s*\(/.test(body)) return true;
++  for (const match of body.matchAll(/\b(use[A-Z]\w*)\s*\(/g)) {
++    const callee = match[1];
++    if (callee === "useStore") return true;
++    const localDef = extractHookBody(cleaned, callee);
++    if (localDef !== null && hookCallsUseStore(cleaned, callee, seen)) return true;
++  }
++  return false;
++}
++
 +const jsonMode = process.argv.includes("--json");
 +const allFiles = collectSourceFiles(SRC_ROOT);
 +
 +const coreCounts = new Map(CORE_ZERO_FILES.map((file) => [file, 0]));
 +const kernelCounts = new Map();
++const cleanedByFile = new Map();
++const countByFile = new Map();
 +const callerFiles = [];
 +let totalProdCalls = 0;
 +
@@ -241,8 +406,10 @@ index 0000000..c4d430f
 +  const rel = toPosixRelative(absPath);
 +  if (TEST_FILE_PATTERN.test(rel) || rel.startsWith("src/testing/")) continue;
 +  const cleaned = stripComments(readFileSync(absPath, "utf8"));
++  cleanedByFile.set(rel, cleaned);
 +  const matches = cleaned.match(USE_STORE_CALL_PATTERN);
 +  const count = matches ? matches.length : 0;
++  countByFile.set(rel, count);
 +
 +  if (coreCounts.has(rel)) {
 +    coreCounts.set(rel, count);
@@ -261,10 +428,38 @@ index 0000000..c4d430f
 +callerFiles.sort((a, b) => b.count - a.count || a.file.localeCompare(b.file));
 +
 +const failures = [];
++const transitiveViolations = [];
 +
 +for (const [file, count] of coreCounts) {
 +  if (count > 0) {
 +    failures.push(`${file} has ${count} full useStore() call(s); core entry points must have 0.`);
++  }
++}
++
++for (const entryFile of TRANSITIVE_ENTRY_FILES) {
++  const entryCleaned = cleanedByFile.get(entryFile);
++  if (!entryCleaned) continue;
++  for (const imp of parseStaticImports(entryCleaned)) {
++    const targetRel = resolveLocalImport(entryFile, imp.specifier);
++    if (!targetRel || STORE_KERNEL_ALLOWLIST.has(targetRel)) continue;
++    const targetCount = countByFile.get(targetRel) ?? 0;
++    if (targetCount === 0) continue;
++
++    if (TRANSITIVE_ZERO_PREFIXES.some((prefix) => targetRel.startsWith(prefix))) {
++      const msg = `${entryFile} imports ${targetRel} which calls useStore() (${targetCount}x); shell-imported hooks/lib/state modules must have 0 useStore() calls.`;
++      transitiveViolations.push({ entry: entryFile, target: targetRel, kind: "module", count: targetCount });
++      failures.push(msg);
++      continue;
++    }
++
++    const targetCleaned = cleanedByFile.get(targetRel) ?? "";
++    for (const hookName of imp.importedHooks) {
++      if (hookCallsUseStore(targetCleaned, hookName)) {
++        const msg = `${entryFile} imports hook ${hookName} from ${targetRel}, which transitively calls useStore().`;
++        transitiveViolations.push({ entry: entryFile, target: targetRel, kind: "hook", hook: hookName });
++        failures.push(msg);
++      }
++    }
 +  }
 +}
 +
@@ -296,6 +491,8 @@ index 0000000..c4d430f
 +  totalProdFiles: callerFiles.length,
 +  maxProdFiles: MAX_PROD_FILES,
 +  coreZeroFiles: Object.fromEntries(coreCounts),
++  transitiveEntries: TRANSITIVE_ENTRY_FILES,
++  transitiveViolations,
 +  kernelAllowlist: Object.fromEntries(kernelCounts),
 +  topCallers: callerFiles.slice(0, 10),
 +  failures,
@@ -305,7 +502,7 @@ index 0000000..c4d430f
 +  console.log(JSON.stringify(summary, null, 2));
 +} else if (failures.length === 0) {
 +  console.log(
-+    `ok: store usage gate passed (${totalProdCalls}/${MAX_PROD_CALLS} production useStore() calls across ${callerFiles.length}/${MAX_PROD_FILES} files; core entries = 0)`,
++    `ok: store usage gate passed (${totalProdCalls}/${MAX_PROD_CALLS} production useStore() calls across ${callerFiles.length}/${MAX_PROD_FILES} files; ${coreCounts.size} core entries = 0; 0 transitive shell leaks)`,
 +  );
 +} else {
 +  for (const failure of failures) {
@@ -320,7 +517,7 @@ index 0000000..c4d430f
 +  process.exit(1);
 +}
 diff --git a/src/App.tsx b/src/App.tsx
-index bd8a45f..862355e 100644
+index bd8a45f0aa0eb77b654d8c9088cb42ff5931abbe..146fb9de717d4e1d096bdb0d36bc254ed9d2b549 100644
 --- a/src/App.tsx
 +++ b/src/App.tsx
 @@ -1,6 +1,18 @@
@@ -712,34 +909,14 @@ index bd8a45f..862355e 100644
      <CloudAsleepStrip />
      <LiveConnectionStrip connected={state.connected} hydrated={state.hydrated === true} />
      <CloudSendStrip cloudHome={state.config?.cloudHome === true} />
-@@ -393,12 +550,13 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
-     <CliLoginCard />
+@@ -394,6 +551,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
    </>;
    return (
--    <div data-look="app" className={cn("flex h-full flex-col", framed && "bg-frame")} onClickCapture={drawerOpen ? noteDrawerAction : undefined} onKeyDownCapture={drawerOpen ? noteDrawerAction : undefined}>
-+    <div data-look="app" className={cn("flex h-full flex-col overflow-clip", framed && "bg-frame")} onClickCapture={drawerOpen ? noteDrawerAction : undefined} onKeyDownCapture={drawerOpen ? noteDrawerAction : undefined}>
+     <div data-look="app" className={cn("flex h-full flex-col", framed && "bg-frame")} onClickCapture={drawerOpen ? noteDrawerAction : undefined} onKeyDownCapture={drawerOpen ? noteDrawerAction : undefined}>
 +      <AiSwitchKeeperHost />
        <WindowFrameBar notifications={notificationTray} sidebarUpdate={!advanced && sidebarShown} />
        <BotLimitPopup />
        <ConversationShareDialogs />
-       {!framed && strips}
--      <div className="relative flex min-h-0 flex-1 overflow-x-clip">
-+      <div className="relative flex min-h-0 flex-1 overflow-clip">
-       {!calendarFocus && <button
-         type="button"
-         ref={menuButtonRef}
-@@ -423,9 +581,9 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
-           the window's rail: its top corners and its bottom-left corner are round, and it runs to the window's right and
-           bottom edges. */}
-       <div data-window-card={framed ? "" : undefined}
--        data-look={framed ? "window" : undefined} className={framed ? "relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-t-[12px] rounded-bl-[12px] bg-app" : "contents"}>
-+        data-look={framed ? "window" : undefined} className={framed ? "relative flex min-w-0 flex-1 flex-col overflow-clip rounded-t-[12px] rounded-bl-[12px] bg-app" : "contents"}>
-       {framed && strips}
--      <div className={framed ? "relative flex min-h-0 flex-1 overflow-x-clip" : "contents"}>
-+      <div className={framed ? "relative flex min-h-0 flex-1 overflow-clip" : "contents"}>
-       {!calendarFocus && <Sidebar
-         collapseToIcons={collapseSidebar}
-         besidePanel={sidebarBesidePanel}
 @@ -465,7 +623,14 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
          <CloudEngineSignIn />
        ) : chiefStep ? (
@@ -809,7 +986,7 @@ index bd8a45f..862355e 100644
        {notificationTray && state.notificationsOpen && <NotificationsPanel />}
        {notificationTray && !framed && <NotificationRail />}
 diff --git a/src/components/AccountMenu.tsx b/src/components/AccountMenu.tsx
-index d94d1de..dac00ae 100644
+index d94d1de197755fee9e2cca593972c03dcb00ecff..dac00ae93779af9bef7ee026b6be5b7a67c06dd6 100644
 --- a/src/components/AccountMenu.tsx
 +++ b/src/components/AccountMenu.tsx
 @@ -5,6 +5,7 @@ import { cn } from "@/lib/cn";
@@ -832,135 +1009,496 @@ index d94d1de..dac00ae 100644
    useEffect(() => () => { void bridge?.addCancel().catch(() => {}); }, [bridge]);
    const send = () => {
      if (busy || !bridge) return;
-diff --git a/src/components/App.window-card-clip.test.ts b/src/components/App.window-card-clip.test.ts
-new file mode 100644
-index 0000000..293f768
---- /dev/null
-+++ b/src/components/App.window-card-clip.test.ts
-@@ -0,0 +1,121 @@
-+// @vitest-environment happy-dom
-+import { readFileSync } from "node:fs";
-+import { resolve } from "node:path";
-+import { act, createElement, useRef } from "react";
-+import { createRoot, type Root } from "react-dom/client";
-+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-+
-+const focusFixture = vi.hoisted(() => ({
-+  focusMessage: null as null | { threadId: string; messageId: string; matchText?: string; nonce: number; consumed: boolean },
-+  dispatch: vi.fn(),
-+}));
-+
-+vi.mock("@/state/store-select", () => ({
-+  useStoreDispatch: () => focusFixture.dispatch,
-+  useStoreSelector: (select: (state: { focusMessage: typeof focusFixture.focusMessage }) => unknown) =>
-+    select({ focusMessage: focusFixture.focusMessage }),
-+}));
-+
-+vi.mock("@/state/store", () => ({
-+  api: vi.fn(),
-+  MESSAGE_PAGE_SIZE: 50,
-+}));
-+
-+import { useFocusMessage } from "@/lib/focus-message";
-+
-+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-+
-+function FocusHarness({ threadId }: { threadId: string }) {
-+  const scrollerRef = useRef<HTMLDivElement>(null);
-+  useFocusMessage(threadId, true, scrollerRef);
-+  return createElement(
-+    "div",
-+    { "data-window-card": "", className: "relative flex min-w-0 flex-1 flex-col overflow-clip" },
-+    createElement(
-+      "div",
-+      { ref: scrollerRef, className: "glass-scroller h-full overflow-y-auto" },
-+      createElement(
-+        "div",
-+        { className: "glass-scroller-content relative" },
-+        createElement(
-+          "div",
-+          { "data-mid": "msg-bottom" },
-+          createElement("div", { "data-chat-bubble": "" }, "Bottom message"),
-+        ),
-+      ),
-+    ),
+diff --git a/src/components/AppGrantPrompt.tsx b/src/components/AppGrantPrompt.tsx
+index 5f37536e46f9efef2517b0bd84a3e9c1097f5e79..4d6859af23e66ae8d98f5a83830850ff5a345df2 100644
+--- a/src/components/AppGrantPrompt.tsx
++++ b/src/components/AppGrantPrompt.tsx
+@@ -5,7 +5,7 @@ import { appSwitchPatch, botAppScope } from "@/lib/bot-app-access";
+ import type { ConnectorStatus } from "@/lib/connector-status";
+ import { t } from "@/lib/i18n";
+ import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
+-import { useStore, type Action, type Bot, type InstanceInfo } from "@/state/store";
++import type { Action, Bot, InstanceInfo } from "@/state/store";
+ import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
+ import { EMAIL_SLUG } from "../../shared/email";
+ import { BotAvatar } from "./Avatar";
+@@ -48,7 +48,7 @@ export function showAppGrantNotice(next: { slug: string; text: string } | null)
+ 
+ /** "Your bots can now use Apollo · Change", for a few seconds. It outlives the Apps pop-up, which Change opens again. */
+ export function AppGrantNotice() {
+-  const { dispatch } = useStore();
++  const dispatch = useStoreDispatch();
+   const shown = useSyncExternalStore(subscribe, () => notice, () => null);
+   const done = useCallback(() => showAppGrantNotice(null), []);
+   if (!shown) return null;
+diff --git a/src/components/AppNotices.test.ts b/src/components/AppNotices.test.ts
+index 814314b2b1aaa380da12b70ab50b3f4de5150c9b..f4092269a8c06b7124eeffe32468c3539ef7fa62 100644
+--- a/src/components/AppNotices.test.ts
++++ b/src/components/AppNotices.test.ts
+@@ -25,6 +25,7 @@ vi.mock("react", async original => ({ ...await original<typeof import("react")>(
+ }));
+ vi.mock("@/state/store", () => ({ useStore: () => ({ state: f.state, dispatch: f.dispatch }), api: vi.fn().mockResolvedValue({}),
+   CLOUD_LINK_SETTINGS: { type: "toggleAppSettings", open: true, section: "cloudAccount", cloudLink: true } }));
++vi.mock("@/state/store-select", async (importOriginal) => (await import("@/testing/plain-store-select")).plainStoreSelect(await importOriginal()));
+ vi.mock("@/lib/analytics", () => ({ emailGateDone: () => false, track: vi.fn() }));
+ vi.mock("@/lib/updater", () => ({ useUpdaterState: () => f.updater }));
+ vi.mock("./cloud-buy/NightCard", () => ({ NightCard: ({ children }: { children: unknown }) => children }));
+diff --git a/src/components/AppNotices.tsx b/src/components/AppNotices.tsx
+index 0902418248cc8036b2c853450ce19966e7af6032..c4e4ddfe83f1d134b3748104374c28f69785cbe1 100644
+--- a/src/components/AppNotices.tsx
++++ b/src/components/AppNotices.tsx
+@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
+ import { Rocket, Star } from "lucide-react";
+ import type { CloudAccountState } from "../../electron/cloud-account.mjs";
+ import type { CloudOffer } from "../../electron/cloud-home.mjs";
+-import { api, useStore } from "@/state/store";
++import { api } from "@/state/store";
++import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+ import { APP_REPOSITORY, appVersion } from "@/lib/app-links";
+ import { track } from "@/lib/analytics";
+ import { announcementConditions, announcementPlan, announcementPlatform, announcementSurface, markLaunchAnnouncement, pickAnnouncement, providersRestricted, rememberCardSeen, rememberSponsorDay,
+@@ -76,7 +77,7 @@ const trialKey = (trial: { state: string; endsAt: number }) => `${trial.state}:$
+ const FIRST_MESSAGES_MS = 6_000;
+ 
+ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { quiet?: boolean; viewer?: WelcomeViewer | null; now?: () => number }) {
+-  const { state, dispatch } = useStore();
++  const dispatch = useStoreDispatch();
+   const remote = window.ogb?.remoteClient?.active === true;
+   const local = localDesktopPage();
+   const bridge = !remote && local ? window.ogb?.cloudAccount : undefined;
+@@ -107,6 +108,45 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
+   const [consentDone, setConsentDone] = useState(false);
+   const updater = useUpdaterState();
+   const intent = useCloudIntent();
++  const noticeSlice = useStoreSelector((state) => {
++    const onboarding = state.config?.onboarding;
++    const setupRecord = onboarding && (intent.pending || intent.sent)
++      ? { ...onboarding, hintsSeen: [...onboarding.hintsSeen, CLOUD_INTENT_GIVEN] }
++      : onboarding;
++    const setupHere = cloudSignInDue(viewer, state, engineReady)
++      || ["waiting", "shown"].includes(cloudSetupStage({
++        viewer,
++        connected: state.connected,
++        enginesKnown: state.instances.length > 0,
++        engineReady: state.instances.some(engineReady),
++        onboarding: setupRecord,
++        planned: Boolean(jobRoutine(state.routines, intent.sent)),
++      }));
++    const conditions = announcementConditions(state);
++    return {
++      record: onboarding,
++      team: state.config?.team,
++      managedPolicy: state.config?.managedPolicy,
++      cloudHome: state.config?.cloudHome === true,
++      inLiveCall: Boolean(state.liveCall && state.liveCall.status !== "ended"),
++      waits: cornerPopupWaits(state, updater, { quiet, idle: true, viewer, duringFirstChat: true })
++        || Boolean(state.cloudAdd)
++        || state.cloudHowTo
++        || setupHere,
++      usedBefore: usedBefore(state.bots),
++      firstChat: firstReplyPending(state),
++      firstChatQuiet: firstChatQuiet(state),
++      noApiKey: conditions.no_api_key,
++      oneBotOnly: conditions.one_bot_only,
++      noRoutine: conditions.no_routine,
++      botsHere: hasBotsHere({
++        bots: state.bots,
++        cloudHome: state.config?.cloudHome === true,
++        desktop: Boolean(window.ogb),
++        remote: window.ogb?.remoteClient?.active === true,
++      }),
++    };
++  }, sameFields);
+   const moving = useMoveQuiet(now);
+   const mausBot = useMausBotWelcomeDue(viewer);
+   // Bots in two places: this computer's page only, where main knows what lives here.
+@@ -131,7 +171,8 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
+     return () => { active = false; unsubscribe(); };
+   }, []);
+   const view = bridge ? cloudPlanView(account) : null;
+-  const record = state.config?.onboarding;
++  const record = noticeSlice.record;
++  const inLiveCall = noticeSlice.inLiveCall;
+   const introAllowed = Boolean(bridge) && brandStatus().source !== "file" && organization !== true && !onboardingCloudOffered(record);
+   const stage = introStage(record, now());
+   const trialDue = cloudTrialNotice(plan);
+@@ -157,9 +198,9 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
+   }, [whatsNewSeen, desktopState]);
+   const whatsNewState = whatsNewDue === false ? "none" : whatsNewView(account, !bridge?.offer ? null : offerFor === offerKey ? offer : undefined);
+   const whatsNew = typeof whatsNewState === "object" ? whatsNewState : null;
+-  const whatsNewBlocked = useOtherDialogOpen(whatsNewDue !== false) || Boolean(state.liveCall && state.liveCall.status !== "ended");
++  const whatsNewBlocked = useOtherDialogOpen(whatsNewDue !== false) || inLiveCall;
+   const consentDue = consent.state?.available === true && consent.state.due && !consentDone;
+-  const consentBlocked = useOtherDialogOpen(consentDue) || Boolean(state.liveCall && state.liveCall.status !== "ended");
++  const consentBlocked = useOtherDialogOpen(consentDue) || inLiveCall;
+   const consentFact = !consentHere || consentDone ? false : consent.state === undefined ? null : consentDue ? (consentBlocked ? null : true) : false;
+   // Every page with the app's chrome, desktop or Cloud, new install or not: once per browser, as the mode is. With Simple
+   // the only mode, its place goes to the word about the new look, only where Advanced was on; a browser put back on
+@@ -167,24 +208,20 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
+   const promptSeen = useSimpleModePromptSeen(), newLookDue = useNewLookDue(), backDue = useAdvancedBackDue(), advanced = useAdvancedMode();
+   const advancedBack = backDue && advanced;
+   const simpleDue = SIMPLE_ONLY ? newLookDue : advancedBack || !promptSeen;
+-  const simpleBlocked = useOtherDialogOpen(simpleDue) || Boolean(state.liveCall && state.liveCall.status !== "ended");
++  const simpleBlocked = useOtherDialogOpen(simpleDue) || inLiveCall;
+   // A sponsor's card is for whoever chooses a team's providers: its Owner and Admins, never its members.
+-  const sponsorsHere = SPONSOR_CARDS_FOR_TEAM_MEMBERS || !state.config?.team || viewer?.canSave === true;
++  const sponsorsHere = SPONSOR_CARDS_FOR_TEAM_MEMBERS || !noticeSlice.team || viewer?.canSave === true;
+   const boatHere = sponsorsHere && boatOfferRuns(now()) && brandStatus().source !== "file";
+-  const modelgoHere = sponsorsHere && modelgoOfferable(state.config?.managedPolicy);
++  const modelgoHere = sponsorsHere && modelgoOfferable(noticeSlice.managedPolicy);
+ 
+   const trial = plan?.trial;
+   const key = trial ? trialKey(trial) : null;
+-  const setupRecord = record && (intent.pending || intent.sent) ? { ...record, hintsSeen: [...record.hintsSeen, CLOUD_INTENT_GIVEN] } : record;
+-  const setupHere = cloudSignInDue(viewer, state, engineReady)
+-    || ["waiting", "shown"].includes(cloudSetupStage({ viewer, connected: state.connected, enginesKnown: state.instances.length > 0,
+-      engineReady: state.instances.some(engineReady), onboarding: setupRecord, planned: Boolean(jobRoutine(state.routines, intent.sent)) }));
+-  const waits = cornerPopupWaits(state, updater, { quiet, idle: true, viewer, duringFirstChat: true }) || Boolean(state.cloudAdd) || state.cloudHowTo || setupHere;
++  const waits = noticeSlice.waits;
+   const kind = view ? cloudNoticeKind(view, account) : null;
+   const introDue = (): boolean | null => {
+     if (!introAllowed || !view) return false;
+     if (view.kind === "unknown" || view.kind === "connecting" || organization === null) return null;
+-    if (!buyOfferAllowed(view) || !usedBefore(state.bots)) return false;
++    if (!buyOfferAllowed(view) || !noticeSlice.usedBefore) return false;
+     if (offer === undefined) return null;
+     if (offerTrialDays(offer) === null) return false;
+     return introOpen || stage === "due" ? true : null;
+@@ -193,7 +230,7 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
+   // Promotions never land on a new install's first chat: they wait for its first reply, and the full-screen What's new popup
+   // also for a launch after the one whose welcome just finished. Account and billing notices keep their own rules.
+   // Unknown (null) until the bots have loaded, so nothing lower in the queue flashes up before them.
+-  const firstChat = firstReplyPending(state);
++  const firstChat = noticeSlice.firstChat;
+   // MausBot's first-launch card goes first: the popup and the question wait while it is due. The popup skips a launch the
+   // card used; the question may follow the card once it closes, as it follows the popup.
+   const afterWelcome = welcomeFinishedThisLaunch() || launchDialogShown() === "mausbot" || firstChat;
+@@ -202,9 +239,9 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
+   const consentNow = consentWaits === true || consentFact === false ? false : consentWaits === null || mausBotFirst ? null : consentFact;
+   // The Grok Bot popup: once for everyone who can add a bot, the one thing a first chat may be interrupted by. Nothing reads
+   // this computer for it: GrokMoveDialog does that, once opened.
+-  const grokDue = !remote && viewer?.canSave !== false && !state.config?.team && brandStatus().source !== "file" && organization !== true && moving !== true
++  const grokDue = !remote && viewer?.canSave !== false && !noticeSlice.team && brandStatus().source !== "file" && organization !== true && moving !== true
+     && launchDialogShown() !== "mausbot" && !noticeSeen(record, GROK_MOVE_NOTICE) && !desktopState?.seen.includes(GROK_MOVE_NOTICE);
+-  const grokBlocked = useOtherDialogOpen(grokDue) || Boolean(state.liveCall && state.liveCall.status !== "ended");
++  const grokBlocked = useOtherDialogOpen(grokDue) || inLiveCall;
+   const grokLanding = welcomeFinishedThisLaunch() && !grokLanded;
+   useEffect(() => {
+     if (!grokDue || !grokLanding || waits) return;
+@@ -216,19 +253,20 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
+   // Everyone, whether or not a bot has answered yet (so not `afterWelcome`), never during a live call; in the launch a new
+   // install's welcome finished, only once its first chat has had a reply. It follows MausBot's card once that closes.
+   const modelgoNow = !modelgoHere || moving || desktopState?.seen.includes(MODELGO_OFFER_NOTICE) ? false
+-    : organization === null || moving === null || firstChat === null || (welcomeFinishedThisLaunch() && firstChat) || mausBotFirst || (state.liveCall && state.liveCall.status !== "ended") || (desktop && !desktopState) ? null : true;
++    : organization === null || moving === null || firstChat === null || (welcomeFinishedThisLaunch() && firstChat) || mausBotFirst || inLiveCall || (desktop && !desktopState) ? null : true;
+   // A card from the project's announcements file: never in the launch a welcome or MausBot's card took, else the built-in
+   // sponsor card's exclusions, and src/lib/announcements.ts's rules for which card and for whom (once per person, one
+   // sponsor card a week, none on a branded build).
+-  const branded = brandStatus().source === "file", team = Boolean(state.config?.team);
++  const branded = brandStatus().source === "file", team = Boolean(noticeSlice.team);
+   const remoteCards = useAnnouncementCards(!branded);
+-  const surface = announcementSurface(local, Boolean(state.config?.cloudHome || viewer?.cloudHome));
++  const surface = announcementSurface(local, Boolean(noticeSlice.cloudHome || viewer?.cloudHome));
+   const seenRecord: SeenRecord = { record, desktop: desktopState?.seen ?? [], team };
+   const picked = remoteCards.length === 0 ? null : pickAnnouncement(remoteCards, {
+     facts: { nowMs: now(), version: appVersion(), platform: announcementPlatform(globalThis.navigator?.userAgent), surface, plan: announcementPlan(surface, view, team),
+-      people: usedBefore(state.bots) ? "existing" : "new", locale: activeLocale(), conditions: announcementConditions(state) },
++      people: noticeSlice.usedBefore ? "existing" : "new", locale: activeLocale(),
++      conditions: { no_api_key: noticeSlice.noApiKey, one_bot_only: noticeSlice.oneBotOnly, no_routine: noticeSlice.noRoutine } },
+     seen: seenRecord, branded, admin: viewer?.canSave !== false,
+-    sponsors: !providersRestricted(state.config?.managedPolicy) && sponsorsHere,
++    sponsors: !providersRestricted(noticeSlice.managedPolicy) && sponsorsHere,
+   });
+   const announcement = picked && picked !== "wait" ? picked : null;
+   // Teams: everyone once, ahead of every other notice, on every page but a branded build's or an organization's desktop;
+@@ -236,21 +274,21 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
+   // run's own screens or another dialog, during a live call or a move.
+   const teamsSeen = noticeSeen(record, TEAMS_NOTICE) || Boolean(desktopState?.seen.includes(TEAMS_NOTICE));
+   const teamsHere = !branded && organization !== true && !teamsSeen;
+-  const teamsBlocked = useOtherDialogOpen(teamsHere, true) || Boolean(state.liveCall && state.liveCall.status !== "ended");
++  const teamsBlocked = useOtherDialogOpen(teamsHere, true) || inLiveCall;
+   const teamsNow = !teamsHere || moving || afterWelcome === true ? false
+     : organization === null || !viewer || (desktop && !desktopState) || afterWelcome === null || mausBotFirst || moving === null || teamsBlocked ? null : true;
+   const announcementNow = !picked || moving || welcomeFinishedThisLaunch() || launchDialogShown() === "mausbot" ? false
+-    : picked === "wait" || !viewer || organization === null || moving === null || firstChat === null || mausBotFirst || (state.liveCall && state.liveCall.status !== "ended") || (desktop && !desktopState) ? null : true;
++    : picked === "wait" || !viewer || organization === null || moving === null || firstChat === null || mausBotFirst || inLiveCall || (desktop && !desktopState) ? null : true;
+   const remembering = { desktop, liveIds: new Set(remoteCards.map(card => card.id)), save: (hintsSeen: string[]) => void api("/api/config", { method: "PUT", body: JSON.stringify({ onboarding: { hintsSeen } }) })
+     .then(config => dispatch({ type: "configStatus", config })).catch(() => {}) };
+   const retiredPhones = phonesToTell(linkPhones, record);
+   const phoneNow = retiredPhones?.length === 0 ? false
+-    : retiredPhones === undefined || !viewer || mausBotFirst || (state.liveCall && state.liveCall.status !== "ended") ? null : true;
++    : retiredPhones === undefined || !viewer || mausBotFirst || inLiveCall ? null : true;
+   const launch = launchNotice();
+   // After a closed popup only the product-updates question and ModelGo's card may follow in this launch (nextNotice's
+   // FOLLOWERS); nothing else does.
+   const notice = waits ? null
+-    : firstChatQuiet(state) ? (grokNow === true && (launch === null || launch === GROK_MOVE_NOTICE) ? GROK_MOVE_NOTICE : null)
++    : noticeSlice.firstChatQuiet ? (grokNow === true && (launch === null || launch === GROK_MOVE_NOTICE) ? GROK_MOVE_NOTICE : null)
+     : teamsHere || cards || whatsNewHere || consentHere || simpleDue || boatHere || modelgoHere || announcementNow !== false || twoFact !== false || grokNow !== false || phoneNow !== false ? nextNotice({
+     [TEAMS_NOTICE]: teamsNow,
+     [GROK_MOVE_NOTICE]: grokNow,
+@@ -268,10 +306,10 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
+     [CLOUD_NOTICE]: !view ? false : view.kind === "unknown" ? null
+       : Boolean(kind && !noticeSeen(record, CLOUD_NOTICE_CARD[kind].dismissed)),
+     [MODELGO_OFFER_NOTICE]: modelgoNow,
+-    [BOAT_OFFER_NOTICE]: !boatHere || moving || afterWelcome === true || !usedBefore(state.bots) || desktopState?.seen.includes(BOAT_OFFER_NOTICE) ? false
++    [BOAT_OFFER_NOTICE]: !boatHere || moving || afterWelcome === true || !noticeSlice.usedBefore || desktopState?.seen.includes(BOAT_OFFER_NOTICE) ? false
+       : organization === null || moving === null || afterWelcome === null || mausBotFirst || (desktop && !desktopState) ? null : !organization,
+     [ANNOUNCEMENT_NOTICE]: announcementNow,
+-    [STAR_NOTICE]: !bridge || moving || brandStatus().source === "file" || !usedBefore(state.bots) ? false : moving === null ? null : true,
++    [STAR_NOTICE]: !bridge || moving || brandStatus().source === "file" || !noticeSlice.usedBefore ? false : moving === null ? null : true,
+   }, id => id === TEAMS_NOTICE ? teamsSeen : id === CLOUD_INTRO ? stage === "done" && !introOpen
+     : id === STAR_NOTICE || id === PRODUCT_HUNT_NOTICE || id === BOAT_OFFER_NOTICE || id === MODELGO_OFFER_NOTICE ? noticeSeen(record, id) : false, launch, closed) : null;
+ 
+@@ -330,7 +368,7 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
+   }
+ 
+   if (notice === TEAMS_NOTICE) {
+-    const action = teamsAction({ team: state.config?.team, viewer, account, canAddCloud: Boolean(bridge) });
++    const action = teamsAction({ team: noticeSlice.team, viewer, account, canAddCloud: Boolean(bridge) });
+     const done = () => { close(); rememberNoticeSeen(TEAMS_NOTICE, record, { team, desktop, saved: config => dispatch({ type: "configStatus", config }) }); };
+     return <TeamsPopup action={action} onStep={step => reportTeams(step, action)} onDone={done} onStart={() => dispatch({ type: "openCloudAdd", source: WHATS_NEW_SOURCES.team })} />;
+   }
+@@ -359,7 +397,7 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
+   }
+   if (notice === CLOUD_INTRO && offer) {
+     const done = (action: string) => { track("cloud_card_action", { action }); close(); save(CLOUD_INTRO); };
+-    return <CloudTrialIntroCard offer={offer} botsHere={hasBotsHere({ bots: state.bots, cloudHome: state.config?.cloudHome === true, desktop: Boolean(window.ogb), remote: window.ogb?.remoteClient?.active === true })}
++    return <CloudTrialIntroCard offer={offer} botsHere={noticeSlice.botsHere}
+       onStart={() => { done("start"); dispatch({ type: "openCloudAdd", source: "app_card" }); }}
+       onHowTo={() => { done("howto"); dispatch({ type: "cloudHowTo", open: true }); }}
+       onSignIn={view?.kind === "signed-out" ? () => { track("cloud_card_action", { action: "signin" }); close(); dispatch({ type: "openCloudAdd", source: "app_card", signIn: true }); } : undefined}
+diff --git a/src/components/BotLimitPopup.tsx b/src/components/BotLimitPopup.tsx
+index 8bc6c996062ee08cd49b5ee31f370caaa91f70e8..924a27a7e61772a1315299684f39390cc8202575 100644
+--- a/src/components/BotLimitPopup.tsx
++++ b/src/components/BotLimitPopup.tsx
+@@ -6,7 +6,7 @@ import { botRoom, closeBotLimit, planRefusal, showBotLimit, useBotLimitReason, u
+ import { cloudPlanLabel } from "@/lib/cloud-plan";
+ import { cn } from "@/lib/cn";
+ import { t } from "@/lib/i18n";
+-import { useStore } from "@/state/store";
++import { sameFields, useStoreSelector } from "@/state/store-select";
+ import { MausAvatar } from "./Avatar";
+ import { AwakeBotsPicker } from "./AwakeBotsPicker";
+ import { useCloudPlanSnapshot } from "./CloudTrialNotice";
+@@ -20,8 +20,11 @@ const BODY = "bot-limit-body";
+ const LAYER = "z-[80]";
+ 
+ export function BotLimitPopup() {
+-  const { state } = useStore();
+-  const turns = state.config?.planTurns, loaded = Boolean(state.config), seen = useRef<number | undefined | null>(null);
++  const { turns, loaded } = useStoreSelector(
++    (state) => ({ turns: state.config?.planTurns, loaded: Boolean(state.config) }),
++    sameFields,
 +  );
-+}
-+
-+describe("window card non-scrollable clipping & scoped message focus", () => {
-+  let root: Root | null = null;
-+
-+  beforeEach(() => {
-+    focusFixture.dispatch.mockClear();
-+    focusFixture.focusMessage = null;
-+  });
-+
-+  afterEach(() => {
-+    act(() => root?.unmount());
-+    root = null;
-+    document.body.innerHTML = "";
-+    vi.restoreAllMocks();
-+  });
-+
-+  it("uses overflow-clip (never programmatic-scroll overflow-hidden or bare overflow-x-clip) on the app shell and [data-window-card]", () => {
-+    const appSource = readFileSync(resolve(import.meta.dirname, "../App.tsx"), "utf8");
-+    const rootShell = appSource.match(/<div data-look="app" className=\{cn\("([^"]+)"/)?.[1] ?? "";
-+    expect(rootShell.split(/\s+/)).toContain("overflow-clip");
-+
-+    const windowCard = appSource.match(/data-window-card=\{framed \? "" : undefined\}[\s\S]*?className=\{framed \? "([^"]+)"/)?.[1] ?? "";
-+    expect(windowCard.split(/\s+/)).toContain("overflow-clip");
-+    expect(windowCard.split(/\s+/)).not.toContain("overflow-hidden");
-+
-+    expect(appSource).not.toContain('className="relative flex min-h-0 flex-1 overflow-x-clip"');
-+    expect(appSource).not.toContain('framed ? "relative flex min-h-0 flex-1 overflow-x-clip"');
-+  });
-+
-+  it("keeps [data-scroll-fade-frame], InboxPanel, SidebarSectionHeader, and RoomFeedView positioned/clipped so .sr-only nodes never leak vertically", () => {
-+    const inboxSource = readFileSync(resolve(import.meta.dirname, "./inbox/InboxPanel.tsx"), "utf8");
-+    expect(inboxSource).toContain('className="relative flex min-h-0 flex-1 flex-col overflow-clip"');
-+    expect(inboxSource).toContain('className="relative min-h-0 flex-1 overflow-y-auto"');
-+
-+    const sectionSource = readFileSync(resolve(import.meta.dirname, "./SidebarSectionHeader.tsx"), "utf8");
-+    expect(sectionSource).toContain("group/section relative flex");
-+    expect(sectionSource).toContain("relative flex items-center gap-1 rounded-md");
-+
-+    const feedSource = readFileSync(resolve(import.meta.dirname, "./room-feed/RoomFeedView.tsx"), "utf8");
-+    expect(feedSource).toContain("glass-scroller-content chat-column relative flex");
-+  });
-+
-+  it("scrolls only the enclosing .glass-scroller on focusMessage without invoking Element.scrollIntoView on ancestors", () => {
-+    const scrollIntoViewSpy = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
-+    const host = document.body.appendChild(document.createElement("div"));
-+    root = createRoot(host);
-+    act(() => root!.render(createElement(FocusHarness, { threadId: "t-1" })));
-+
-+    const scroller = host.querySelector<HTMLElement>(".glass-scroller")!;
-+    const bubble = host.querySelector<HTMLElement>("[data-chat-bubble]")!;
-+    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 600 });
-+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 1400 });
-+    scroller.scrollTop = 200;
-+    const scrollToSpy = vi.fn(({ top }: { top?: number }) => {
-+      if (typeof top === "number") scroller.scrollTop = top;
-+    });
-+    scroller.scrollTo = scrollToSpy as unknown as typeof scroller.scrollTo;
-+    vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue({
-+      x: 0, y: 28, left: 0, right: 800, top: 28, bottom: 628, width: 800, height: 600, toJSON: () => ({}),
-+    });
-+    vi.spyOn(bubble, "getBoundingClientRect").mockReturnValue({
-+      x: 20, y: 540, left: 20, right: 780, top: 540, bottom: 600, width: 760, height: 60, toJSON: () => ({}),
-+    });
-+
-+    focusFixture.focusMessage = { threadId: "t-1", messageId: "msg-bottom", nonce: 1, consumed: false };
-+    act(() => root!.render(createElement(FocusHarness, { threadId: "t-1" })));
-+
-+    expect(scrollIntoViewSpy).not.toHaveBeenCalled();
-+    expect(scrollToSpy).toHaveBeenCalledOnce();
-+    expect(scroller.scrollTop).toBe(442);
-+    expect(focusFixture.dispatch).toHaveBeenCalledWith({ type: "focusMessageConsumed", nonce: 1 });
-+  });
-+});
++  const seen = useRef<number | undefined | null>(null);
+   useEffect(() => {
+     if (!loaded) return;
+     const next = planRefusal(seen.current, turns);
+@@ -33,8 +36,18 @@ export function BotLimitPopup() {
+ }
+ 
+ function BotLimitDialog({ reason, created, onClose }: { reason: BotLimitReason; created: string | null; onClose: () => void }) {
+-  const { state } = useStore();
+-  const bridge = usageBridge(state.config?.cloudHome === true);
++  const { cloudHome, limit, awake, runningTurns, noRoom, createdName } = useStoreSelector((state) => {
++    const botLimit = state.config?.botLimit;
++    return {
++      cloudHome: state.config?.cloudHome === true,
++      limit: botLimit,
++      awake: state.config?.awakeLimit,
++      runningTurns: state.config?.planTurns?.running ?? 2,
++      noRoom: botLimit !== undefined && botRoom(state) === 0,
++      createdName: created ? (state.bots.find((bot) => bot.id === created)?.name ?? "") : "",
++    };
++  }, sameFields);
++  const bridge = usageBridge(cloudHome);
+   const plan = useCloudPlanSnapshot(bridge);
+   const usage = plan?.status === "paid" ? plan.usage ?? null : null;
+   const [upgraded, setUpgraded] = useState<string | null>(null);
+@@ -44,10 +57,7 @@ function BotLimitDialog({ reason, created, onClose }: { reason: BotLimitReason;
+   // The Admin tells this Cloud about a new plan within a minute; until then the plan page and this Cloud disagree.
+   const goingThrough = plan?.tier !== undefined && plan.tier !== "starter";
+   const settled = upgraded !== null || goingThrough;
+-  const limit = state.config?.botLimit, awake = state.config?.awakeLimit;
+-  const noRoom = limit !== undefined && botRoom(state) === 0;
+   const picking = (reason === "paused" || reason === "created") && awake !== undefined && !settled;
+-  const createdName = state.bots.find((bot) => bot.id === created)?.name ?? "";
+ 
+   useEffect(() => {
+     document.querySelector<HTMLElement>(`${POPUP} button`)?.focus();
+@@ -75,10 +85,10 @@ function BotLimitDialog({ reason, created, onClose }: { reason: BotLimitReason;
+ 
+   const title = upgraded ? t("usageMeter.done", { plan: cloudPlanLabel(upgraded) })
+     : goingThrough ? t("usageMeter.pending")
+-      : reason === "tasks" ? t("botLimit.tasks.title", { count: state.config?.planTurns?.running ?? 2 })
++      : reason === "tasks" ? t("botLimit.tasks.title", { count: runningTurns })
+         : reason === "created" ? t("botLimit.created.title", { name: createdName })
+           : reason === "paused" ? t("botLimit.paused.title", { count: awake ?? limit ?? 5 })
+-            : noRoom ? t("botLimit.title", { count: limit }) : t("botLimit.titleTooMany");
++            : noRoom && limit !== undefined ? t("botLimit.title", { count: limit }) : t("botLimit.titleTooMany");
+   const body = reason === "tasks" ? t("botLimit.tasks.body") : reason === "paused" ? t("botLimit.paused.body", { count: awake ?? limit ?? 5 })
+     : reason === "created" ? t("botLimit.created.body", { count: awake ?? 5 }) : null;
+   // A person's other Cloud reads its plan but upgrades on its Plan page; a browser tab or a paired device has no bridge at all.
+diff --git a/src/components/CloudHowTo.tsx b/src/components/CloudHowTo.tsx
+index f3b16dab77fce893fc6598e4b651db26cf97c22d..ee91fdd3bc164e939729b89483b66955a290f418 100644
+--- a/src/components/CloudHowTo.tsx
++++ b/src/components/CloudHowTo.tsx
+@@ -1,7 +1,7 @@
+ import { useEffect, useState } from "react";
+ import { track } from "@/lib/analytics";
+ import { t } from "@/lib/i18n";
+-import { useStore } from "@/state/store";
++import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
+ import { NoticeToast } from "./NoticeCard";
+ import { Spotlight } from "./onboarding/Spotlight";
+ 
+@@ -15,10 +15,10 @@ export function switcherPlacement(doc: Pick<Document, "querySelectorAll"> = docu
+ }
+ 
+ export function CloudHowTo() {
+-  const { state, dispatch } = useStore();
++  const dispatch = useStoreDispatch();
++  const open = useStoreSelector((state) => state.cloudHowTo);
+   const [placement, setPlacement] = useState<"below" | "right" | null>(null);
+   const [toast, setToast] = useState<string | null>(null);
+-  const open = state.cloudHowTo;
+   useEffect(() => {
+     if (!open) return;
+     const found = switcherPlacement();
+diff --git a/src/components/CloudSetup.tsx b/src/components/CloudSetup.tsx
+index ba0fb7a75ac17bbf04be7e3c5af5ceacd424def1..5a0f9bd1ed84f1a4ddef85b1d8ee366c9ebbea2d 100644
+--- a/src/components/CloudSetup.tsx
++++ b/src/components/CloudSetup.tsx
+@@ -15,7 +15,9 @@ import { hintSeen, type WelcomeViewer } from "@/lib/onboarding";
+ import type { LocaleKey } from "@/locales";
+ import type { Routine } from "@/lib/routines";
+ import { useShowThreads } from "@/lib/thread-preferences";
+-import { openBot, useStore } from "@/state/store";
++import { openBot } from "@/state/store";
++import { useStoreRef } from "@/state/store-ref";
++import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+ 
+ const TITLE: Record<CloudSetupStep, LocaleKey> = {
+   cloud: "cloudSetup.cloud.title", job: "cloudSetup.job.title", engine: "cloudSetup.engine.title", plan: "cloudSetup.plan.title", move: "cloudWelcome.step.bring",
+@@ -47,7 +49,7 @@ function nextRunLabel(at: number | null, now = Date.now()): string | null {
+ }
+ 
+ function CloudReady({ routine, onDone }: { routine?: Routine; onDone: () => void }) {
+-  const { dispatch } = useStore();
++  const dispatch = useStoreDispatch();
+   const [motion, setMotion] = useState<{ kind: MausMotion; key: number }>({ kind: "none", key: 0 });
+   const [leaving, setLeaving] = useState(false);
+   const [run, setRun] = useState<"idle" | "starting" | "started" | "failed">("idle");
+@@ -102,7 +104,8 @@ function CloudReady({ routine, onDone }: { routine?: Routine; onDone: () => void
+ }
+ 
+ export function CloudSetup({ viewer, welcomeShown = false }: { viewer: WelcomeViewer | null; welcomeShown?: boolean }) {
+-  const { state, dispatch } = useStore();
++  const dispatch = useStoreDispatch();
++  const storeRef = useStoreRef();
+   const showThreads = useShowThreads();
+   const [hidden, setHidden] = useState(false);
+   const [collapsed, setCollapsed] = useState(storedCollapsed);
+@@ -111,14 +114,23 @@ export function CloudSetup({ viewer, welcomeShown = false }: { viewer: WelcomeVi
+   const [chosen, setChosen] = useState<CloudSetupStep | null>(null);
+   const intent = useCloudIntent();
+   const welcome = useCloudWelcome();
+-  const record = withEarlyHints(state.config?.onboarding, welcome.early);
++  const slice = useStoreSelector((state) => ({
++    savedOnboarding: state.config?.onboarding,
++    connected: state.connected,
++    enginesKnown: state.instances.length > 0,
++    engineReady: state.instances.some(engineReady),
++    routine: jobRoutine(state.routines, intent.sent),
++    activeView: state.activeView,
++    selectedId: state.selectedId,
++  }), sameFields);
++  const record = withEarlyHints(slice.savedOnboarding, welcome.early);
+   const early: string[] = [];
+   if (intent.pending || intent.sent) early.push(CLOUD_INTENT_GIVEN);
+   const onboarding = withEarlyHints(record, early);
+-  const routine = jobRoutine(state.routines, intent.sent);
++  const routine = slice.routine;
+   const facts = {
+-    viewer, connected: state.connected, enginesKnown: state.instances.length > 0,
+-    engineReady: state.instances.some(engineReady), onboarding, planned: Boolean(routine), welcomeShown,
++    viewer, connected: slice.connected, enginesKnown: slice.enginesKnown,
++    engineReady: slice.engineReady, onboarding, planned: Boolean(routine), welcomeShown,
+   };
+   const welcomeStage = cloudWelcomeStage(facts);
+   const welcoming = welcomeStage === "pending";
+@@ -136,19 +148,19 @@ export function CloudSetup({ viewer, welcomeShown = false }: { viewer: WelcomeVi
+   const todo = items.filter((item) => item.status === "todo");
+   const current = (todo.find((item) => item.id === chosen) ?? todo[0])?.id;
+   const remember = (id: string) => {
+-    if (!hintSeen(record, id)) void saveWelcomeHints(state.config?.onboarding, [id], dispatch);
++    if (!hintSeen(record, id)) void saveWelcomeHints(slice.savedOnboarding, [id], dispatch);
+   };
+   const hide = () => {
+     setHidden(true);
+     if (welcoming) endWelcomeHere();
+     remember(CLOUD_SETUP_HIDDEN);
+   };
+-  const asking = state.activeView === "chat" && cloudIntentShown(cloudIntentDue({ ...facts, reopened: false }), intent);
++  const asking = slice.activeView === "chat" && cloudIntentShown(cloudIntentDue({ ...facts, reopened: false }), intent);
+   const askAgain = () => withViewTransition(() => { reopenCloudIntent(true); dispatch({ type: "showChat" }); });
+   const jobBot = intent.sent?.botId;
+   const openJobChat = () => {
+     dispatch({ type: "showChat" });
+-    const bot = state.bots.find((candidate) => candidate.id === jobBot);
++    const bot = storeRef.state().bots.find((candidate) => candidate.id === jobBot);
+     if (bot) openBot(dispatch, bot, showThreads);
+   };
+   const hint = (key: LocaleKey) => <p className="mt-1 text-[13px] leading-relaxed text-ink-secondary">{t(key)}</p>;
+@@ -160,7 +172,7 @@ export function CloudSetup({ viewer, welcomeShown = false }: { viewer: WelcomeVi
+       returnToWelcome(id === "move" ? "bring" : id);
+       dispatch({ type: "showChat" });
+     }) };
+-    if (id === "engine") return { body: hint("cloudSetup.engine.hint"), act: state.activeView !== "chat" && action("cloudSetup.engine.action", () => dispatch({ type: "showChat" })) };
++    if (id === "engine") return { body: hint("cloudSetup.engine.hint"), act: slice.activeView !== "chat" && action("cloudSetup.engine.action", () => dispatch({ type: "showChat" })) };
+     if (id === "job") return { body: hint("cloudSetup.job.hint"), act: !asking && action("cloudSetup.job.action", askAgain) };
+     if (id === "plan") return { body: hint("cloudSetup.plan.hint"), act: action("cloudSetup.plan.action", openJobChat) };
+     return { body: null };
+@@ -190,9 +202,9 @@ export function CloudSetup({ viewer, welcomeShown = false }: { viewer: WelcomeVi
+         : <div className="-mx-2 flex items-start gap-2.5 px-2 py-1.5 text-ink-secondary">{mark(item)}{title}</div>}
+     </li>;
+   };
+-  const inChat = state.activeView === "chat" && !asking;
++  const inChat = slice.activeView === "chat" && !asking;
+   const onScreen = (id: CloudSetupStep) => (id === "job" && asking) || (id === "engine" && inChat && !facts.engineReady)
+-    || (id === "plan" && inChat && (!jobBot || state.selectedId === jobBot));
++    || (id === "plan" && inChat && (!jobBot || slice.selectedId === jobBot));
+   const focus = (id: CloudSetupStep) => {
+     const here = onScreen(id);
+     const { body, act } = here ? { body: null, act: null } : details(id);
+diff --git a/src/components/CloudTimeZone.tsx b/src/components/CloudTimeZone.tsx
+index 63a68ce57b8705ac12205dcb8f22dd2b2de136c2..0093eaa9baca5ded18cf2da3d56e3a8312beac39 100644
+--- a/src/components/CloudTimeZone.tsx
++++ b/src/components/CloudTimeZone.tsx
+@@ -4,7 +4,8 @@
+ import { useEffect } from "react";
+ 
+ import type { WelcomeViewer } from "@/lib/onboarding";
+-import { api, useStore } from "@/state/store";
++import { api } from "@/state/store";
++import { useStoreSelector } from "@/state/store-select";
+ 
+ export function deviceTimeZone(): string | null {
+   try {
+@@ -25,8 +26,8 @@ export async function syncCloudTimeZone(zone: string | null, request: typeof api
+ }
+ 
+ export function CloudTimeZoneSync({ viewer }: { viewer: WelcomeViewer | null }) {
+-  const { state } = useStore();
+-  const due = Boolean(viewer?.cloudHome && viewer.canSave && state.connected);
++  const connected = useStoreSelector((state) => state.connected);
++  const due = Boolean(viewer?.cloudHome && viewer.canSave && connected);
+   useEffect(() => {
+     if (due) void syncCloudTimeZone(deviceTimeZone()).catch(() => {});
+   }, [due]);
 diff --git a/src/components/ForkPanel.tsx b/src/components/ForkPanel.tsx
-index 8e25883..88a07c0 100644
+index 8e2588344d0813dbf6fe71aece23f5e7166cdabe..88a07c0a2135ff35c94a442403eb40e90bba518a 100644
 --- a/src/components/ForkPanel.tsx
 +++ b/src/components/ForkPanel.tsx
 @@ -1,9 +1,11 @@
@@ -1022,39 +1560,8 @@ index 8e25883..88a07c0 100644
            <button type="button" aria-label={fork ? t("chat.closeForkPanel") : t("room.thread.close")} title={fork ? t("chat.closeForkPanel") : t("room.thread.close")}
              className="ui-icon-button shrink-0" onClick={close}><X size={16} aria-hidden="true" /></button>
          </header>
-diff --git a/src/components/GlassScrollFrame.test.ts b/src/components/GlassScrollFrame.test.ts
-index f523445..ae29a19 100644
---- a/src/components/GlassScrollFrame.test.ts
-+++ b/src/components/GlassScrollFrame.test.ts
-@@ -121,6 +121,9 @@ describe("the scroll fade", () => {
-     expect(band("top").match(/scroll-fade=(\w+)/g)).toEqual(["scroll-fade=start", "scroll-fade=both"]);
-     expect(band("bottom")).toContain("bottom-0 [mask-image:linear-gradient(to_top,black,transparent)]");
-     expect(band("bottom").match(/scroll-fade=(\w+)/g)).toEqual(["scroll-fade=end", "scroll-fade=both"]);
-+    // Positioned containing block inside the fade scroller keeps .sr-only / absolute row children from escaping past the footer.
-+    expect(html).toMatch(/data-scroll-fade-frame="" class="[^"]*\brelative\b[^"]*\boverflow-clip\b/);
-+    expect(html).toContain('<div class="relative h-full overflow-y-auto"><div class="relative">rows</div></div>');
-   });
- 
-   it("keeps the floating glass bars when the frame does not fade", () => {
-diff --git a/src/components/GlassScrollFrame.tsx b/src/components/GlassScrollFrame.tsx
-index 12c3a65..d84dc86 100644
---- a/src/components/GlassScrollFrame.tsx
-+++ b/src/components/GlassScrollFrame.tsx
-@@ -116,9 +116,9 @@ export function GlassScroller({ className, children, ...rest }: HTMLAttributes<H
-     );
-   }
-   return (
--    <div ref={frame} data-scroll-fade-frame="" className="group/fade relative min-h-0 flex-1">
--      <div ref={list} className={cn("h-full overflow-y-auto", className)} {...rest}>
--        <div>{children}</div>
-+    <div ref={frame} data-scroll-fade-frame="" className="group/fade relative min-h-0 flex-1 overflow-clip">
-+      <div ref={list} className={cn("relative h-full overflow-y-auto", className)} {...rest}>
-+        <div className="relative">{children}</div>
-       </div>
-       <div aria-hidden="true" data-scroll-fade-edge="top"
-         className={cn(FADE_BAND, "top-0 [mask-image:linear-gradient(to_bottom,black,transparent)] group-data-[scroll-fade=start]/fade:opacity-100 group-data-[scroll-fade=both]/fade:opacity-100")} />
 diff --git a/src/components/HeaderThreadTabs.dom.test.ts b/src/components/HeaderThreadTabs.dom.test.ts
-index 5dc8d5d..3e134f3 100644
+index 5dc8d5db020bc1296141540cb2d8cb5f945d6059..4852c86b7307c1f1151b511bf945143fb2ff9802 100644
 --- a/src/components/HeaderThreadTabs.dom.test.ts
 +++ b/src/components/HeaderThreadTabs.dom.test.ts
 @@ -7,43 +7,137 @@ import { newChatThreadId } from "@/state/new-chat";
@@ -1230,7 +1737,7 @@ index 5dc8d5d..3e134f3 100644
      expect(sent()).toEqual([{ type: "toggleSettings", open: true }]);
    });
  
-@@ -110,4 +204,137 @@ describe("thread tab strip", () => {
+@@ -110,4 +204,104 @@ describe("thread tab strip", () => {
      act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
      expect(sent()).toEqual([{ type: "renameTask", botId: "kiwi", threadId: "notes", title: "Call with Dana" }]);
    });
@@ -1334,42 +1841,9 @@ index 5dc8d5d..3e134f3 100644
 +    act(() => document.querySelector<HTMLButtonElement>('[data-tab-menu-action="split-left"]')!.click());
 +    expect(sent().at(-1)).toEqual({ type: "switchTask", botId: "otto", threadId: "proof" });
 +  });
-+
-+  it("scrolls only the horizontal tab strip without invoking Element.scrollIntoView on vertical ancestors", () => {
-+    const scrollIntoViewSpy = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
-+    try {
-+      const k = kiwi(FIVE, "main");
-+      store.state = { bots: [k], newChat: null, settingsOpen: false, computerOpen: false, inspectorOpen: false, forkPanel: null };
-+      render(k);
-+
-+      const strip = document.querySelector<HTMLElement>('[role="tablist"]')!;
-+      const scrollToSpy = vi.fn(({ left }: { left?: number }) => {
-+        if (typeof left === "number") strip.scrollLeft = left;
-+      });
-+      strip.scrollTo = scrollToSpy as unknown as typeof strip.scrollTo;
-+      Object.defineProperty(strip, "clientWidth", { configurable: true, value: 200 });
-+      Object.defineProperty(strip, "scrollWidth", { configurable: true, value: 600 });
-+      vi.spyOn(strip, "getBoundingClientRect").mockReturnValue({
-+        x: 100, y: 28, left: 100, right: 300, top: 28, bottom: 64, width: 200, height: 36, toJSON: () => ({}),
-+      });
-+      const targetTab = tab("Berlin trip");
-+      vi.spyOn(targetTab, "getBoundingClientRect").mockReturnValue({
-+        x: 340, y: 28, left: 340, right: 450, top: 28, bottom: 64, width: 110, height: 36, toJSON: () => ({}),
-+      });
-+
-+      scrollIntoViewSpy.mockClear();
-+      render(kiwi(FIVE, "trip"));
-+
-+      expect(scrollIntoViewSpy).not.toHaveBeenCalled();
-+      expect(scrollToSpy).toHaveBeenCalledOnce();
-+      expect(strip.scrollLeft).toBe(150);
-+    } finally {
-+      scrollIntoViewSpy.mockRestore();
-+    }
-+  });
  });
 diff --git a/src/components/HeaderThreadTabs.tsx b/src/components/HeaderThreadTabs.tsx
-index 8e27fa1..835b503 100644
+index 8e27fa1dfcb0807ce3489932f28fe02b8dc598e4..2173a4f82737bb042826088ef6bcfccba51934c4 100644
 --- a/src/components/HeaderThreadTabs.tsx
 +++ b/src/components/HeaderThreadTabs.tsx
 @@ -1,27 +1,144 @@
@@ -1563,7 +2037,7 @@ index 8e27fa1..835b503 100644
  }
  
  /** The mask that fades a sideways-scrolling row's edges where more of it is hidden, none when it all fits. */
-@@ -48,158 +182,1006 @@ export function edgeFade(element: HTMLElement, fade = FADE): string | undefined
+@@ -48,158 +182,990 @@ export function edgeFade(element: HTMLElement, fade = FADE): string | undefined
    return `linear-gradient(to right, ${left}, ${right})`;
  }
  
@@ -1739,31 +2213,14 @@ index 8e27fa1..835b503 100644
      return () => observer.disconnect();
 -  }, [measure]);
 +  }, [scheduleMeasure]);
-+  useEffect(() => {
-+    const strip = scroller.current;
-+    const element = strip?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(selectedTabKey)}"]`);
-+    if (!strip || !element) return;
-+    const stripRect = strip.getBoundingClientRect();
-+    const tabRect = element.getBoundingClientRect();
-+    if (stripRect.width <= 0 || tabRect.width <= 0) return;
-+    let nextLeft = strip.scrollLeft;
-+    if (tabRect.left < stripRect.left) {
-+      nextLeft += tabRect.left - stripRect.left;
-+    } else if (tabRect.right > stripRect.right) {
-+      nextLeft += tabRect.right - stripRect.right;
-+    }
-+    nextLeft = Math.max(0, Math.min(nextLeft, Math.max(0, strip.scrollWidth - strip.clientWidth)));
-+    if (Math.abs(nextLeft - strip.scrollLeft) > 0.5) {
-+      const behavior = reducedMotion() ? "auto" : "smooth";
-+      if (typeof strip.scrollTo === "function") strip.scrollTo({ left: nextLeft, behavior });
-+      else strip.scrollLeft = nextLeft;
-+    }
-+  }, [selectedTabKey]);
-+
    useEffect(() => {
 -    const element = scroller.current?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(active)}"]`);
--    element?.scrollIntoView?.({ block: "nearest", inline: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
++    const element = scroller.current?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(selectedTabKey)}"]`);
+     element?.scrollIntoView?.({ block: "nearest", inline: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
 -  }, [active]);
++  }, [selectedTabKey]);
++
++  useEffect(() => {
 +    if (!contextMenu) return;
 +    requestAnimationFrame(() => {
 +      menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not([disabled])')?.focus();
@@ -2108,10 +2565,7 @@ index 8e27fa1..835b503 100644
 -    if (event.key === "Delete" && canWrite) {
 +    const to = step ? Math.min(Math.max(at + step, 0), visibleTabs.length - 1) : event.key === "Home" ? 0 : event.key === "End" ? visibleTabs.length - 1 : null;
 +    if (to !== null) {
-       event.preventDefault();
--      const next = neighbourOf(tabs, tabs[at].threadId);
--      close(tabs[at]);
--      if (next) focusTab(next);
++      event.preventDefault();
 +      focusTab(visibleTabs[to].tabKey);
 +      return;
 +    }
@@ -2120,7 +2574,10 @@ index 8e27fa1..835b503 100644
 +    const group = groups.find((g) => entryKindOf(g) === currentKind && entryIdOf(g) === current.botId);
 +    if (!group) return;
 +    if (event.key === "Enter" || event.key === " ") {
-+      event.preventDefault();
+       event.preventDefault();
+-      const next = neighbourOf(tabs, tabs[at].threadId);
+-      close(tabs[at]);
+-      if (next) focusTab(next);
 +      selectTab(group, current);
 +      return;
 +    }
@@ -2512,7 +2969,7 @@ index 8e27fa1..835b503 100644
 +            </button>
 +          )}
 +        </div>
-       )}
++      )}
 +
 +      {contextMenu && typeof document !== "undefined" && createPortal(
 +        (() => {
@@ -2657,15 +3114,125 @@ index 8e27fa1..835b503 100644
 +          );
 +        })(),
 +        document.body,
-+      )}
+       )}
 +
        <UndoToast toast={toast} onDone={() => setToast(null)} />
      </div>
    );
 -}
 +});
+diff --git a/src/components/HomeLine.tsx b/src/components/HomeLine.tsx
+index 17bcc5e6bf22f184f2302e597a2c6c06212cfbc1..630120928a71bca1b3391003b9e3b8544153d909 100644
+--- a/src/components/HomeLine.tsx
++++ b/src/components/HomeLine.tsx
+@@ -9,7 +9,8 @@ import { HOME_LINE_NOTICE, homeLineShown, homeLineStage } from "@/lib/notices";
+ import { hintSeenPatch } from "@/lib/onboarding";
+ import { computerName } from "@/lib/places";
+ import { setNotificationPlace } from "@/lib/notify";
+-import { api, useStore } from "@/state/store";
++import { api } from "@/state/store";
++import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
+ 
+ type Line = { kind: "left"; name: string } | { kind: "clean"; saved?: boolean } | { kind: "profile"; name?: string };
+ 
+@@ -38,10 +39,11 @@ function ConnectAiLink() {
+  * a few days (homeLineStage); connecting an AI stays offered while none is ready. */
+ export function HomeLine() {
+   const bridge = !window.ogb?.remoteClient?.active ? window.ogb?.workspaces : undefined;
+-  const { state, dispatch } = useStore();
++  const dispatch = useStoreDispatch();
++  const record = useStoreSelector((state) => state.config?.onboarding);
++  const hasReadyAi = useStoreSelector((state) => state.instances.some((instance) => engineReady(instance) && !freeFallback(instance)));
+   const [line, setLine] = useState<Line | null>(null);
+   const [closed, setClosed] = useState(false);
+-  const record = state.config?.onboarding;
+   const informational = line?.kind === "profile";
+   const stage = informational && record ? homeLineStage(record, Date.now()) : null;
+   const save = (patch: ReturnType<typeof homeLineShown>) => {
+@@ -59,7 +61,7 @@ export function HomeLine() {
+   if (!line) return null;
+   // Until this workspace's config says how often the words were shown, they wait, so a line already closed never flashes.
+   const words = !informational || (stage === "due" && !closed);
+-  const aiMissing = line.kind !== "left" && !state.instances.some((instance) => engineReady(instance) && !freeFallback(instance));
++  const aiMissing = line.kind !== "left" && !hasReadyAi;
+   if (!words && !aiMissing) return null;
+   return <div role="status" data-home-line={line.kind} className={`relative flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-hairline/40 bg-panel ${informational ? "px-8" : "px-3"} py-1.5 text-[13px] text-ink-secondary`}>
+     {line.kind === "clean" ? <Cloud size={14} aria-hidden="true" /> : line.kind === "profile" ? <Laptop size={14} aria-hidden="true" /> : <Users size={14} aria-hidden="true" />}
+diff --git a/src/components/MausBotWelcome.tsx b/src/components/MausBotWelcome.tsx
+index 3b8b43bb5b6278e97b908ebedcd60825e87945f1..e92e252afa1fd3b7886d286cb0bb7b6e94ea9931 100644
+--- a/src/components/MausBotWelcome.tsx
++++ b/src/components/MausBotWelcome.tsx
+@@ -12,7 +12,8 @@ import { landInSidebar } from "@/lib/mausbot-landing";
+ import { firstReplyPending } from "@/lib/corner-popup";
+ import { launchDialogShown, markLaunchDialog } from "@/lib/launch-dialogs";
+ import { welcomeDue, welcomeFinishedThisLaunch, type WelcomeViewer } from "@/lib/onboarding";
+-import { useStore, type Bot } from "@/state/store";
++import type { Bot } from "@/state/store";
++import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+ import { BOT_PROFILE_LIMITS } from "../../shared/bot-profile";
+ import { BotAvatar } from "./Avatar";
+ import { useAvatarImage } from "./avatar-editing";
+@@ -58,23 +59,24 @@ export function teamQuiet(state: { config?: { team?: unknown } | null; bots: Rea
+  * question, waits for the first reply (unknown until the bots load), for a launch after the one whose welcome finished, and
+  * for a launch the notices queue has not already used. The notices queue asks this too, so the card goes first. */
+ export function useMausBotWelcomeDue(viewer: WelcomeViewer | null): { bot: Bot | undefined; due: boolean } {
+-  const { state } = useStore();
+-  const bot = myDefaultBot(state.bots, useViewerEmail());
+-  const teamId = state.config?.team?.id ?? null;
++  const viewerEmail = useViewerEmail();
++  const teamId = useStoreSelector((state) => state.config?.team?.id ?? null);
+   const teamWelcome = useTeamWelcomeRecord(teamId && viewer?.canSave && invitedToTeam(viewer) ? teamId : null);
+-  // The app tour runs only when Settings starts it; one never taken does not hold this back.
+-  const touring = state.tourOpen;
+-  const onboardingDue = !viewer || welcomeDue(state.config, {
+-    remoteClient: window.ogb?.remoteClient?.active === true, legacyDone: emailGateDone(),
+-    hosted: viewer.hosted, canSave: viewer.canSave, cloudHome: viewer.cloudHome,
+-  });
+-  const due = Boolean(state.config) && mausBotWelcomeDue({ bot, onboardingDue, welcomeOpen: state.welcomeOpen, tourOpen: touring })
+-    && firstReplyPending(state) === false && !welcomeFinishedThisLaunch() && launchDialogShown() !== "notices" && !teamQuiet(state, viewer, teamWelcome);
+-  return { bot, due };
++  return useStoreSelector((state) => {
++    const bot = myDefaultBot(state.bots, viewerEmail);
++    // The app tour runs only when Settings starts it; one never taken does not hold this back.
++    const touring = state.tourOpen;
++    const onboardingDue = !viewer || welcomeDue(state.config, {
++      remoteClient: window.ogb?.remoteClient?.active === true, legacyDone: emailGateDone(),
++      hosted: viewer.hosted, canSave: viewer.canSave, cloudHome: viewer.cloudHome,
++    });
++    const due = Boolean(state.config) && mausBotWelcomeDue({ bot, onboardingDue, welcomeOpen: state.welcomeOpen, tourOpen: touring })
++      && firstReplyPending(state) === false && !welcomeFinishedThisLaunch() && launchDialogShown() !== "notices" && !teamQuiet(state, viewer, teamWelcome);
++    return { bot: due ? bot : undefined, due };
++  }, sameFields);
+ }
+ 
+ export function MausBotWelcome({ viewer }: { viewer: WelcomeViewer | null }) {
+-  const { state } = useStore();
+   const { bot, due: ready } = useMausBotWelcomeDue(viewer);
+   const [shownFor, setShownFor] = useState<string | null>(null);
+   const [closed, setClosed] = useState(false);
+@@ -89,7 +91,7 @@ export function MausBotWelcome({ viewer }: { viewer: WelcomeViewer | null }) {
+     setWelcomingBot(shownFor);
+     return () => setWelcomingBot(null);
+   }, [shownFor, closed]);
+-  const shown = shownFor && !closed ? state.bots.find((candidate) => candidate.id === shownFor) : undefined;
++  const shown = useStoreSelector((state) => (shownFor && !closed ? state.bots.find((candidate) => candidate.id === shownFor) : undefined));
+   if (!shown) return null;
+   return createPortal(<MausBotWelcomeCard bot={shown} onClose={() => setClosed(true)} />, document.body);
+ }
+@@ -97,8 +99,9 @@ export function MausBotWelcome({ viewer }: { viewer: WelcomeViewer | null }) {
+ const LINES = [[Sparkles, "mausbotWelcome.line.helper"], [BookOpen, "mausbotWelcome.line.knows"], [Wand2, "mausbotWelcome.line.setup"], [Crown, "mausbotWelcome.line.powers"]] as const;
+ 
+ export function MausBotWelcomeCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
+-  const { state, dispatch } = useStore();
+-  const lines = state.config?.team ? LINES.filter(([, key]) => key !== "mausbotWelcome.line.powers") : LINES;
++  const dispatch = useStoreDispatch();
++  const hasTeam = useStoreSelector((state) => Boolean(state.config?.team));
++  const lines = hasTeam ? LINES.filter(([, key]) => key !== "mausbotWelcome.line.powers") : LINES;
+   const advanced = useAdvancedMode();
+   const reduced = usePrefersReducedMotion();
+   const [draft, setDraft] = useState<WelcomeDraft>(() => draftOf(bot));
 diff --git a/src/components/ObjectAvatar.tsx b/src/components/ObjectAvatar.tsx
-index be8ce26..b3c98cf 100644
+index be8ce266d00aa1486a4b9407a64ab6292e03ac57..b3c98cf9397b61b16626d39746e27ee20adf4744 100644
 --- a/src/components/ObjectAvatar.tsx
 +++ b/src/components/ObjectAvatar.tsx
 @@ -90,7 +90,19 @@ function ObjectAvatarComponent({ definition, fill, faceColor, material, size = 4
@@ -2690,7 +3257,7 @@ index be8ce26..b3c98cf 100644
      <span
        {...avatarMarks(kind, "mascot")}
 diff --git a/src/components/PinnedCircleThreads.tsx b/src/components/PinnedCircleThreads.tsx
-index 2dde2a2..cfedce7 100644
+index 2dde2a22a6ae492fa20baf4a6c241a6b66fbba91..cfedce7d55c262452516f5d92cb50768f66a808e 100644
 --- a/src/components/PinnedCircleThreads.tsx
 +++ b/src/components/PinnedCircleThreads.tsx
 @@ -227,7 +227,7 @@ export const PinnedBotCircle = memo(function PinnedBotCircle({
@@ -2703,7 +3270,7 @@ index 2dde2a2..cfedce7 100644
            </span>
            {unread && (
 diff --git a/src/components/RoomHeader.test.ts b/src/components/RoomHeader.test.ts
-index f0be52f..647bb38 100644
+index f0be52fc2b67d454dcb9cd2ef68c841c5115169f..647bb38a449aace7c7466b6a918ca34774ff361c 100644
 --- a/src/components/RoomHeader.test.ts
 +++ b/src/components/RoomHeader.test.ts
 @@ -155,7 +155,7 @@ describe("the Simple header's buttons", () => {
@@ -2725,7 +3292,7 @@ index f0be52f..647bb38 100644
    });
  });
 diff --git a/src/components/RoomHeader.tsx b/src/components/RoomHeader.tsx
-index 8dd5b04..855e091 100644
+index 8dd5b0485320b94669708d8a2ea0dd355f689c61..855e091dbaa1c0161a65782bf3ca5a5aed8907f0 100644
 --- a/src/components/RoomHeader.tsx
 +++ b/src/components/RoomHeader.tsx
 @@ -1,25 +1,32 @@
@@ -2953,7 +3520,7 @@ index 8dd5b04..855e091 100644
 -}
 +});
 diff --git a/src/components/Sidebar.perf-polish.dom.test.ts b/src/components/Sidebar.perf-polish.dom.test.ts
-index ee5fb45..8a3e427 100644
+index ee5fb45988614714235ca091c64fb727514fce46..8a3e427a8ce6599b556f851c3510df692421ae56 100644
 --- a/src/components/Sidebar.perf-polish.dom.test.ts
 +++ b/src/components/Sidebar.perf-polish.dom.test.ts
 @@ -129,7 +129,7 @@ describe("sidebar rendering and timer polish", () => {
@@ -2966,7 +3533,7 @@ index ee5fb45..8a3e427 100644
  
    it("registers zero 30s relative-clock intervals and skips crossBotAttentionThreads when Sidebar has no pinned threads and attention panel is unpinned", async () => {
 diff --git a/src/components/Sidebar.tsx b/src/components/Sidebar.tsx
-index 09ec786..595fef2 100644
+index 09ec7866e4b74ff25fc650716d412bdae917689c..1a5fd32346dfad9eba32bf3dda3375381b58bd0f 100644
 --- a/src/components/Sidebar.tsx
 +++ b/src/components/Sidebar.tsx
 @@ -2,7 +2,7 @@ import { OrganizationIdentity } from "./OrganizationIdentity";
@@ -2978,15 +3545,6 @@ index 09ec786..595fef2 100644
  import { api, formatTime, visibleMessages, currentTaskBot, botOpensTo, openBot, openThread, type Action, type AppState, type Bot, type BotProject, type Group, type InstanceInfo, type Message } from "@/state/store";
  import { approvalModeFor } from "../../shared/approval-mode";
  import { liveActivityLabel, sidebarMessage } from "@/lib/live-activity";
-@@ -545,7 +545,7 @@ export function BotThreadList({ bot, selected, drafting, query, pendingQueued, r
-     } finally { setMarkingRead(false); }
-   };
-   return (
--    <div hidden={hidden} className="mb-2 space-y-0.5" role="group" aria-label={t("task.namedList", { name: bot.name })}
-+    <div hidden={hidden} className="relative mb-2 space-y-0.5" role="group" aria-label={t("task.namedList", { name: bot.name })}
-       onDragOver={(event) => { if (event.dataTransfer.types.includes(FOLDER_DRAG_TYPE)) event.stopPropagation(); }}
-       onDrop={(event) => { if (event.dataTransfer.types.includes(FOLDER_DRAG_TYPE)) { event.preventDefault(); event.stopPropagation(); resetFolderDrag(); } }}>
-       {!hidden && <>
 @@ -729,7 +729,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
      simpleRow && rowSurface(rowSelected),
    );
@@ -3018,62 +3576,312 @@ index 09ec786..595fef2 100644
    const cloudOwner = useCloudOwner(state.config?.cloudHome === true);
    const endHowTo = useCallback(() => endCloudHowTo(dispatch), [dispatch]);
    const showThreads = useShowThreads();
-diff --git a/src/components/SidebarSectionHeader.tsx b/src/components/SidebarSectionHeader.tsx
-index eb2b276..61ecd7b 100644
---- a/src/components/SidebarSectionHeader.tsx
-+++ b/src/components/SidebarSectionHeader.tsx
-@@ -95,7 +95,7 @@ export function SidebarSectionHeader({
-         draggable={reorderable || undefined}
-         onDragStart={reorderable ? onDragStart : undefined}
-         onDragEnd={reorderable ? onDragEnd : undefined}
--        className={cn("group/section flex h-[30px] items-center gap-1.5 rounded-[6px] px-2 pb-1.5 pt-2 hover:bg-raised/50", reorderable && "cursor-grab", dragging && "opacity-40", naming && "py-0.5", dropMark)}
-+        className={cn("group/section relative flex h-[30px] items-center gap-1.5 rounded-[6px] px-2 pb-1.5 pt-2 hover:bg-raised/50", reorderable && "cursor-grab", dragging && "opacity-40", naming && "py-0.5", dropMark)}
-       >
-         {naming ? <SectionNameField {...naming} /> : onToggle ? (
-           <button
-@@ -139,7 +139,7 @@ export function SidebarSectionHeader({
-   }
+diff --git a/src/components/SidebarFooter.tsx b/src/components/SidebarFooter.tsx
+index 63fdf4acb9b5df7c2063d1f049199ab6d8e62220..331b72f11811bcb4b290903d509800ad732b50d2 100644
+--- a/src/components/SidebarFooter.tsx
++++ b/src/components/SidebarFooter.tsx
+@@ -2,7 +2,7 @@ import { useRef } from "react";
  
+ import { cn } from "@/lib/cn";
+ import type { SidebarDensity } from "@/lib/sidebar-preferences";
+-import { useStore } from "@/state/store";
++import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+ 
+ import { AccountMoveStatus, useAccountMoveLine } from "./AccountMove";
+ import { CloudRoomCard } from "./CloudRoomCard";
+@@ -16,8 +16,12 @@ import { SidebarProfileMenu, useSimpleAccount, type ArchivedBots } from "./Sideb
+ import { UpdateIndicator } from "./UpdateIndicator";
+ 
+ export function useSimplePlace(): WorkspacePlace {
+-  const { state, dispatch } = useStore();
+-  return useWorkspacePlace({ cloudHome: state.config?.cloudHome === true, howTo: state.cloudHowTo, onMenuClosed: () => endCloudHowTo(dispatch) });
++  const dispatch = useStoreDispatch();
++  const { cloudHome, howTo } = useStoreSelector(
++    (state) => ({ cloudHome: state.config?.cloudHome === true, howTo: state.cloudHowTo }),
++    sameFields,
++  );
++  return useWorkspacePlace({ cloudHome, howTo, onMenuClosed: () => endCloudHowTo(dispatch) });
+ }
+ 
+ export function SidebarPlaceStatus({ place, className }: { place: WorkspacePlace; className?: string }) {
+@@ -27,10 +31,10 @@ export function SidebarPlaceStatus({ place, className }: { place: WorkspacePlace
+ }
+ 
+ function SimpleSidebarFooter({ owner, archived }: { owner: string | null; archived?: ArchivedBots }) {
+-  const { state } = useStore();
++  const cloudHome = useStoreSelector((state) => state.config?.cloudHome === true);
+   const place = useSimplePlace();
+   const account = useSimpleAccount(place, owner, archived);
+-  const move = useAccountMoveLine(state.config?.cloudHome === true);
++  const move = useAccountMoveLine(cloudHome);
+   const footer = useRef<HTMLDivElement>(null);
+   // The move's words open the account menu just below them, where the move's row is.
+   const openAccount = () => footer.current?.querySelector("[data-sidebar-account]")?.closest("button")?.click();
+@@ -58,7 +62,7 @@ export function SidebarFooter({ density, simple = false, owner = null, archived,
+   toolsCollapsed: boolean;
+   onToggleTools?: () => void;
+ }) {
+-  const { dispatch } = useStore();
++  const dispatch = useStoreDispatch();
+   if (simple) return <SimpleSidebarFooter owner={owner} archived={archived} />;
    return (
--    <div className={cn("flex items-center gap-1 rounded-md px-2 pb-1", dropMark)} data-section={name} data-section-drop={dropInto ? "" : undefined} tabIndex={onContextMenu ? -1 : undefined} onContextMenu={naming ? undefined : onContextMenu}>
-+    <div className={cn("relative flex items-center gap-1 rounded-md px-2 pb-1", dropMark)} data-section={name} data-section-drop={dropInto ? "" : undefined} tabIndex={onContextMenu ? -1 : undefined} onContextMenu={naming ? undefined : onContextMenu}>
-       {naming ? <SectionNameField {...naming} /> : onToggle ? (
-         <button
-           type="button"
+     <div className={cn("pb-3 pt-2", density === "icons" ? "flex flex-col items-center gap-1 px-2" : "px-3")}>
+diff --git a/src/components/SidebarFooterNav.tsx b/src/components/SidebarFooterNav.tsx
+index 7c3046b4708fed5b7feefe46ad08c01bec6c32ed..6936fbde919dcf5a57dafd0a47f9a26b00e9e18d 100644
+--- a/src/components/SidebarFooterNav.tsx
++++ b/src/components/SidebarFooterNav.tsx
+@@ -1,5 +1,5 @@
+ import { AppWindow, FolderOpen, FolderTree, Globe, Puzzle, Rocket, UsersRound, Zap } from "lucide-react";
+-import { useMemo, type ReactNode } from "react";
++import type { ReactNode } from "react";
+ 
+ import { useAppTriggers } from "@/lib/app-triggers";
+ import { automationsFrom, hasUnseenProblemRun } from "@/lib/automations";
+@@ -9,7 +9,7 @@ import { t } from "@/lib/i18n";
+ import { useAdvancedMode } from "@/lib/interface-mode";
+ import { useWebPanels } from "@/lib/web-panel-preferences";
+ import { useSidebarToolsLayout, type SidebarDensity } from "@/lib/sidebar-preferences";
+-import { useStore } from "@/state/store";
++import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+ 
+ import { SidebarSectionHeader } from "./SidebarSectionHeader";
+ import { UpdateIndicator } from "./UpdateIndicator";
+@@ -65,7 +65,8 @@ function NavRow({
+ }
+ 
+ export function SidebarAppsButton() {
+-  const { state, dispatch } = useStore();
++  const dispatch = useStoreDispatch();
++  const pluginsOpen = useStoreSelector((state) => state.pluginsOpen);
+   const label = t("sidebar.nav.apps");
+   return (
+     <button
+@@ -75,10 +76,10 @@ export function SidebarAppsButton() {
+       onClick={() => dispatch({ type: "togglePlugins", open: true })}
+       aria-label={label}
+       title={label}
+-      aria-pressed={state.pluginsOpen}
++      aria-pressed={pluginsOpen}
+       className={cn(
+         "flex size-9 shrink-0 items-center justify-center rounded-xl transition-colors",
+-        state.pluginsOpen ? "bg-raised text-accent" : "text-ink-secondary hover:bg-raised/50 hover:text-ink",
++        pluginsOpen ? "bg-raised text-accent" : "text-ink-secondary hover:bg-raised/50 hover:text-ink",
+       )}
+     >
+       <Puzzle size={16} />
+@@ -88,12 +89,15 @@ export function SidebarAppsButton() {
+ 
+ /** An unseen failed run of an automation the Automations page lists (the same list, so opening it clears the dot), or an app trigger in trouble. */
+ export function useAutomationsNeedYou(): boolean {
+-  const { state } = useStore();
+   const appTriggers = useAppTriggers();
+   const routinesOnly = typeof window !== "undefined" && window.ogb?.remoteClient?.active === true;
+-  const unseenProblem = useMemo(() => hasUnseenProblemRun(automationsFrom({
+-    routines: state.routines, webhooks: routinesOnly ? [] : state.webhooks, appTriggers: appTriggers.triggers, runs: state.routineRuns, bots: state.bots,
+-  })), [state.routines, state.webhooks, appTriggers.triggers, state.routineRuns, state.bots, routinesOnly]);
++  const unseenProblem = useStoreSelector((state) => hasUnseenProblemRun(automationsFrom({
++    routines: state.routines,
++    webhooks: routinesOnly ? [] : state.webhooks,
++    appTriggers: appTriggers.triggers,
++    runs: state.routineRuns,
++    bots: state.bots,
++  })));
+   return unseenProblem || appTriggers.triggers.some((trigger) => trigger.enabled && trigger.problem);
+ }
+ 
+@@ -117,7 +121,16 @@ export function SidebarFooterNav({
+   collapsed?: boolean;
+   onToggleCollapsed?: () => void;
+ }) {
+-  const { state, dispatch } = useStore();
++  const dispatch = useStoreDispatch();
++  const { activeView, webPanelId, pluginsOpen, hasTeam } = useStoreSelector(
++    (state) => ({
++      activeView: state.activeView,
++      webPanelId: state.webPanelId,
++      pluginsOpen: state.pluginsOpen,
++      hasTeam: Boolean(state.config?.team),
++    }),
++    sameFields,
++  );
+   const advanced = useAdvancedMode();
+   const webPanels = useWebPanels();
+   const iconsOnly = density === "icons";
+@@ -132,7 +145,7 @@ export function SidebarFooterNav({
+     label={t("sidebar.nav.automations")}
+     tourId="nav-automations"
+     iconsOnly={iconsOnly || toolbar}
+-    active={state.activeView === "routines"}
++    active={activeView === "routines"}
+     attention={automationsNeedYou}
+     icon={(active) => <Zap size={iconSize} className={tone(active)} />}
+     onClick={() => dispatch({ type: "showRoutines", view: "list" })}
+@@ -142,7 +155,7 @@ export function SidebarFooterNav({
+     label={t("sidebar.nav.files")}
+     iconsOnly={iconsOnly}
+     rail={rail}
+-    active={state.activeView === "files"}
++    active={activeView === "files"}
+     icon={(active) => <FolderOpen size={iconSize} className={tone(active)} />}
+     onClick={() => dispatch({ type: "showFiles" })}
+   />;
+@@ -153,7 +166,7 @@ export function SidebarFooterNav({
+     tourId="nav-apps"
+     iconsOnly={iconsOnly}
+     rail={rail}
+-    active={state.pluginsOpen}
++    active={pluginsOpen}
+     icon={(active) => <Puzzle size={iconSize} className={tone(active)} />}
+     onClick={() => dispatch({ type: "togglePlugins", open: true })}
+   />;
+@@ -169,7 +182,7 @@ export function SidebarFooterNav({
+           label={t("sidebar.nav.teamMap")}
+           tourId="team-tools"
+           iconsOnly={iconsOnly || toolbar}
+-          active={state.activeView === "team-map"}
++          active={activeView === "team-map"}
+           icon={(active) => <UsersRound size={iconSize} className={tone(active)} />}
+           onClick={() => dispatch({ type: "showTeamMap" })}
+         />
+@@ -179,16 +192,16 @@ export function SidebarFooterNav({
+         id="published-apps"
+         label={t("sidebar.nav.publishedApps")}
+         iconsOnly={iconsOnly || toolbar}
+-        active={state.activeView === "published-apps"}
++        active={activeView === "published-apps"}
+         icon={(active) => <Rocket size={iconSize} className={tone(active)} />}
+         onClick={() => dispatch({ type: "showPublishedApps" })}
+       />
+-      {state.config?.team && (
++      {hasTeam && (
+         <NavRow
+           id="team-files"
+           label={t("sidebar.nav.teamFiles")}
+           iconsOnly={iconsOnly || toolbar}
+-          active={state.activeView === "team-files"}
++          active={activeView === "team-files"}
+           icon={(active) => <FolderTree size={iconSize} className={tone(active)} />}
+           onClick={() => dispatch({ type: "showTeamFiles" })}
+         />
+@@ -199,7 +212,7 @@ export function SidebarFooterNav({
+           id={`web-panel-${panel.id}`}
+           label={panel.name}
+           iconsOnly={iconsOnly || toolbar}
+-          active={state.activeView === "web-panel" && state.webPanelId === panel.id}
++          active={activeView === "web-panel" && webPanelId === panel.id}
+           icon={(active) => (panel.page ? <AppWindow size={iconSize} className={tone(active)} /> : <Globe size={iconSize} className={tone(active)} />)}
+           onClick={() => dispatch({ type: "showWebPanel", id: panel.id })}
+         />
+diff --git a/src/components/SidebarInboxRow.tsx b/src/components/SidebarInboxRow.tsx
+index b88d893aed3204afb9dcb6e3a95d183be5edd11a..49ddac328c0e2b2463775f7cbc7bed25dd7aecf7 100644
+--- a/src/components/SidebarInboxRow.tsx
++++ b/src/components/SidebarInboxRow.tsx
+@@ -4,7 +4,7 @@ import { Inbox } from "lucide-react";
+ import { cn } from "@/lib/cn";
+ import { t } from "@/lib/i18n";
+ import { closeInbox, openInbox, useInboxPanel, useInboxSupport, useInboxView } from "@/state/inbox";
+-import { useStore } from "@/state/store";
++import { useStoreSelector } from "@/state/store-select";
+ import { useTeamPeople } from "@/state/team-people";
+ import { inboxFixes, waitingCount } from "./inbox/inbox-view";
+ import { inboxAttentionEntries, unreadConversations } from "./inbox/InboxActive";
+@@ -18,11 +18,13 @@ export function SidebarInboxRow({ icons, large, running, onOpened }: {
+ }) {
+   const support = useInboxSupport();
+   const view = useInboxView();
+-  const { state } = useStore();
++  const unreadAttention = useStoreSelector((state) => (
++    support === "no" ? 0 : unreadConversations(inboxAttentionEntries(state, view), view)
++  ));
+   const team = useTeamPeople();
+   const { open } = useInboxPanel();
+   if (support === "no") return null;
+-  const count = waitingCount(view) + inboxFixes(team?.needsYou, view).length + unreadConversations(inboxAttentionEntries(state, view), view);
++  const count = waitingCount(view) + inboxFixes(team?.needsYou, view).length + unreadAttention;
+   const shown = count > 9 ? "9+" : String(count);
+   const label = count > 0 ? t("inbox.row.count", { count }) : t("inbox.panel.title");
+   const toggle = () => {
+diff --git a/src/components/SidebarPeople.tsx b/src/components/SidebarPeople.tsx
+index e5f419e3b8b03f9f64389dc6f457b219cb416490..d32cbe4a1c14b8472884530600825616d8d5786c 100644
+--- a/src/components/SidebarPeople.tsx
++++ b/src/components/SidebarPeople.tsx
+@@ -10,7 +10,9 @@ import { cn } from "@/lib/cn";
+ import { leadComposerDraft } from "@/lib/drafts";
+ import { t } from "@/lib/i18n";
+ import { useShowThreads } from "@/lib/thread-preferences";
+-import { openBot, openThread, useStore, type AppState, type Bot } from "@/state/store";
++import { openBot, openThread, type AppState, type Bot } from "@/state/store";
++import { useStoreRef } from "@/state/store-ref";
++import { sameFields, useStoreSelector } from "@/state/store-select";
+ import { openInbox } from "@/state/inbox";
+ import { retryTeamPeople, useTeamPeople, useTeamPeopleStatus, type TeamPerson } from "@/state/team-people";
+ import { PersonFace } from "./TeamOwner";
+@@ -63,34 +65,42 @@ function PeopleStatusLine({ compact }: { compact: boolean }) {
+ /** `onOpened`: a row was chosen (the phone's full-screen list closes then). */
+ export function SidebarPeople({ compact, onOpened }: { compact: boolean; onOpened?: () => void }) {
+   const team = useTeamPeople();
+-  const { state, dispatch } = useStore();
++  const storeRef = useStoreRef();
+   const showThreads = useShowThreads();
+-  if (!team) return state.config?.team ? <PeopleStatusLine compact={compact} /> : null;
+-  const invite = team.admin ? teamPeoplePage(state.config?.team) : null;
++  const meEmail = team?.me?.email;
++  const { hasTeam, invite, waiting } = useStoreSelector((state) => {
++    const inbox = team ? inboxBotOf(state.bots, meEmail) : undefined;
++    return {
++      hasTeam: Boolean(state.config?.team),
++      invite: team?.admin ? teamPeoplePage(state.config?.team) : null,
++      waiting: inbox ? openAsksOf(inbox) : 0,
++    };
++  }, sameFields);
++  if (!team) return hasTeam ? <PeopleStatusLine compact={compact} /> : null;
+   if (team.people.length < 2 && !invite) return null;
+   const me = team.me;
+   const presence = team.presence === true;
+   const people = peopleInOrder(team.people);
+-  const inbox = inboxBotOf(state.bots, me?.email);
+-  const inboxThread = inbox?.tasks?.find((task) => task.inbox)?.threadId;
+-  const waiting = inbox ? openAsksOf(inbox) : 0;
+   const open = (person: TeamPerson) => {
+     openPerson(person);
+     onOpened?.();
+   };
+   const openPerson = (person: TeamPerson) => {
++    const current = storeRef.state();
++    const inbox = inboxBotOf(current.bots, me?.email);
++    const inboxThread = inbox?.tasks?.find((task) => task.inbox)?.threadId;
+     if (person.you) {
+-      if (inbox) openBot(dispatch, inbox, showThreads);
++      if (inbox) openBot(storeRef.dispatch, inbox, showThreads);
+       if (inboxThread) openInbox();
+       return;
+     }
+     const tag = `@${person.name} `;
+-    const draft = openComposer(state);
++    const draft = openComposer(current);
+     if (draft) leadComposerDraft(draft, tag);
+     else if (inbox && inboxThread) {
+       leadComposerDraft(`bot:${inbox.id}:${inboxThread}`, tag);
+-      openThread(dispatch, { botId: inbox.id, threadId: inboxThread }, state, showThreads);
+-    } else if (inbox) openBot(dispatch, inbox, showThreads);
++      openThread(storeRef.dispatch, { botId: inbox.id, threadId: inboxThread }, current, showThreads);
++    } else if (inbox) openBot(storeRef.dispatch, inbox, showThreads);
+     focusComposer();
+   };
+   const face = compact ? 22 : 26;
 diff --git a/src/components/SidebarThreadRow.tsx b/src/components/SidebarThreadRow.tsx
-index 5cf7fab..41acbc4 100644
+index 5cf7fab9297d2737aecee95dd285ca97124a0089..f8250d93b9345a25e824c06c32734b70f3e2c670 100644
 --- a/src/components/SidebarThreadRow.tsx
 +++ b/src/components/SidebarThreadRow.tsx
-@@ -5,6 +5,8 @@ import type { Action, AppState, BotProject, Task } from "@/state/store";
+@@ -5,6 +5,7 @@ import type { Action, AppState, BotProject, Task } from "@/state/store";
  import { api } from "@/state/store";
  import type { RoutineRun } from "@/lib/routines";
  import { cn } from "@/lib/cn";
-+import { scrollParent } from "@/lib/scroll-within";
 +import { subscribeActivity, subscribePolling } from "@/lib/runtime-scheduler";
  import { MENU_SHEET } from "./menu-recipe";
  import { useHeldMenuMotion } from "./MenuMotion";
  import { intlLocale, t } from "@/lib/i18n";
-@@ -187,14 +189,26 @@ export function useRevealedThreadRow(reveal: AppState["revealThread"], currentTh
-   useEffect(() => {
-     if (!reveal || reveal.threadId !== currentThreadId) return;
-     const row = document.querySelector<HTMLElement>(`[data-sidebar-thread-row="${CSS.escape(reveal.threadId)}"]`);
--    row?.scrollIntoView({ block: "nearest" });
-+    if (!row) return;
-+    const scroller = scrollParent(row);
-+    if (scroller) {
-+      const rowRect = row.getBoundingClientRect();
-+      const scrollerRect = scroller.getBoundingClientRect();
-+      if (rowRect.top < scrollerRect.top) {
-+        scroller.scrollTop = Math.max(0, scroller.scrollTop + rowRect.top - scrollerRect.top);
-+      } else if (rowRect.bottom > scrollerRect.bottom) {
-+        scroller.scrollTop = Math.min(scroller.scrollHeight - scroller.clientHeight, scroller.scrollTop + rowRect.bottom - scrollerRect.bottom);
-+      }
-+      return;
-+    }
-+    row.scrollIntoView({ block: "nearest" });
-   }, [reveal, currentThreadId]);
- }
- 
+@@ -194,7 +195,7 @@ export function useRevealedThreadRow(reveal: AppState["revealThread"], currentTh
  type RelativeClock = {
    win: Window & typeof globalThis;
    doc: Document;
@@ -3082,7 +3890,7 @@ index 5cf7fab..41acbc4 100644
    sync: () => void;
    listeners: Set<(now: number) => void>;
  };
-@@ -214,16 +228,27 @@ export function useRelativeNow(): number {
+@@ -214,16 +215,27 @@ export function useRelativeNow(): number {
          const next = Date.now();
          for (const notify of listeners) notify(next);
        };
@@ -3115,7 +3923,7 @@ index 5cf7fab..41acbc4 100644
        }
      };
 diff --git a/src/components/SidebarTiles.tsx b/src/components/SidebarTiles.tsx
-index fd98a45..f293b53 100644
+index fd98a450d84ac85dcb8baef90865f1e67c9303b0..f293b5354b309a257dee54f3784e5b3c3b1eccdd 100644
 --- a/src/components/SidebarTiles.tsx
 +++ b/src/components/SidebarTiles.tsx
 @@ -31,7 +31,7 @@ export const SidebarBotTile = memo(function SidebarBotTile({ primary = false, dr
@@ -3138,7 +3946,7 @@ index fd98a45..f293b53 100644
            <span data-testid="chief-badge" className={cn("absolute -bottom-px -right-px flex size-4 items-center justify-center rounded-full bg-[#E8993A] text-white", RING)}>
 diff --git a/src/components/SplitTabWorkspace.dom.test.ts b/src/components/SplitTabWorkspace.dom.test.ts
 new file mode 100644
-index 0000000..333dad6
+index 0000000000000000000000000000000000000000..333dad658ef986e2c661ba0565963fe6f1c2986b
 --- /dev/null
 +++ b/src/components/SplitTabWorkspace.dom.test.ts
 @@ -0,0 +1,235 @@
@@ -3379,10 +4187,10 @@ index 0000000..333dad6
 +});
 diff --git a/src/components/SplitTabWorkspace.tsx b/src/components/SplitTabWorkspace.tsx
 new file mode 100644
-index 0000000..19a1608
+index 0000000000000000000000000000000000000000..128b71a534b6608bf1a4d0a195ae5fc446826d53
 --- /dev/null
 +++ b/src/components/SplitTabWorkspace.tsx
-@@ -0,0 +1,605 @@
+@@ -0,0 +1,613 @@
 +import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 +import { ArrowLeftRight, FileCode2, Loader2, Monitor, Square, X } from "lucide-react";
 +import { cn } from "@/lib/cn";
@@ -3502,6 +4310,14 @@ index 0000000..19a1608
 +  );
 +  const canWrite = controlBot?.yourAccess !== "view";
 +  const showRoomPins = Boolean(controlGroup && !isRoomHomeThread(tabGroupThreadId));
++  const botPins = useMemo(
++    () => (controlBot ? pinnedPreview(messages, controlBot.pinnedMessageId, controlBot.name) : null),
++    [controlBot, messages],
++  );
++  const roomPins = useMemo(
++    () => (showRoomPins && controlGroup ? pinnedPreview(controlGroup.messages, controlGroup.pinnedMessageId, t("room.aBot"), false) : null),
++    [showRoomPins, controlGroup],
++  );
 +
 +  return (
 +    <div
@@ -3559,17 +4375,17 @@ index 0000000..19a1608
 +          {controlBot && !phone && (!advanced || !canWrite) && (
 +            <ModelPicker key={controlBot.threadId} bot={controlBot} threadId={controlBot.threadId} folded />
 +          )}
-+          {controlBot && (
++          {controlBot && botPins && (
 +            <PinnedMessagesMenu
-+              pins={pinnedPreview(messages, controlBot.pinnedMessageId, controlBot.name)}
++              pins={botPins}
 +              triggerClassName="flex size-7 items-center justify-center rounded-full text-ink-tertiary hover:bg-ink/[0.06] hover:text-ink touch:size-9"
 +              onJump={(messageId) => dispatch({ type: "focusMessage", threadId: controlBot.threadId, messageId })}
 +              onUnpin={remoteClient ? undefined : () => dispatch({ type: "updateTask", botId: controlBot.id, threadId: controlBot.threadId, patch: { pinnedMessageId: "" } })}
 +            />
 +          )}
-+          {showRoomPins && controlGroup && (
++          {showRoomPins && controlGroup && roomPins && (
 +            <PinnedMessagesMenu
-+              pins={pinnedPreview(controlGroup.messages, controlGroup.pinnedMessageId, t("room.aBot"), false)}
++              pins={roomPins}
 +              triggerClassName="flex size-7 items-center justify-center rounded-full text-ink-tertiary hover:bg-ink/[0.06] hover:text-ink touch:size-9"
 +              onJump={(messageId) => dispatch({ type: "focusMessage", threadId: controlGroup.threadId, messageId })}
 +              onUnpin={remoteClient ? undefined : () => dispatch({ type: "patchGroup", groupId: controlGroup.id, patch: { pinnedMessageId: "" } })}
@@ -3988,8 +4804,180 @@ index 0000000..19a1608
 +    </main>
 +  );
 +}
+diff --git a/src/components/TaskPicker.tsx b/src/components/TaskPicker.tsx
+index caa49bbf3a96917dcc3a50759a704c146bd57f49..4add42af30644c32620fcfc62e33c2534fc85004 100644
+--- a/src/components/TaskPicker.tsx
++++ b/src/components/TaskPicker.tsx
+@@ -1,6 +1,8 @@
+ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+ import { Activity, Check, ChevronDown, FolderInput, Pin, PinOff, Search, SquarePen, Trash2 } from "lucide-react";
+-import { useStore, type Bot, type BotProject, type Group, type Task } from "@/state/store";
++import type { Bot, BotProject, Group, Task } from "@/state/store";
++import { useStoreRef } from "@/state/store-ref";
++import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
+ import { cn } from "@/lib/cn";
+ import { MENU_ITEM_SEPARATOR, MENU_SHEET } from "./menu-recipe";
+ import { roomThreadsWorkingElsewhere } from "@/lib/room-threads";
+@@ -14,9 +16,43 @@ import { imeComposing } from "@/lib/send-key";
+ import { FolderIcon, NewThreadButton } from "./BotProjects";
+ import { useShowThreads } from "@/lib/thread-preferences";
+ import { attentionJump, attentionOwnerName, AttentionThreadRows, crossBotAttentionThreads, threadsWhenTreeHidden, type AttentionThread } from "./SidebarBotActivity";
++import { sameAttentionThreads } from "./inbox/InboxActive";
+ import { formatUpdatedAt, orderedThreadList, threadByline, threadRecency, threadUpdatedLabel, useRelativeNow } from "./SidebarThreadRow";
+ import { Select } from "./Select";
+ 
++const EMPTY_ATTENTION: AttentionThread[] = [];
++const EMPTY_BOT_ACTIVITY: Array<Task & { queued: boolean }> = [];
++
++function sameBotActivityTasks(
++  a: readonly (Task & { queued: boolean })[],
++  b: readonly (Task & { queued: boolean })[],
++): boolean {
++  if (a === b) return true;
++  if (a.length !== b.length) return false;
++  for (let i = 0; i < a.length; i += 1) {
++    const x = a[i]!;
++    const y = b[i]!;
++    if (
++      x.threadId !== y.threadId ||
++      x.title !== y.title ||
++      x.activity !== y.activity ||
++      x.waitingForTeammates !== y.waitingForTeammates ||
++      x.busy !== y.busy ||
++      x.queued !== y.queued ||
++      x.unread !== y.unread ||
++      x.pinned !== y.pinned
++    ) return false;
++  }
++  return true;
++}
++
++function useCrossBotAttention(botId: string | undefined, active: boolean): AttentionThread[] {
++  return useStoreSelector(
++    (state) => (active && botId ? crossBotAttentionThreads(state.bots, state.pendingQueued, botId, state.groups) : EMPTY_ATTENTION),
++    sameAttentionThreads,
++  );
++}
++
+ export const TASK_PICKER_DISMISS_MS = 500;
+ 
+ 
+@@ -86,7 +122,7 @@ function ConversationTaskPicker({
+   onDelete,
+   onMove,
+   onPin,
+-  attention,
++  attentionBotId,
+   onAttentionJump,
+   workingElsewhere = 0,
+ }: {
+@@ -101,11 +137,12 @@ function ConversationTaskPicker({
+   onDelete: (threadId: string) => void;
+   onMove?: (threadId: string, projectId: string | null) => void;
+   onPin?: (threadId: string, pinned: boolean) => void;
+-  attention?: AttentionThread[];
++  attentionBotId?: string;
+   onAttentionJump?: (entry: AttentionThread) => void;
+ }) {
+   const [open, setOpen] = useState(false);
+   const motion = useMenuMotion(open);
++  const attention = useCrossBotAttention(attentionBotId, open || motion.shown);
+   const [renaming, setRenaming] = useState<string | null>(null);
+   const [draft, setDraft] = useState("");
+   const [query, setQuery] = useState("");
+@@ -210,13 +247,17 @@ function ConversationTaskPicker({
+           detail: usageDetail(u),
+         })
+       : t("task.switch");
+-  const grouped = bot ? groupThreadTasks(tasks, bot.projects ?? [], query) : null;
+-  const visible = grouped ? grouped.flatMap((group) => group.tasks) : filterTasks(tasks, query);
++  const grouped = motion.shown && bot ? groupThreadTasks(tasks, bot.projects ?? [], query) : null;
++  const visible = motion.shown ? (grouped ? grouped.flatMap((group) => group.tasks) : filterTasks(tasks, query)) : [];
+   const attentionNeedle = query.trim().toLowerCase();
+-  const attentionRows = (attention ?? []).filter((entry) =>
+-    !attentionNeedle || entry.task.title.toLowerCase().includes(attentionNeedle) || attentionOwnerName(entry).toLowerCase().includes(attentionNeedle));
++  const attentionRows = motion.shown
++    ? attention.filter((entry) =>
++        !attentionNeedle || entry.task.title.toLowerCase().includes(attentionNeedle) || attentionOwnerName(entry).toLowerCase().includes(attentionNeedle))
++    : EMPTY_ATTENTION;
+   const looking = query.trim();
+-  const results = [...attentionRows.map((entry) => ({ kind: "attention" as const, entry })), ...visible.map((task) => ({ kind: "task" as const, task }))];
++  const results = motion.shown
++    ? [...attentionRows.map((entry) => ({ kind: "attention" as const, entry })), ...visible.map((task) => ({ kind: "task" as const, task }))]
++    : [];
+ 
+   return (
+     <div className="relative" ref={ref}>
+@@ -423,10 +464,13 @@ function ConversationTaskPicker({
+ }
+ 
+ export function BotActivityPicker({ bot }: { bot: Bot }) {
+-  const { state, dispatch } = useStore();
++  const dispatch = useStoreDispatch();
+   const showThreads = useShowThreads();
++  const activity = useStoreSelector(
++    (state) => (showThreads ? EMPTY_BOT_ACTIVITY : threadsWhenTreeHidden(bot, state.pendingQueued).filter((task) => task.threadId !== bot.threadId)),
++    sameBotActivityTasks,
++  );
+   if (showThreads) return null;
+-  const activity = threadsWhenTreeHidden(bot, state.pendingQueued).filter((task) => task.threadId !== bot.threadId);
+   if (!activity.length) return null;
+   return (
+     <div className="flex shrink-0 items-center gap-2 px-5 py-2" data-background-activity>
+@@ -446,29 +490,34 @@ export function BotActivityPicker({ bot }: { bot: Bot }) {
+ }
+ 
+ export function TaskPicker({ bot }: { bot: Bot }) {
+-  const { state, dispatch } = useStore();
++  const dispatch = useStoreDispatch();
++  const storeRef = useStoreRef();
+   const showThreads = useShowThreads();
++  const tasks = useMemo(
++    () => orderedThreadList((bot.tasks ?? []).filter((task) => !task.routineRunId)),
++    [bot.tasks],
++  );
+   if (!showThreads) return null;
+   return (
+     <ConversationTaskPicker
+       threadId={bot.threadId}
+-      tasks={orderedThreadList((bot.tasks ?? []).filter((task) => !task.routineRunId))}
++      tasks={tasks}
+       busy={false}
+       bot={bot}
+-      attention={crossBotAttentionThreads(state.bots, state.pendingQueued, bot.id, state.groups)}
++      attentionBotId={bot.id}
+       onNew={() => dispatch({ type: "newTask", botId: bot.id })}
+       onSwitch={(threadId) => dispatch({ type: "switchTask", botId: bot.id, threadId })}
+       onRename={(threadId, title) => dispatch({ type: "renameTask", botId: bot.id, threadId, title })}
+       onDelete={(threadId) => dispatch({ type: "deleteTask", botId: bot.id, threadId })}
+       onMove={(threadId, projectId) => dispatch({ type: "updateTask", botId: bot.id, threadId, patch: { projectId } })}
+       onPin={(threadId, pinned) => dispatch({ type: "updateTask", botId: bot.id, threadId, patch: { pinned } })}
+-      onAttentionJump={(entry) => attentionJump(dispatch, entry, state)}
++      onAttentionJump={(entry) => attentionJump(dispatch, entry, storeRef.state())}
+     />
+   );
+ }
+ 
+ export function GroupTaskPicker({ group }: { group: Group }) {
+-  const { dispatch } = useStore();
++  const dispatch = useStoreDispatch();
+   const tasks = useMemo(() => {
+     return (group.tasks ?? []).map((task) => ({
+       ...task,
+diff --git a/src/components/TaskPicker.visibility.test.ts b/src/components/TaskPicker.visibility.test.ts
+index 916c1270ad6dd47143533565e75be7365814428f..ca6bbf7d9bd4f72871b6f37ae5006babe981401d 100644
+--- a/src/components/TaskPicker.visibility.test.ts
++++ b/src/components/TaskPicker.visibility.test.ts
+@@ -14,6 +14,7 @@ vi.mock("@/state/store", async (importOriginal) => ({
+   ...await importOriginal<typeof import("@/state/store")>(),
+   useStore: () => ({ state: { bots: fixture.bots, pendingQueued: fixture.queued }, dispatch: fixture.dispatch }),
+ }));
++vi.mock("@/state/store-select", async (importOriginal) => (await import("@/testing/plain-store-select")).plainStoreSelect(await importOriginal()));
+ 
+ const { TaskPicker, BotActivityPicker, GroupTaskPicker } = await import("./TaskPicker");
+ const bot: Bot = {
 diff --git a/src/components/ThreadRefs.tsx b/src/components/ThreadRefs.tsx
-index 426c862..fd7fa86 100644
+index 426c8624cf16fe61b2246ee4598ef968a33041b9..fd7fa86f614518861a736e292cfd98da090b9d93 100644
 --- a/src/components/ThreadRefs.tsx
 +++ b/src/components/ThreadRefs.tsx
 @@ -1,7 +1,8 @@
@@ -4034,7 +5022,7 @@ index 426c862..fd7fa86 100644
  }
  
 diff --git a/src/components/WindowFrameBar.tsx b/src/components/WindowFrameBar.tsx
-index 6106438..a0c5889 100644
+index 6106438a6fb0c4927083afa6f0717d063eb0059c..a0c5889cad2a7d18fbd20dc9bbf17acedd277051 100644
 --- a/src/components/WindowFrameBar.tsx
 +++ b/src/components/WindowFrameBar.tsx
 @@ -4,7 +4,7 @@ import { useEffect } from "react";
@@ -4056,7 +5044,7 @@ index 6106438..a0c5889 100644
    useEffect(() => { if (frameable) sayFrameDrawn(framed); }, [frameable, framed]);
    if (!framed) return null;
 diff --git a/src/components/WorkingIndicator.tsx b/src/components/WorkingIndicator.tsx
-index 44c4a4e..de04251 100644
+index 44c4a4edb93c2dddc87d4e0e2313ac6b00d2eb1e..de04251a1f5ecfda4f56d0569cd3be1282a0f1c4 100644
 --- a/src/components/WorkingIndicator.tsx
 +++ b/src/components/WorkingIndicator.tsx
 @@ -2,6 +2,7 @@
@@ -4077,8 +5065,34 @@ index 44c4a4e..de04251 100644
    }, [since]);
    return <span ref={node} className={cn("tabular-nums", className)} />;
  }
+diff --git a/src/components/cloud-welcome/WelcomeKeeper.tsx b/src/components/cloud-welcome/WelcomeKeeper.tsx
+index 711d1d8d10204f8bb601cdd247c983869626091e..1282398f7cfe32675740cb586771c5cd43fe2f29 100644
+--- a/src/components/cloud-welcome/WelcomeKeeper.tsx
++++ b/src/components/cloud-welcome/WelcomeKeeper.tsx
+@@ -2,14 +2,17 @@ import { useEffect } from "react";
+ import { CLOUD_WELCOME_DONE } from "@/lib/cloud-setup";
+ import { forgetWelcomeDoneHere, saveWelcomeHints, useCloudWelcome } from "@/lib/cloud-welcome";
+ import { hintSeen, type WelcomeViewer } from "@/lib/onboarding";
+-import { useStore } from "@/state/store";
++import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+ 
+ /** Outlives the welcome: an end of it that this device kept, because the Cloud could not save it then, reaches the Cloud's record. */
+ export function WelcomeKeeper({ viewer }: { viewer: WelcomeViewer | null }) {
+-  const { state, dispatch } = useStore();
++  const dispatch = useStoreDispatch();
++  const { connected, saved } = useStoreSelector(
++    (state) => ({ connected: state.connected, saved: state.config?.onboarding }),
++    sameFields,
++  );
+   const welcome = useCloudWelcome();
+-  const saved = state.config?.onboarding;
+-  const resend = Boolean(welcome.doneHere && viewer?.cloudHome && viewer.canSave && state.connected && saved);
++  const resend = Boolean(welcome.doneHere && viewer?.cloudHome && viewer.canSave && connected && saved);
+   useEffect(() => {
+     if (!resend || !saved) return;
+     if (hintSeen(saved, CLOUD_WELCOME_DONE)) forgetWelcomeDoneHere();
 diff --git a/src/components/inbox/InboxActive.tsx b/src/components/inbox/InboxActive.tsx
-index 39d8c69..afe9851 100644
+index 39d8c6956a7897a4e5862a1e9d3d9a260c349938..afe9851f0b2ca0c8d23e558cdfde17021b886c49 100644
 --- a/src/components/inbox/InboxActive.tsx
 +++ b/src/components/inbox/InboxActive.tsx
 @@ -3,10 +3,9 @@
@@ -4169,7 +5183,7 @@ index 39d8c69..afe9851 100644
    return (
      <>
 diff --git a/src/components/inbox/InboxPanel.dom.test.ts b/src/components/inbox/InboxPanel.dom.test.ts
-index bf2df1b..90d6db0 100644
+index bf2df1bc1811169c98c61b2712b87c047abb7f26..90d6db052481830b58fd45cde64a7774f2cad54f 100644
 --- a/src/components/inbox/InboxPanel.dom.test.ts
 +++ b/src/components/inbox/InboxPanel.dom.test.ts
 @@ -118,6 +118,25 @@ describe("the inbox panel", () => {
@@ -4199,7 +5213,7 @@ index bf2df1b..90d6db0 100644
      shown(inboxView([approvalRow, { ...reportRow, tab: "done" }]));
      openInbox();
 diff --git a/src/components/inbox/InboxPanel.tsx b/src/components/inbox/InboxPanel.tsx
-index 7490221..42b52c7 100644
+index 749022140e4137225ee601ed7d68ff2e3a2b3c7b..f596424d5304b3c86a167295c55e329a7269ca59 100644
 --- a/src/components/inbox/InboxPanel.tsx
 +++ b/src/components/inbox/InboxPanel.tsx
 @@ -5,12 +5,12 @@ import type { InboxRow } from "../../../shared/inbox";
@@ -4254,32 +5268,8 @@ index 7490221..42b52c7 100644
    const body = (
      <>
        <div className="flex h-[50px] shrink-0 items-start gap-2.5 px-[13px] pt-[13px]">
-@@ -107,12 +114,12 @@ export const InboxPanel = memo(function InboxPanel() {
-           <X size={16} aria-hidden="true" />
-         </button>
-       </div>
--      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-+      <div className="relative flex min-h-0 flex-1 flex-col overflow-clip">
-         {reading && view ? (
-           <InboxReading view={view} row={reading} now={now} position={at >= 0 ? { index: at, count: rows.length } : null} onStep={step} />
-         ) : (
-           <>
--            <div className="min-h-0 flex-1 overflow-y-auto">
-+            <div className="relative min-h-0 flex-1 overflow-y-auto">
-               {/* The conversations each bot and room pinned, at the top of the list. */}
-               {!query.trim() && <PinnedThreads rows={pinnedRows} now={now} current={openThread} onOpen={jump} onUnpin={(row) => dispatch(attentionUnpinAction(row))} />}
-               {listed.length > 0 && <label className="mx-[13px] my-2.5 flex h-8 items-center gap-2 rounded-lg bg-ink/[0.045] px-2.5 ring-[0.5px] ring-ink/[0.12] focus-within:ring-ink/30">
-@@ -166,7 +173,7 @@ export const InboxPanel = memo(function InboxPanel() {
-   }
-   return (
-     <aside aria-label={t("inbox.panel.title")} data-inbox-panel="side" data-look="inbox" data-wide={panel.wide ? "" : undefined} onKeyDown={onKeyDown}
--      className={cn("animate-panel-in motion-reduce:animate-none flex h-full max-w-full shrink-0 flex-col max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30",
-+      className={cn("animate-panel-in motion-reduce:animate-none flex h-full max-w-full shrink-0 flex-col overflow-clip max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30",
-         simple ? "border-l-[0.5px] border-ink/[0.06] bg-app" : "border-l border-hairline/40 bg-panel",
-         panel.wide ? "w-[min(640px,60vw)]" : simple ? "w-[320px]" : "w-[380px]")}>
-       {body}
 diff --git a/src/components/inbox/use-inbox-actions.ts b/src/components/inbox/use-inbox-actions.ts
-index fdd205d..7b67fdb 100644
+index fdd205d89931227f9ca356f13ff4c871b1209dda..7b67fdb04bd6a76d38205df560b93b7dbf9fae13 100644
 --- a/src/components/inbox/use-inbox-actions.ts
 +++ b/src/components/inbox/use-inbox-actions.ts
 @@ -1,5 +1,6 @@
@@ -4355,7 +5345,7 @@ index fdd205d..7b67fdb 100644
  }
  
 diff --git a/src/components/lazy-screens.tsx b/src/components/lazy-screens.tsx
-index c0b1936..5d98aaf 100644
+index c0b1936278e870e9d9aba322dec913289ece7620..5d98aafb4f80b8df2363194f84cdc437e0a06b44 100644
 --- a/src/components/lazy-screens.tsx
 +++ b/src/components/lazy-screens.tsx
 @@ -78,7 +78,7 @@ function ScreenUnavailable() {
@@ -4377,7 +5367,7 @@ index c0b1936..5d98aaf 100644
  export const TeamSettingsDialog = lazyScreen("TeamSettingsDialog", async () => (await import("./TeamSettingsDialog")).TeamSettingsDialog);
  export const VoiceSetupDialog = lazyScreen("VoiceSetupDialog", async () => (await import("./VoiceSetupDialog")).VoiceSetupDialog);
 diff --git a/src/components/notice-dialogs.ts b/src/components/notice-dialogs.ts
-index 05fdffd..565b65e 100644
+index 05fdffd7a21c670f702a6862bd48008f147db5c2..565b65e8ea317b45a31afeda3067a0455564edca 100644
 --- a/src/components/notice-dialogs.ts
 +++ b/src/components/notice-dialogs.ts
 @@ -1,4 +1,5 @@
@@ -4447,9 +5437,272 @@ index 05fdffd..565b65e 100644
 -  return watch && otherDialogOpen(firstScreens);
 +  return watch && open;
  }
+diff --git a/src/components/onboarding/FirstConversationTour.tsx b/src/components/onboarding/FirstConversationTour.tsx
+index c20da142a1369936fc83d5209b02dbe3ea5b40e4..7327a0afbf04bf435288f00a31911732e93d0529 100644
+--- a/src/components/onboarding/FirstConversationTour.tsx
++++ b/src/components/onboarding/FirstConversationTour.tsx
+@@ -5,7 +5,8 @@ import { emailGateDone } from "@/lib/analytics";
+ import { anchorFor, cardAnswered, nextSpotlight, placementFor, tourComplete, type ChatObservation, type SpotlightId } from "@/lib/first-conversation";
+ import { t } from "@/lib/i18n";
+ import type { MausState } from "@/lib/mascot";
+-import { api, useStore } from "@/state/store";
++import { api } from "@/state/store";
++import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+ import { Spotlight } from "./Spotlight";
+ 
+ const COPY: Record<SpotlightId, { key: "onboarding.spot.composer" | "onboarding.spot.model" | "onboarding.spot.approval" | "onboarding.spot.connector"; mascot: MausState }> = {
+@@ -17,43 +18,57 @@ const COPY: Record<SpotlightId, { key: "onboarding.spot.composer" | "onboarding.
+ 
+ /** Spotlights on the first chat, in Advanced mode only: Simple mode's cards carry a one-line hint instead. */
+ export function FirstConversationTour({ quiet = false }: { quiet?: boolean }) {
+-  const { state, dispatch } = useStore();
++  const dispatch = useStoreDispatch();
+   const advanced = useAdvancedMode();
+   const remoteClient = window.ogb?.remoteClient?.active === true;
+-  const record = state.config?.onboarding;
+   const [dismissed, setDismissed] = useState<string[]>([]);
+-  const seen = useMemo(() => [...(record?.hintsSeen ?? []), ...dismissed, "spot.composer", "spot.model"], [record?.hintsSeen, dismissed]);
+   const [active, setActive] = useState<SpotlightId | null>(null);
+   const [replyFinished, setReplyFinished] = useState(false);
+   const sawBusy = useRef(false);
+ 
+-  const bot = state.bots.find((b) => b.id === state.selectedId) ?? null;
+-  const busy = Boolean(bot?.busy);
++  const slice = useStoreSelector((state) => {
++    const record = state.config?.onboarding;
++    const seenList = [...(record?.hintsSeen ?? []), ...dismissed, "spot.composer", "spot.model"];
++    const completed = tourComplete(seenList);
++    const bot = completed ? null : (state.bots.find((b) => b.id === state.selectedId) ?? null);
++    return {
++      record,
++      eligible:
++        advanced &&
++        !quiet &&
++        !remoteClient &&
++        !state.welcomeOpen &&
++        Boolean(record?.completedAt) &&
++        !state.tourOpen &&
++        !welcomeDue(state.config, { remoteClient, legacyDone: emailGateDone() }) &&
++        !completed,
++      hasBot: Boolean(bot),
++      busy: Boolean(bot?.busy),
++      approvalVisible: Boolean(
++        bot?.messages.some((m) => m.kind === "options" && m.card?.requestId && m.card.tool && !m.card.answered && !m.card.dismissed),
++      ),
++      connectorVisible: Boolean(
++        bot?.messages.some((m) => m.kind === "connector" && m.connector && !m.connector.dismissed && m.connector.status !== "connected"),
++      ),
++    };
++  }, sameFields);
++
++  const record = slice.record;
++  const seen = useMemo(() => [...(record?.hintsSeen ?? []), ...dismissed, "spot.composer", "spot.model"], [record?.hintsSeen, dismissed]);
++  const busy = slice.busy;
+ 
+   useEffect(() => {
+     if (busy) sawBusy.current = true;
+     else if (sawBusy.current) setReplyFinished(true);
+   }, [busy]);
+ 
+-  const eligible =
+-    advanced &&
+-    !quiet &&
+-    !remoteClient &&
+-    !state.welcomeOpen &&
+-    Boolean(record?.completedAt) &&
+-    !state.tourOpen &&
+-    !welcomeDue(state.config, { remoteClient, legacyDone: emailGateDone() }) &&
+-    !tourComplete(seen);
++  const eligible = slice.eligible;
+ 
+   const observation: ChatObservation = {
+     replyStarted: busy,
+     replyFinished,
+-    approvalVisible: Boolean(
+-      bot?.messages.some((m) => m.kind === "options" && m.card?.requestId && m.card.tool && !m.card.answered && !m.card.dismissed),
+-    ),
+-    connectorVisible: Boolean(
+-      bot?.messages.some((m) => m.kind === "connector" && m.connector && !m.connector.dismissed && m.connector.status !== "connected"),
+-    ),
++    approvalVisible: slice.approvalVisible,
++    connectorVisible: slice.connectorVisible,
+   };
+ 
+   const dismiss = useCallback(() => {
+@@ -79,7 +94,7 @@ export function FirstConversationTour({ quiet = false }: { quiet?: boolean }) {
+     // eslint-disable-next-line react-hooks/exhaustive-deps
+   }, [eligible, seen, active, dismiss, observation.replyStarted, observation.replyFinished, observation.approvalVisible, observation.connectorVisible]);
+ 
+-  if (!eligible || !active || !bot || cardAnswered(active, observation)) return null;
++  if (!eligible || !active || !slice.hasBot || cardAnswered(active, observation)) return null;
+   const copy = COPY[active];
+   return (
+     <Spotlight
+diff --git a/src/components/onboarding/GuidedTour.tsx b/src/components/onboarding/GuidedTour.tsx
+index ef95154674d3c0b12c7069fbf2245540557cf060..d1f9ee48dcc37f34955b9734777630030679e847 100644
+--- a/src/components/onboarding/GuidedTour.tsx
++++ b/src/components/onboarding/GuidedTour.tsx
+@@ -6,7 +6,8 @@ import type { MausState } from "@/lib/mascot";
+ import { hintSeenPatch } from "@/lib/onboarding";
+ import { sendKeyLabel, useSendKey } from "@/lib/send-key";
+ import type { LocaleKey } from "@/locales";
+-import { api, useStore } from "@/state/store";
++import { api } from "@/state/store";
++import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+ import { Spotlight } from "./Spotlight";
+ 
+ const MASCOT: Record<TourStep["id"], MausState> = {
+@@ -41,8 +42,14 @@ function press(anchor: string): boolean {
+ }
+ 
+ export function GuidedTour() {
+-  const { state, dispatch } = useStore();
+-  const record = state.config?.onboarding;
++  const dispatch = useStoreDispatch();
++  const { record, tourOpen, welcomeOpen, computerOpen, pluginsOpen } = useStoreSelector((state) => ({
++    record: state.config?.onboarding,
++    tourOpen: state.tourOpen,
++    welcomeOpen: state.welcomeOpen,
++    computerOpen: state.computerOpen,
++    pluginsOpen: state.pluginsOpen,
++  }), sameFields);
+   const step = currentStep(record, useAdvancedMode());
+   const saving = useRef(false);
+   const pending = useRef<Promise<unknown>>(Promise.resolve());
+@@ -56,17 +63,17 @@ export function GuidedTour() {
+   const sendKey = useSendKey();
+ 
+   useEffect(() => {
+-    if (!state.tourOpen) return;
++    if (!tourOpen) return;
+     closed.current = false;
+     setDismissed(false);
+     setFailed(false);
+-  }, [state.tourOpen]);
++  }, [tourOpen]);
+ 
+   const run = useCallback(
+     (effect: TourEffect | undefined) => {
+       switch (effect) {
+         case "openComputer":
+-          if (!state.computerOpen) dispatch({ type: "toggleComputer", open: true });
++          if (!computerOpen) dispatch({ type: "toggleComputer", open: true });
+           return;
+         case "closeComputer":
+           dispatch({ type: "toggleComputer", open: false });
+@@ -92,7 +99,7 @@ export function GuidedTour() {
+           return;
+       }
+     },
+-    [dispatch, state.computerOpen],
++    [dispatch, computerOpen],
+   );
+ 
+   const save = useCallback(
+@@ -131,15 +138,15 @@ export function GuidedTour() {
+     if (closed.current) return;
+     closed.current = true;
+     setDismissed(true);
+-    if (state.computerOpen) run("closeComputer");
+-    if (state.pluginsOpen) run("closeApps");
++    if (computerOpen) run("closeComputer");
++    if (pluginsOpen) run("closeApps");
+     run("backToChat");
+     void save(true).catch(() => {});
+     dispatch({ type: "toggleTour", open: false });
+-  }, [state.computerOpen, state.pluginsOpen, run, save, dispatch]);
++  }, [computerOpen, pluginsOpen, run, save, dispatch]);
+ 
+   // Only ever started from Settings (Replay app tour): the welcome no longer hands over to it, now or after a reload.
+-  const active = !dismissed && state.tourOpen && Boolean(record?.completedAt) && !state.welcomeOpen && step !== null;
++  const active = !dismissed && tourOpen && Boolean(record?.completedAt) && !welcomeOpen && step !== null;
+ 
+   useEffect(() => {
+     if (!active || !step || entered.current === step.id) return;
+diff --git a/src/components/onboarding/WelcomeGate.tsx b/src/components/onboarding/WelcomeGate.tsx
+index 30b5302447c8c21ff3093ec2b2f2befe0e86618e..74adb9816406e262bc63f95448cba43533cb90ab 100644
+--- a/src/components/onboarding/WelcomeGate.tsx
++++ b/src/components/onboarding/WelcomeGate.tsx
+@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
+ import { emailGateDone } from "@/lib/analytics";
+ import { clearWelcomeDraft } from "@/lib/welcome-draft";
+ import { hostedMember, LOCAL_VIEWER, welcomeDue, welcomeViewer, type WelcomeViewer } from "@/lib/onboarding";
+-import { api, useStore } from "@/state/store";
++import { api } from "@/state/store";
++import { useStoreRef } from "@/state/store-ref";
++import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+ import { SharedWorkspaceHint } from "./SharedWorkspaceHint";
+ import { WelcomeFlow } from "./WelcomeFlow";
+ 
+@@ -35,11 +37,20 @@ export function useWelcomeViewer(): WelcomeViewer | null {
+ }
+ 
+ export function WelcomeGate({ viewer }: { viewer: WelcomeViewer | null }) {
+-  const { state, dispatch } = useStore();
++  const dispatch = useStoreDispatch();
++  const storeRef = useStoreRef();
++  const { config, welcomeOpen, suppressForAppSettings } = useStoreSelector((state) => ({
++    config: state.config,
++    welcomeOpen: state.welcomeOpen,
++    suppressForAppSettings: state.appSettingsOpen && (
++      ["desktopWorkspaces", "organization"].includes(state.appSettingsSection) ||
++      (state.appSettingsSection === "cloudAccount" && state.appSettingsCloudLink > 0)
++    ),
++  }), sameFields);
+   const [dismissed, setDismissed] = useState(false);
+   const remoteClient = window.ogb?.remoteClient?.active === true;
+   // A welcome finished elsewhere (another window, an older version's record) leaves no draft behind to resume later.
+-  const finished = Boolean(viewer && state.config) && !welcomeDue(state.config, {
++  const finished = Boolean(viewer && config) && !welcomeDue(config, {
+     remoteClient, legacyDone: emailGateDone(), hosted: viewer?.hosted, canSave: viewer?.canSave, cloudHome: viewer?.cloudHome,
+   });
+   useEffect(() => {
+@@ -49,27 +60,25 @@ export function WelcomeGate({ viewer }: { viewer: WelcomeViewer | null }) {
+   if (hostedMember(viewer)) {
+     return remoteClient ? null : (
+       <SharedWorkspaceHint
+-        replay={state.welcomeOpen}
++        replay={welcomeOpen}
+         onClose={() => {
+-          if (state.welcomeOpen) dispatch({ type: "toggleWelcome", open: false });
++          if (welcomeOpen) dispatch({ type: "toggleWelcome", open: false });
+         }}
+       />
+     );
+   }
+   const due =
+     !dismissed &&
+-    welcomeDue(state.config, {
++    welcomeDue(config, {
+       remoteClient,
+       legacyDone: emailGateDone(),
+       hosted: viewer.hosted,
+       canSave: viewer.canSave,
+       cloudHome: viewer.cloudHome,
+     });
+-  if (state.appSettingsOpen && (["desktopWorkspaces", "organization"].includes(state.appSettingsSection) ||
+-    (state.appSettingsSection === "cloudAccount" && state.appSettingsCloudLink > 0))) return null;
+-  if (!state.welcomeOpen && !due) return null;
+-  const fallback = state.bots.find((b) => !b.hidden && b.chiefOfStaff) ?? state.bots.find((b) => !b.hidden) ?? null;
+-  const replay = state.welcomeOpen && !due;
++  if (suppressForAppSettings) return null;
++  if (!welcomeOpen && !due) return null;
++  const replay = welcomeOpen && !due;
+   return (
+     <WelcomeFlow
+       replay={replay}
+@@ -78,6 +87,8 @@ export function WelcomeGate({ viewer }: { viewer: WelcomeViewer | null }) {
+         setDismissed(true);
+         dispatch({ type: "toggleWelcome", open: false });
+         // A first run ends in the chat with the bot it chose, else its Chief; the app tour starts only from Settings.
++        const bots = storeRef.state().bots;
++        const fallback = bots.find((b) => !b.hidden && b.chiefOfStaff) ?? bots.find((b) => !b.hidden) ?? null;
+         const target = botId ?? (replay ? null : fallback?.id);
+         if (target) dispatch({ type: "select", id: target });
+       }}
 diff --git a/src/components/room-decoupled-tabs-ide.dom.test.ts b/src/components/room-decoupled-tabs-ide.dom.test.ts
 new file mode 100644
-index 0000000..a0f424f
+index 0000000000000000000000000000000000000000..a0f424f392b4788df02e4b0c54be6a281e277948
 --- /dev/null
 +++ b/src/components/room-decoupled-tabs-ide.dom.test.ts
 @@ -0,0 +1,381 @@
@@ -4835,7 +6088,7 @@ index 0000000..a0f424f
 +  });
 +});
 diff --git a/src/components/room-feed/RoomFeedView.tsx b/src/components/room-feed/RoomFeedView.tsx
-index 927a6f5..135577b 100644
+index 927a6f5f4df5ab153eabd437654d1fe44ef7c730..1f0d33ae9b0dfd24e49578c095080f9dfb30b4f7 100644
 --- a/src/components/room-feed/RoomFeedView.tsx
 +++ b/src/components/room-feed/RoomFeedView.tsx
 @@ -1,14 +1,19 @@
@@ -4983,15 +6236,6 @@ index 927a6f5..135577b 100644
            {folderOpen && <div className="w-full px-5"><div className="mb-1"><RoomWorkingFolder group={group} /></div></div>}
          </GlassBar>
          <div ref={scrollRef} data-feed-fade="" className="glass-scroller h-full overflow-x-hidden overflow-y-auto px-4 [overflow-anchor:none]"
-@@ -138,7 +201,7 @@ export function RoomFeedView({ group }: { group: Group }) {
-             const el = event.currentTarget, foot = el.scrollHeight - el.scrollTop - el.clientHeight < FOOT_PX;
-             if (foot || Date.now() - scrolledAt.current < INTENT_MS) atFoot.current = foot;
-           }}>
--          <div ref={contentRef} className="glass-scroller-content chat-column flex min-h-full w-full flex-col justify-end" style={{ paddingBottom: composerDock.pad }}>
-+          <div ref={contentRef} className="glass-scroller-content chat-column relative flex min-h-full w-full flex-col justify-end" style={{ paddingBottom: composerDock.pad }}>
-             {hasArchived && rows !== null && <button type="button" data-feed-archived-toggle="" aria-pressed={showArchived} onClick={() => setShowArchived((shown) => !shown)}
-               className="mt-2 inline-flex h-7 items-center self-center rounded-md px-2 text-[13px] font-medium leading-4 text-ink-secondary hover:text-ink">
-               {showArchived ? t("room.feed.hideArchived") : t("room.feed.showArchived")}
 @@ -166,6 +229,6 @@ export function RoomFeedView({ group }: { group: Group }) {
            <FeedComposer group={group} members={members} onPending={waiting} onStarted={started} />
          </div>
@@ -5001,7 +6245,7 @@ index 927a6f5..135577b 100644
    );
  }
 diff --git a/src/components/room-feed/start-thread.test.ts b/src/components/room-feed/start-thread.test.ts
-index 1e216f2..976f47d 100644
+index 1e216f2b4d07eaa249061c0edb86f0bd41187d30..976f47df3e38e8f12d9efd13313bea5677fcc9f3 100644
 --- a/src/components/room-feed/start-thread.test.ts
 +++ b/src/components/room-feed/start-thread.test.ts
 @@ -6,18 +6,18 @@ type SendGroup = Extract<Action, { type: "sendGroup" }>;
@@ -5030,7 +6274,7 @@ index 1e216f2..976f47d 100644
  
    it("writes a retried send to the thread it already started", async () => {
 diff --git a/src/components/room-feed/start-thread.ts b/src/components/room-feed/start-thread.ts
-index d1e9d67..11088f2 100644
+index d1e9d671030f313da917723efbca8dc5dbcf5ee7..11088f246a788f2e02cdc80008a6b1def2fd811f 100644
 --- a/src/components/room-feed/start-thread.ts
 +++ b/src/components/room-feed/start-thread.ts
 @@ -1,5 +1,4 @@
@@ -5067,7 +6311,7 @@ index d1e9d67..11088f2 100644
    return threadId;
  }
 diff --git a/src/components/room-feed/use-room-threads.ts b/src/components/room-feed/use-room-threads.ts
-index ed6e6ce..604a10b 100644
+index ed6e6ce95c70747a0c9ef20d7adf1b641491c810..604a10b9fc041a82221b357856472319982ea523 100644
 --- a/src/components/room-feed/use-room-threads.ts
 +++ b/src/components/room-feed/use-room-threads.ts
 @@ -3,7 +3,7 @@ import type { RoomThreadSummariesResponse, RoomThreadSummary } from "../../../sh
@@ -5080,7 +6324,7 @@ index ed6e6ce..604a10b 100644
  export interface FeedThread {
    task: GroupTask;
 diff --git a/src/components/skill-burger/BurgerPill.tsx b/src/components/skill-burger/BurgerPill.tsx
-index e21672a..5743eab 100644
+index e21672a80f80acfb8ff5e6c191317a2c8a66f6f5..5743eab93ecd8a9d6305dce04694bbafb101ec00 100644
 --- a/src/components/skill-burger/BurgerPill.tsx
 +++ b/src/components/skill-burger/BurgerPill.tsx
 @@ -64,12 +64,15 @@ export function BurgerPill({ marks, label, tone = "normal", open, controls, togg
@@ -5103,7 +6347,7 @@ index e21672a..5743eab 100644
      <div
 diff --git a/src/components/thread-tab-groups.test.ts b/src/components/thread-tab-groups.test.ts
 new file mode 100644
-index 0000000..5ab68e0
+index 0000000000000000000000000000000000000000..5ab68e04693e903f9bbf85432bbf75d73381deab
 --- /dev/null
 +++ b/src/components/thread-tab-groups.test.ts
 @@ -0,0 +1,98 @@
@@ -5207,7 +6451,7 @@ index 0000000..5ab68e0
 +});
 diff --git a/src/components/thread-tab-groups.ts b/src/components/thread-tab-groups.ts
 new file mode 100644
-index 0000000..7612221
+index 0000000000000000000000000000000000000000..7612221cf9b3fa2ccf14b9ebf1a42db1a51d5278
 --- /dev/null
 +++ b/src/components/thread-tab-groups.ts
 @@ -0,0 +1,638 @@
@@ -5850,7 +7094,7 @@ index 0000000..7612221
 +  return flat[at + 1] ?? flat[at - 1];
 +}
 diff --git a/src/components/thread-tab-motion.ts b/src/components/thread-tab-motion.ts
-index 289b3c8..2f49197 100644
+index 289b3c86ec82fa158a108c64ec714b5900dbd23f..2f491971d5a40e3a51b2f3a4040a5726725ae912 100644
 --- a/src/components/thread-tab-motion.ts
 +++ b/src/components/thread-tab-motion.ts
 @@ -77,7 +77,7 @@ export type IndicatorBox = { left: number; width: number };
@@ -5876,8 +7120,112 @@ index 289b3c8..2f49197 100644
    useEffect(() => { if (box) placed.current = true; }, [box]);
    return { box, glide: placed.current && !reducedMotion() };
  }
+diff --git a/src/hooks/use-read-shown-chat.ts b/src/hooks/use-read-shown-chat.ts
+index 4702a36e692ce445ee6952e02906850974a0bb86..c3d7c9d012198af54716f9bd599b5ec5825f1242 100644
+--- a/src/hooks/use-read-shown-chat.ts
++++ b/src/hooks/use-read-shown-chat.ts
+@@ -1,21 +1,24 @@
+ import { useEffect, useRef } from "react";
+ import { shownChatIsUnread } from "@/lib/shown-chat-unread";
+ import { shownChatHeldUnread } from "@/state/read-visible";
+-import { useStore } from "@/state/store";
++import { useStoreRef } from "@/state/store-ref";
+ 
+ /** Replies that reached the shown chat while the window was in the background stay unread; once the window has focus
+  * again, that chat is read through `select`, which also puts the "New" divider above them. A chat the person marked
+  * unread stays so when nothing newer reached it. */
+ export function useReadShownChatOnFocus(): void {
+-  const { state, dispatch } = useStore();
+-  const latest = useRef(state);
+-  latest.current = state;
++  const storeRef = useStoreRef();
++  const latest = useRef(storeRef);
++  latest.current = storeRef;
+   useEffect(() => {
+     const readShownChat = () => {
+-      const { selectedId, newChat } = latest.current;
+-      if (selectedId && newChat?.botId !== selectedId && shownChatIsUnread(latest.current) && !shownChatHeldUnread(latest.current)) dispatch({ type: "select", id: selectedId });
++      const current = latest.current.state();
++      const { selectedId, newChat } = current;
++      if (selectedId && newChat?.botId !== selectedId && shownChatIsUnread(current) && !shownChatHeldUnread(current)) {
++        latest.current.dispatch({ type: "select", id: selectedId });
++      }
+     };
+     window.addEventListener("focus", readShownChat);
+     return () => window.removeEventListener("focus", readShownChat);
+-  }, [dispatch]);
++  }, []);
+ }
+diff --git a/src/hooks/use-usage-snapshot.ts b/src/hooks/use-usage-snapshot.ts
+index aa70ca518a1fe683386227a128a31919102dc4b5..c25a04e99f1b89b6e4d24910623aeb32d6c40ed0 100644
+--- a/src/hooks/use-usage-snapshot.ts
++++ b/src/hooks/use-usage-snapshot.ts
+@@ -3,7 +3,9 @@ import { preloadConnectedApps } from "@/lib/connected-apps";
+ import { localDesktopPage } from "@/components/onboarding/WelcomeGate";
+ import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
+ import { sendDailySnapshot, SNAPSHOT_CHECK_MS, snapshotReady, type UsageSources } from "@/lib/usage-snapshot";
+-import { api, useStore, type ConfigStatus } from "@/state/store";
++import { api, type ConfigStatus } from "@/state/store";
++import { useStoreRef } from "@/state/store-ref";
++import { useStoreSelector } from "@/state/store-select";
+ 
+ type CompanionDevices = { state(): Promise<{ devices?: unknown }> };
+ 
+@@ -26,16 +28,19 @@ function browserSources(config: ConfigStatus | null): UsageSources {
+ 
+ /** The owner's daily usage snapshot: checked once the app is ready, then hourly, and sent at most once per UTC day. */
+ export function useUsageSnapshot(): void {
+-  const { state } = useStore();
++  const storeRef = useStoreRef();
+   const owner = useOwnerOrAdmin();
+-  const latest = useRef(state);
+-  useEffect(() => {
+-    latest.current = state;
+-  });
+-  const ready = owner === true && snapshotReady(state, window.ogb?.remoteClient?.active !== true);
++  const latestRef = useRef(storeRef);
++  latestRef.current = storeRef;
++  const ready = useStoreSelector(
++    (state) => owner === true && snapshotReady(state, window.ogb?.remoteClient?.active !== true),
++  );
+   useEffect(() => {
+     if (!ready) return;
+-    const check = () => void sendDailySnapshot(latest.current, browserSources(latest.current.config));
++    const check = () => {
++      const current = latestRef.current.state();
++      void sendDailySnapshot(current, browserSources(current.config));
++    };
+     check();
+     const timer = setInterval(check, SNAPSHOT_CHECK_MS);
+     return () => clearInterval(timer);
+diff --git a/src/lib/app-load.ts b/src/lib/app-load.ts
+index 7fd50bbda392ea71c3d0f3b2cfc74aba9c49a4df..4e9c9c39ca087eff6b92d772b7c117f6a3d837a6 100644
+--- a/src/lib/app-load.ts
++++ b/src/lib/app-load.ts
+@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
+ import { track } from "@/lib/analytics";
+ import { allow, APP_LOAD_WAITING } from "@/lib/analytics-allowlist";
+ import { LIVE_PHASES, livePhase } from "@/lib/live-events";
+-import { useStore } from "@/state/store";
++import { useStoreSelector } from "@/state/store-select";
+ 
+ export const SLOW_LOAD_MS = 30_000;
+ 
+@@ -19,10 +19,9 @@ const sincePageStart = () => Math.round(performance.now() / 100) / 10;
+ /** Once per page: when the app has its server, its data and its settings (`ready`), or that it still waits for one of
+  * them SLOW_LOAD_MS after the page started (`slow`), with what its live connection is doing then (`phase`). */
+ export function useAppLoadSignal(): void {
+-  const { state } = useStore();
+-  const waiting = loadWaitingFor(state);
++  const waiting = useStoreSelector(loadWaitingFor);
++  const onboarded = useStoreSelector((state) => Boolean(state.config?.onboarding?.completedAt));
+   const sent = useRef<{ ready?: true; slow?: true }>({});
+-  const onboarded = Boolean(state.config?.onboarding?.completedAt);
+   useEffect(() => {
+     if (waiting !== null || sent.current.ready) return;
+     sent.current.ready = true;
 diff --git a/src/lib/drafts.ts b/src/lib/drafts.ts
-index 0da105f..960ed65 100644
+index 0da105fbe18317bf3ead0f0b4b0a3cf2e0412859..960ed6555ace91544277a4585e807f5f027a0e8e 100644
 --- a/src/lib/drafts.ts
 +++ b/src/lib/drafts.ts
 @@ -1,6 +1,12 @@
@@ -6023,39 +7371,8 @@ index 0da105f..960ed65 100644
  export function prependComposerDraft(id: string, text: string): void {
    const store = getStore();
    const current = getDraft(store, id);
-diff --git a/src/lib/focus-message.ts b/src/lib/focus-message.ts
-index 545e27a..c22bf38 100644
---- a/src/lib/focus-message.ts
-+++ b/src/lib/focus-message.ts
-@@ -122,7 +122,25 @@ export function useFocusMessage(threadId: string, ready: boolean, rootRef?: RefO
-         return;
-       }
-       const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
--      target.scrollIntoView({ block: "center", behavior: reducedMotion ? "auto" : "smooth" });
-+      const messageScroller = target.closest?.<HTMLElement>(".glass-scroller, .overflow-y-auto");
-+      if (messageScroller) {
-+        const box = target.getBoundingClientRect();
-+        const viewport = messageScroller.getBoundingClientRect();
-+        const nextTop = Math.max(
-+          0,
-+          Math.min(
-+            messageScroller.scrollHeight - messageScroller.clientHeight,
-+            messageScroller.scrollTop + box.top + box.height / 2 - viewport.top - viewport.height / 2,
-+          ),
-+        );
-+        if (typeof messageScroller.scrollTo === "function") {
-+          messageScroller.scrollTo({ top: nextTop, behavior: reducedMotion ? "auto" : "smooth" });
-+        } else {
-+          messageScroller.scrollTop = nextTop;
-+        }
-+      } else {
-+        target.scrollIntoView({ block: "center", behavior: reducedMotion ? "auto" : "smooth" });
-+      }
-       target.classList.add(...FLASH_CLASSES);
-       // A reply split into bubbles and table cards has several text roots; a quoted reply's text is not the message's.
-       const found = target.querySelectorAll<HTMLElement>(".chat-md, .chat-text");
 diff --git a/src/lib/last-conversation.ts b/src/lib/last-conversation.ts
-index 0686fd9..0c993cf 100644
+index 0686fd93ccac327a293ccf039d0b77eb504b3c57..0c993cf5690a660bd147ccc5b8970aa3ece8652c 100644
 --- a/src/lib/last-conversation.ts
 +++ b/src/lib/last-conversation.ts
 @@ -1,8 +1,10 @@
@@ -6080,7 +7397,7 @@ index 0686fd9..0c993cf 100644
    }
  }
 diff --git a/src/lib/room-feed.test.ts b/src/lib/room-feed.test.ts
-index 25b79e9..b2d2ec9 100644
+index 25b79e97926740a5edbf1e9b09cfefff75c42eb3..b2d2ec9a1ef9c4f786eabca1f8ae81eb6c6bd554 100644
 --- a/src/lib/room-feed.test.ts
 +++ b/src/lib/room-feed.test.ts
 @@ -25,39 +25,35 @@ describe("the room feed switch", () => {
@@ -6153,7 +7470,7 @@ index 25b79e9..b2d2ec9 100644
  });
  
 diff --git a/src/lib/room-feed.ts b/src/lib/room-feed.ts
-index bacc463..b1af478 100644
+index bacc4636d3e7a1a79d0920d9b13460fede6c6d7c..b1af478acaa7b251261cfa6a5145da627fe15605 100644
 --- a/src/lib/room-feed.ts
 +++ b/src/lib/room-feed.ts
 @@ -10,8 +10,8 @@ const wideWindow = () => typeof window === "undefined" || typeof window.matchMed
@@ -6226,7 +7543,7 @@ index bacc463..b1af478 100644
  /** A feed room's line in the sidebar: the title of its thread that moved last, since its current thread need not be. */
 diff --git a/src/lib/room-home.ts b/src/lib/room-home.ts
 new file mode 100644
-index 0000000..d6d46f0
+index 0000000000000000000000000000000000000000..d6d46f0b9f849a57a572fc21f7be15e449c56d29
 --- /dev/null
 +++ b/src/lib/room-home.ts
 @@ -0,0 +1,61 @@
@@ -6293,7 +7610,7 @@ index 0000000..d6d46f0
 +}
 diff --git a/src/lib/runtime-scheduler.test.ts b/src/lib/runtime-scheduler.test.ts
 new file mode 100644
-index 0000000..afcdfad
+index 0000000000000000000000000000000000000000..afcdfadc9996771e8f6d605a0b28568821cbd77a
 --- /dev/null
 +++ b/src/lib/runtime-scheduler.test.ts
 @@ -0,0 +1,257 @@
@@ -6556,7 +7873,7 @@ index 0000000..afcdfad
 +});
 diff --git a/src/lib/runtime-scheduler.ts b/src/lib/runtime-scheduler.ts
 new file mode 100644
-index 0000000..a931516
+index 0000000000000000000000000000000000000000..a9315165d9393011b82f6f8c7be715e3f3b9f50c
 --- /dev/null
 +++ b/src/lib/runtime-scheduler.ts
 @@ -0,0 +1,443 @@
@@ -7005,7 +8322,7 @@ index 0000000..a931516
 +}
 diff --git a/src/lib/window-peers.test.ts b/src/lib/window-peers.test.ts
 new file mode 100644
-index 0000000..8620bc0
+index 0000000000000000000000000000000000000000..8620bc063cf220b519b9aac6961e1c36d35a4b76
 --- /dev/null
 +++ b/src/lib/window-peers.test.ts
 @@ -0,0 +1,115 @@
@@ -7126,7 +8443,7 @@ index 0000000..8620bc0
 +});
 diff --git a/src/lib/window-peers.ts b/src/lib/window-peers.ts
 new file mode 100644
-index 0000000..2e11dc8
+index 0000000000000000000000000000000000000000..2e11dc8a2f5a335b394b1a076a0c136314eeb701
 --- /dev/null
 +++ b/src/lib/window-peers.ts
 @@ -0,0 +1,384 @@
@@ -7515,7 +8832,7 @@ index 0000000..2e11dc8
 +  snapshot = null;
 +}
 diff --git a/src/state/fork-panel.test.ts b/src/state/fork-panel.test.ts
-index 83ad659..73b75a7 100644
+index 83ad6591c3539103f03a52c8d2524d6fcd55bb94..73b75a719a1f8ba0759c75e1f35f51276ceec639 100644
 --- a/src/state/fork-panel.test.ts
 +++ b/src/state/fork-panel.test.ts
 @@ -70,3 +70,72 @@ it("prefers a live patch over an older fetched copy while loading", () => {
@@ -7592,7 +8909,7 @@ index 83ad659..73b75a7 100644
 +  expect(edited.forkPanel?.messages.at(-1)).toMatchObject({ id: "optimistic-edit-1", text: "Edited" });
 +});
 diff --git a/src/state/fork-panel.ts b/src/state/fork-panel.ts
-index 2c69fe5..d51f325 100644
+index 2c69fe57e8af2ef68f265b4626831b64877a1eee..d51f32516b72fb1a70734eb8d4d1aa2ce46218a5 100644
 --- a/src/state/fork-panel.ts
 +++ b/src/state/fork-panel.ts
 @@ -1,14 +1,19 @@
@@ -7744,7 +9061,7 @@ index 2c69fe5..d51f325 100644
      showError(error);
 diff --git a/src/state/store-slices.test.ts b/src/state/store-slices.test.ts
 new file mode 100644
-index 0000000..1e3359e
+index 0000000000000000000000000000000000000000..1e3359e504d516aebab8b79f4b8bbb69a61d3cbe
 --- /dev/null
 +++ b/src/state/store-slices.test.ts
 @@ -0,0 +1,462 @@
@@ -8212,7 +9529,7 @@ index 0000000..1e3359e
 +});
 diff --git a/src/state/store-slices.ts b/src/state/store-slices.ts
 new file mode 100644
-index 0000000..4fe0452
+index 0000000000000000000000000000000000000000..4fe0452730c9f26cb517e60bbcfe0385535aa9f2
 --- /dev/null
 +++ b/src/state/store-slices.ts
 @@ -0,0 +1,546 @@

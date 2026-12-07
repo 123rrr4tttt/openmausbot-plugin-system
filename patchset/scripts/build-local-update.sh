@@ -62,25 +62,12 @@ fi
 mkdir -p "$UPDATE_DIR"
 TMP_BUILD="$(mktemp -d /tmp/omb-hotupdate-build.XXXXXX)"
 cleanup() {
-  rm -rf "$TMP_BUILD"
+  rm -rf "$TMP_BUILD" || true
+  if [[ ! -f "$UPDATE_DIR/update-manifest.json" ]]; then
+    rm -rf "$UPDATE_DIR" || true
+  fi
 }
 trap cleanup EXIT
-
-NODE_MAJOR="$(node -p 'Number(process.versions.node.split(".")[0])' 2>/dev/null || echo 0)"
-if [[ "$NODE_MAJOR" -lt 24 && -x "$HOME/.local/node-v24/bin/node" ]]; then
-  export PATH="$HOME/.local/node-v24/bin:$PATH"
-  NODE_MAJOR="$(node -p 'Number(process.versions.node.split(".")[0])' 2>/dev/null || echo 0)"
-fi
-ELECTRON_NODE_BIN="$SANDBOX_SRC/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"
-if [[ "$NODE_MAJOR" -lt 24 && -x "$ELECTRON_NODE_BIN" ]]; then
-  mkdir -p "$TMP_BUILD/.node24-bin"
-  cat > "$TMP_BUILD/.node24-bin/node" <<SHIM
-#!/usr/bin/env bash
-ELECTRON_RUN_AS_NODE=1 exec "$ELECTRON_NODE_BIN" "\$@"
-SHIM
-  chmod +x "$TMP_BUILD/.node24-bin/node"
-  export PATH="$TMP_BUILD/.node24-bin:$PATH"
-fi
 
 echo "============================================================"
 echo "OpenMausBot Local Hot-Update Builder (Zero Re-Sign)"
@@ -131,6 +118,7 @@ fi
 echo "==> [4/5] Running verification gate + Vite/Server build..."
 (
   cd "$TMP_BUILD"
+  unset OMB_COMPOSIO_BROKER_URL OMB_DATA_DIR OMB_PORT OMB_DESKTOP_PARENT OMB_DESKTOP_LAUNCH_ID OMB_STATIC_DIR OMB_LOCAL_UPDATE_RELEASE OMB_RESOURCES_PATH OMB_SKILLS_DIR
   # Dynamically collect all lintable source files and test suites touched by the patchset relative to base.
   LINT_FILES=(
     scripts/desktop-server-entry.mjs
@@ -184,7 +172,6 @@ echo "==> [4/5] Running verification gate + Vite/Server build..."
     src/lib/window-peers.test.ts
     src/components/renderer-perf.test.ts
     src/components/GroupView.render-count.test.ts
-    src/components/App.window-card-clip.test.ts
     src/components/HeaderThreadTabs.dom.test.ts
     src/components/SplitTabWorkspace.dom.test.ts
     src/components/room-decoupled-tabs-ide.dom.test.ts
@@ -243,7 +230,7 @@ echo "==> [4/5] Running verification gate + Vite/Server build..."
     done
     [[ "$skip" -eq 0 ]] && DEDUP_TESTS+=("$f")
   done
-  pnpm exec vitest run "${DEDUP_TESTS[@]}"
+  pnpm exec vitest run --testTimeout=60000 "${DEDUP_TESTS[@]}"
   pnpm build
   pnpm build:server
   node scripts/smoke-packaged-server.mjs

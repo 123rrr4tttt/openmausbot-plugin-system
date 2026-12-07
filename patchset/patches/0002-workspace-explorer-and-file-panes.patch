@@ -1,6 +1,6 @@
 diff --git a/server/routes/workspace-explorer.test.ts b/server/routes/workspace-explorer.test.ts
 new file mode 100644
-index 0000000..1b95dfe
+index 0000000000000000000000000000000000000000..1b95dfe0054422ae80433d918dc55c75ff4b9cd8
 --- /dev/null
 +++ b/server/routes/workspace-explorer.test.ts
 @@ -0,0 +1,132 @@
@@ -138,7 +138,7 @@ index 0000000..1b95dfe
 +});
 diff --git a/server/routes/workspace-explorer.ts b/server/routes/workspace-explorer.ts
 new file mode 100644
-index 0000000..bc2c3d3
+index 0000000000000000000000000000000000000000..bc2c3d3d1cec4ab607666707d4283d5357ecca99
 --- /dev/null
 +++ b/server/routes/workspace-explorer.ts
 @@ -0,0 +1,155 @@
@@ -299,7 +299,7 @@ index 0000000..bc2c3d3
 +}
 diff --git a/server/workspace-explorer.test.ts b/server/workspace-explorer.test.ts
 new file mode 100644
-index 0000000..ba28929
+index 0000000000000000000000000000000000000000..ba289296854e4cd54e12310db4036a56ebe77624
 --- /dev/null
 +++ b/server/workspace-explorer.test.ts
 @@ -0,0 +1,203 @@
@@ -508,7 +508,7 @@ index 0000000..ba28929
 +});
 diff --git a/server/workspace-explorer.ts b/server/workspace-explorer.ts
 new file mode 100644
-index 0000000..79019f9
+index 0000000000000000000000000000000000000000..79019f9d077a2f8d583c410c8dbb588b60b890f1
 --- /dev/null
 +++ b/server/workspace-explorer.ts
 @@ -0,0 +1,550 @@
@@ -1063,7 +1063,7 @@ index 0000000..79019f9
 +  };
 +}
 diff --git a/src/components/ComputerFilesPane.test.ts b/src/components/ComputerFilesPane.test.ts
-index 4732db7..10d3ec7 100644
+index 4732db7867cdc2001ef40b603605735f340b1824..10d3ec73f1a0bb77791543ce6b27586d5678f746 100644
 --- a/src/components/ComputerFilesPane.test.ts
 +++ b/src/components/ComputerFilesPane.test.ts
 @@ -128,7 +128,7 @@ describe("file grants in the visible conversation", () => {
@@ -1095,7 +1095,7 @@ index 4732db7..10d3ec7 100644
 +  });
  });
 diff --git a/src/components/ComputerFilesPane.tsx b/src/components/ComputerFilesPane.tsx
-index 309c852..cd1b94e 100644
+index 309c852e8f54e3d91cb3c5e66719bdd2e51c65d0..a0fe8bc5a65635e7f876bbad35f506cdb6e3c26a 100644
 --- a/src/components/ComputerFilesPane.tsx
 +++ b/src/components/ComputerFilesPane.tsx
 @@ -1,14 +1,42 @@
@@ -1144,7 +1144,56 @@ index 309c852..cd1b94e 100644
  
  export function recentChangedFiles(bot: Bot, limit = MAX_FILES): string[] {
    const seen = new Set<string>();
-@@ -76,70 +104,141 @@ function splitPath(path: string): { name: string; folder: string } {
+@@ -33,18 +61,30 @@ interface SharedFile {
+   message: MessageAttachmentContext;
+ }
+ 
++const MAX_SHARED_FILE_SCAN_MESSAGES = 240;
++
++function effectiveTaskCwd(bot: Bot): string | null | undefined {
++  const task = bot.tasks?.find((candidate) => candidate.threadId === bot.threadId);
++  return task?.cwd === undefined ? bot.cwd : task.cwd;
++}
++
+ /**
+  * Security: a digest records changes, not permission to read; reuse only a visible reply's existing file grant, with
+  * its URL spelling and message id for the server to validate.
+  */
+-export function sharedFileReferences(bot: Bot): Map<string, SharedFile> {
++export function sharedFileReferences(bot: Bot, neededPaths?: ReadonlySet<string>): Map<string, SharedFile> {
+   const references = new Map<string, SharedFile>();
+-  const task = bot.tasks?.find((candidate) => candidate.threadId === bot.threadId);
+-  const cwd = task?.cwd === undefined ? bot.cwd : task.cwd;
++  const cwd = effectiveTaskCwd(bot);
+   const windows = cwd && (/^[a-z]:[\\/]/i.test(cwd) || cwd.startsWith("\\\\"));
+   const spelling = (path: string) => windows ? path.replace(/\\/g, "/") : path;
+   const prefix = typeof cwd === "string" ? `${spelling(cwd).replace(/\/+$/, "")}/` : undefined;
+-  for (const message of [...visibleMessages(bot)].reverse()) {
++  const remaining = neededPaths ? new Set(neededPaths) : null;
++  if (remaining && remaining.size === 0) return references;
++  const messages = visibleMessages(bot);
++  let scanned = 0;
++  for (let index = messages.length - 1; index >= 0 && scanned < MAX_SHARED_FILE_SCAN_MESSAGES; index -= 1) {
++    const message = messages[index]!;
++    scanned += 1;
+     if (message.role !== "bot" || message.kind !== "text") continue;
+     const attached = splitMessageAttachments(message.attachments);
+     const files = [
+@@ -65,8 +105,12 @@ export function sharedFileReferences(bot: Bot): Map<string, SharedFile> {
+         : path.startsWith(prefix));
+       const keys = [identity, ...(inFolder ? [path.slice(prefix.length)] : [])];
+       if (identity.startsWith("./")) keys.push(identity.replace(/^(\.\/)+/, ""));
+-      for (const key of keys) if (!references.has(key)) references.set(key, reference);
++      for (const key of keys) {
++        if (!references.has(key)) references.set(key, reference);
++        remaining?.delete(key);
++      }
+     }
++    if (remaining && remaining.size === 0) break;
+   }
+   return references;
+ }
+@@ -76,70 +120,141 @@ function splitPath(path: string): { name: string; folder: string } {
    return cut < 0 ? { name: path, folder: "" } : { name: path.slice(cut + 1), folder: path.slice(0, cut) };
  }
  
@@ -1173,9 +1222,10 @@ index 309c852..cd1b94e 100644
 +  const [recentOverride, setRecentOverride] = useState<{ key: string; open: boolean } | null>(null);
 +  const recentOpen = recentOverride?.key === threadKey ? recentOverride.open : true;
 +  const files = useMemo(() => recentChangedFiles(bot), [bot.messages, bot.activeLeafId]);
++  const neededPaths = useMemo(() => new Set(files), [files]);
 +  const shared = useMemo(
-+    () => (recentOpen && files.length > 0 ? sharedFileReferences(bot) : EMPTY_SHARED_REFERENCES),
-+    [recentOpen, files.length, bot.messages, bot.activeLeafId, bot.threadId, bot.tasks, bot.cwd],
++    () => (recentOpen && files.length > 0 ? sharedFileReferences(bot, neededPaths) : EMPTY_SHARED_REFERENCES),
++    [recentOpen, files.length, neededPaths, bot.messages, bot.activeLeafId, bot.threadId, cwd],
 +  );
 +  const explorerBot = useMemo(() => ({ id: bot.id, threadId: bot.threadId }), [bot.id, bot.threadId]);
 +  const localNonceRef = useRef(0);
@@ -1329,13 +1379,12 @@ index 309c852..cd1b94e 100644
 +  && prev.bot.id === next.bot.id
 +  && prev.bot.threadId === next.bot.threadId
 +  && prev.bot.name === next.bot.name
-+  && prev.bot.cwd === next.bot.cwd
-+  && prev.bot.tasks === next.bot.tasks
++  && effectiveTaskCwd(prev.bot) === effectiveTaskCwd(next.bot)
 +  && prev.bot.activeLeafId === next.bot.activeLeafId
 +  && (prev.bot.messages === next.bot.messages || onlyStreamingLastMessageTextChanged(prev.bot, next.bot))
 +));
 diff --git a/src/components/ComputerPanel.simple.test.ts b/src/components/ComputerPanel.simple.test.ts
-index 865b622..45dc65e 100644
+index 865b6221cff3106259d0985102cce0656b2f6347..45dc65eef4f5c6a4faf82ca90126f1d49b43f9d2 100644
 --- a/src/components/ComputerPanel.simple.test.ts
 +++ b/src/components/ComputerPanel.simple.test.ts
 @@ -227,13 +227,13 @@ describe("Computer panel tabs", () => {
@@ -1356,7 +1405,7 @@ index 865b622..45dc65e 100644
  
    it("reads a Routines view stored by Advanced as the Computer tab in Simple", () => {
 diff --git a/src/components/ComputerPanel.tabs.test.ts b/src/components/ComputerPanel.tabs.test.ts
-index c78efba..abda032 100644
+index c78efba387e8deee84275312f2f8d428f663aa5b..abda0320f9c46a5a8d51204f5856672603a95e6f 100644
 --- a/src/components/ComputerPanel.tabs.test.ts
 +++ b/src/components/ComputerPanel.tabs.test.ts
 @@ -155,11 +155,11 @@ describe("Computer panel tab", () => {
@@ -1405,7 +1454,7 @@ index c78efba..abda032 100644
      await settle();
      expect(selected()).toBe("Phone");
 diff --git a/src/components/ComputerPanel.tsx b/src/components/ComputerPanel.tsx
-index fc7ef0b..8092c54 100644
+index fc7ef0b28ad4db70eeb2b201a018b3ed84446ed9..1155e4919c939309e08dddefeaef04d0ffb48628 100644
 --- a/src/components/ComputerPanel.tsx
 +++ b/src/components/ComputerPanel.tsx
 @@ -2,11 +2,12 @@ import { boatCapableEngine, cloudEngineOf } from "@/lib/remote-desktop";
@@ -1612,7 +1661,15 @@ index fc7ef0b..8092c54 100644
    useEffect(() => {
      if (panelView !== "computer") return;
      let alive = true;
-@@ -628,7 +672,7 @@ export function ComputerPanel({
+@@ -608,6 +652,7 @@ export function ComputerPanel({
+     if (phase !== "busy-boat") return;
+     let alive = true;
+     const check = () => {
++      if (typeof document !== "undefined" && document.hidden) return;
+       if (!profileBot.busy && livePlace === "cloud") {
+         setRetry((n) => n + 1);
+         return;
+@@ -628,7 +673,7 @@ export function ComputerPanel({
      };
    }, [phase, threadPath, profileBot.busy, livePlace]);
  
@@ -1621,7 +1678,7 @@ index fc7ef0b..8092c54 100644
    const liveTarget = !computerStatusCurrent ? null
      : phase === "vm" && vmStatus?.viewer_url && vmStatus.target_key ? viewerTargetId({ key: vmStatus.target_key })
        : cloudPreviewReady && cloudBackend === "vps" ? `vps/${bot.id}` : null;
-@@ -659,7 +703,7 @@ export function ComputerPanel({
+@@ -659,7 +704,7 @@ export function ComputerPanel({
    useEffect(() => { previewBusy.current = bot.busy; }, [bot.busy]);
    useEffect(() => {
      lastLiveAt.current = 0;
@@ -1630,7 +1687,7 @@ index fc7ef0b..8092c54 100644
      return listenLiveFrames({ screens: true,
        onFrame: (frame) => {
          if (frame.kind !== "screen" || frame.botId !== bot.id || frame.threadId !== bot.threadId) return;
-@@ -669,7 +713,7 @@ export function ComputerPanel({
+@@ -669,7 +714,7 @@ export function ComputerPanel({
          setPreviewRefreshing(false);
        },
      });
@@ -1639,7 +1696,23 @@ index fc7ef0b..8092c54 100644
  
    useEffect(() => {
      if (panelView !== "computer" || !cloudPreviewReady || viewerOpen || liveHere || !pageVisible || pending || controlPending) return;
-@@ -772,18 +816,24 @@ export function ComputerPanel({
+@@ -682,6 +727,7 @@ export function ComputerPanel({
+     setPreviewRefreshing(true);
+     const shoot = async () => {
+       if (inFlight || controller.signal.aborted) return;
++      if (typeof document !== "undefined" && document.hidden) return;
+       if (Date.now() - lastAttemptAt < (retryDelay ?? (previewBusy.current ? 4000 : 30_000))) return;
+       if (previewBusy.current && Date.now() - lastLiveAt.current < 10_000) return;
+       inFlight = true;
+@@ -737,6 +783,7 @@ export function ComputerPanel({
+     let initialAttempt = true;
+     const shoot = async () => {
+       if (inFlight || controller.signal.aborted) return;
++      if (typeof document !== "undefined" && document.hidden) return;
+       if (Date.now() - lastAttemptAt < (retryDelay ?? (bot.busy ? 3000 : 30_000))) return;
+       inFlight = true;
+       retryDelay = null;
+@@ -772,18 +819,25 @@ export function ComputerPanel({
    useEffect(() => {
      if (panelView !== "computer" || phase !== "local" || !computerStatusCurrent || !window.ogb || isLinux || !pageVisible) return;
      let alive = true;
@@ -1648,6 +1721,7 @@ index fc7ef0b..8092c54 100644
 -    const shoot = async () => {
 +    const shoot = async (initial = false) => {
 +      if (!alive || inFlight) return;
++      if (typeof document !== "undefined" && document.hidden) return;
 +      if (!initial && !isWindowActive()) return;
 +      inFlight = true;
        try {
@@ -1667,7 +1741,7 @@ index fc7ef0b..8092c54 100644
      return () => {
        alive = false;
        clearInterval(timer);
-@@ -801,7 +851,7 @@ export function ComputerPanel({
+@@ -801,7 +855,7 @@ export function ComputerPanel({
    const previewOpensDesktop = Boolean(frameSrc && (liveTarget || cloudPreviewReady));
  
    const signInHelp = control.help ?? null;
@@ -1676,7 +1750,7 @@ index fc7ef0b..8092c54 100644
    useEffect(() => {
      let alive = true;
      api(threadPath("computer/control"))
-@@ -1215,9 +1265,10 @@ export function ComputerPanel({
+@@ -1215,9 +1269,10 @@ export function ComputerPanel({
            {advanced && (
              <button
                onClick={() => {
@@ -1689,7 +1763,7 @@ index fc7ef0b..8092c54 100644
                }}
                className="absolute left-0 top-1/2 -translate-y-1/2 rounded-md p-1 text-ink-secondary hover:bg-control hover:text-ink"
                title={t("computer.botSettings")}
-@@ -1234,7 +1285,7 @@ export function ComputerPanel({
+@@ -1234,7 +1289,7 @@ export function ComputerPanel({
                return (
                  <button key={view} type="button" data-tour={tour} {...panelTabProps(view, view === panelView)} title={t(label)} onClick={() => chooseTab(view)} className={tabClass(view === panelView)}>
                    <Icon size={13} /> {t(label)}
@@ -1698,7 +1772,7 @@ index fc7ef0b..8092c54 100644
                  </button>
                );
              })}
-@@ -1242,7 +1293,7 @@ export function ComputerPanel({
+@@ -1242,7 +1297,7 @@ export function ComputerPanel({
            <button
              data-computer-panel-close
              onClick={() => {
@@ -1707,7 +1781,7 @@ index fc7ef0b..8092c54 100644
                dispatch({ type: "toggleComputer", open: false });
              }}
              className="absolute right-0 top-1/2 -translate-y-1/2 rounded-md p-1 text-ink-secondary hover:bg-control hover:text-ink"
-@@ -1254,6 +1305,7 @@ export function ComputerPanel({
+@@ -1254,6 +1309,7 @@ export function ComputerPanel({
          </div>
        </div>
  
@@ -1715,7 +1789,7 @@ index fc7ef0b..8092c54 100644
        {panelView === "routines" ? (
          <div {...tabPanelProps("routines")} className={cn("min-h-0 flex-1 overflow-y-auto px-4 pb-4", TAB_PANEL_FOCUS)}>
            <RoutinesSection key={bot.id} bot={bot} routines={botRoutines} runs={state.routineRuns} defaultRunOn={cloudRoutineReady ? "cloud" : "maus"} />
-@@ -1293,7 +1345,11 @@ export function ComputerPanel({
+@@ -1293,7 +1349,11 @@ export function ComputerPanel({
          </div>
        ) : panelView === "files" ? (
          <div {...tabPanelProps("files")} className={cn("flex min-h-0 flex-1 flex-col", TAB_PANEL_FOCUS)}>
@@ -1728,15 +1802,1048 @@ index fc7ef0b..8092c54 100644
          </div>
        ) : panelView === "android" && androidConnected ? (
          <div {...tabPanelProps("android")} className={cn("flex-1 overflow-y-auto px-4 pt-2", TAB_PANEL_FOCUS)}>
-@@ -1780,3 +1836,5 @@ export function ComputerPanel({
+@@ -1780,3 +1840,5 @@ export function ComputerPanel({
      </>
    );
  }
 +
 +export const MemoComputerPanel = memo(ComputerPanel);
+diff --git a/src/components/FilePreviewPanel.tsx b/src/components/FilePreviewPanel.tsx
+index d89b8b45bef800c3cfae16ffe74670ef8b01932e..606876ee72316d02e5c62adb807caccda17c6601 100644
+--- a/src/components/FilePreviewPanel.tsx
++++ b/src/components/FilePreviewPanel.tsx
+@@ -7,7 +7,7 @@ import { cn } from "@/lib/cn";
+ import { closeFilePreview, useFilePreview, type FilePreview } from "@/lib/file-preview";
+ import { t } from "@/lib/i18n";
+ import { useRoomPanel } from "@/lib/room-panel";
+-import { useStore } from "@/state/store";
++import { sameFields, useStoreSelector } from "@/state/store-select";
+ import { PANEL_MIN_WIDTH, useComputerPanelResize } from "./computer-panel-resize";
+ import { FilePreviewContent } from "./HtmlFilePreview";
+ 
+@@ -17,15 +17,21 @@ export function FilePreviewPanel({ threadId }: { threadId: string | undefined })
+   const preview = useFilePreview();
+   const appPreview = useAppPreview();
+   const roomPanel = useRoomPanel();
+-  const { state } = useStore();
+-  const otherPanel = state.computerOpen || state.settingsOpen || state.inspectorOpen || state.activityOpen || appPreview !== null || roomPanel !== null;
++  const { otherStorePanel, inChat } = useStoreSelector(
++    (state) => ({
++      otherStorePanel: state.computerOpen || state.settingsOpen || state.inspectorOpen || state.activityOpen,
++      inChat: state.activeView === "chat",
++    }),
++    sameFields,
++  );
++  const otherPanel = otherStorePanel || appPreview !== null || roomPanel !== null;
+   const hadOtherPanel = useRef(otherPanel);
+   useEffect(() => {
+     if (otherPanel && !hadOtherPanel.current) closeFilePreview();
+     hadOtherPanel.current = otherPanel;
+   }, [otherPanel]);
+   useEffect(() => closeFilePreview, [threadId]);
+-  if (!preview || otherPanel || state.activeView !== "chat") return null;
++  if (!preview || otherPanel || !inChat) return null;
+   return <FilePane key={`${preview.message.threadId}:${preview.message.messageId}:${preview.path}`} preview={preview} />;
+ }
+ 
+diff --git a/src/components/MarkdownMediaViewer.test.ts b/src/components/MarkdownMediaViewer.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..05d4eceeb1c67113cdfeeaad366817f3a97c2171
+--- /dev/null
++++ b/src/components/MarkdownMediaViewer.test.ts
+@@ -0,0 +1,298 @@
++// @vitest-environment happy-dom
++import { act, createElement } from "react";
++import { createRoot, type Root } from "react-dom/client";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import {
++  clampMediaScale,
++  MarkdownMediaViewer,
++  sanitizeDownloadBaseName,
++  type MarkdownMediaItem,
++} from "./MarkdownMediaViewer";
++import { ChatMarkdown, MarkdownMediaContext } from "./ChatMarkdown";
++import { resolveMarkdownWorkspaceImagePath } from "@/lib/workspace-explorer";
++
++describe("resolveMarkdownWorkspaceImagePath", () => {
++  it("resolves relative paths from the markdown file directory and blocks root escapes", () => {
++    expect(resolveMarkdownWorkspaceImagePath("docs/guide/intro.md", "./assets/arch.png", "/repo")).toBe(
++      "docs/guide/assets/arch.png",
++    );
++    expect(resolveMarkdownWorkspaceImagePath("docs/guide/intro.md", "../shared/flow.svg?v=1#top", "/repo")).toBe(
++      "docs/shared/flow.svg",
++    );
++    expect(resolveMarkdownWorkspaceImagePath("docs/guide/intro.md", "../../../etc/passwd", "/repo")).toBeNull();
++    expect(resolveMarkdownWorkspaceImagePath("intro.md", "../outside.png", "/repo")).toBeNull();
++  });
++
++  it("ignores external URLs and allows workspace-contained absolute paths", () => {
++    expect(resolveMarkdownWorkspaceImagePath("README.md", "https://example.com/a.png", "/repo")).toBeNull();
++    expect(resolveMarkdownWorkspaceImagePath("README.md", "data:image/png;base64,AAA", "/repo")).toBeNull();
++    expect(resolveMarkdownWorkspaceImagePath("README.md", "/repo/assets/logo.png", "/repo")).toBe("assets/logo.png");
++    expect(resolveMarkdownWorkspaceImagePath("README.md", "/other/assets/logo.png", "/repo")).toBeNull();
++    expect(resolveMarkdownWorkspaceImagePath("README.md", "file:///repo/docs/fig.png", "/repo")).toBe("docs/fig.png");
++  });
++});
++
++describe("MarkdownMediaViewer helpers", () => {
++  it("clamps zoom scale between 25% and 500%", () => {
++    expect(clampMediaScale(0.1)).toBe(0.25);
++    expect(clampMediaScale(1.25)).toBe(1.25);
++    expect(clampMediaScale(8)).toBe(5);
++    expect(clampMediaScale(Number.NaN)).toBe(1);
++  });
++
++  it("sanitizes download filenames", () => {
++    expect(sanitizeDownloadBaseName("Mermaid 图谱 #1: a/b")).toBe("Mermaid-图谱-#1-a-b");
++    expect(sanitizeDownloadBaseName("   ", "fallback")).toBe("fallback");
++  });
++});
++
++describe("MarkdownMediaViewer", () => {
++  let host: HTMLDivElement;
++  let root: Root;
++
++  const sampleItems: MarkdownMediaItem[] = [
++    {
++      kind: "mermaid",
++      id: "m1",
++      title: "Architecture Flow",
++      svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 40"><rect width="100" height="40"/></svg>',
++      code: "graph TD\n  A-->B",
++    },
++    {
++      kind: "image",
++      id: "i1",
++      title: "Preview Banner",
++      src: "blob:http://localhost/banner-1",
++      alt: "Banner",
++      downloadName: "banner.png",
++    },
++  ];
++
++  beforeEach(() => {
++    host = document.createElement("div");
++    document.body.appendChild(host);
++    root = createRoot(host);
++  });
++
++  afterEach(() => {
++    act(() => {
++      root.unmount();
++    });
++    host.remove();
++    vi.restoreAllMocks();
++  });
++
++  it("mounts via portal to document.body, navigates with keyboard/buttons, and closes on Esc or backdrop click", () => {
++    const onClose = vi.fn();
++    act(() => {
++      root.render(createElement(MarkdownMediaViewer, { items: sampleItems, initialIndex: 0, onClose }));
++    });
++
++    const backdrop = document.body.querySelector('[data-testid="markdown-media-viewer-backdrop"]') as HTMLElement | null;
++    expect(backdrop).not.toBeNull();
++    expect(backdrop?.className).toContain("z-[90]");
++    expect(document.body.querySelector('[data-testid="media-viewer-mermaid-svg"]')?.innerHTML).toContain("<svg");
++    expect(document.body.textContent).toContain("1 / 2");
++    expect(document.body.textContent).toContain("Architecture Flow");
++
++    // Next item via button
++    const nextBtn = document.body.querySelector('[data-testid="media-viewer-next"]') as HTMLButtonElement;
++    act(() => {
++      nextBtn.click();
++    });
++    expect(document.body.textContent).toContain("2 / 2");
++    expect(document.body.textContent).toContain("Preview Banner");
++    expect(document.body.querySelector('[data-testid="media-viewer-image"]')?.getAttribute("src")).toBe(
++      "blob:http://localhost/banner-1",
++    );
++
++    // Previous item via ArrowLeft
++    act(() => {
++      window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft" }));
++    });
++    expect(document.body.textContent).toContain("1 / 2");
++
++    // Close via Escape
++    act(() => {
++      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
++    });
++    expect(onClose).toHaveBeenCalledTimes(1);
++
++    // Close via backdrop mousedown
++    act(() => {
++      backdrop?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
++    });
++    expect(onClose).toHaveBeenCalledTimes(2);
++  });
++
++  it("supports zoom controls, wheel zoom, double-click Fit/100%, pan drag, and reset on navigation", () => {
++    act(() => {
++      root.render(createElement(MarkdownMediaViewer, { items: sampleItems, initialIndex: 0, onClose: vi.fn() }));
++    });
++
++    const canvas = document.body.querySelector('[data-testid="markdown-media-canvas"]') as HTMLDivElement;
++    const stage = document.body.querySelector('[data-testid="markdown-media-stage"]') as HTMLDivElement;
++    const scaleLabel = document.body.querySelector('[data-testid="media-viewer-scale-label"]') as HTMLSpanElement;
++
++    expect(canvas.getAttribute("data-zoom-mode")).toBe("fit");
++
++    // Zoom in button
++    const zoomInBtn = document.body.querySelector('[data-testid="media-viewer-zoom-in"]') as HTMLButtonElement;
++    act(() => {
++      zoomInBtn.click();
++    });
++    expect(canvas.getAttribute("data-zoom-mode")).toBe("manual");
++    expect(scaleLabel.textContent).toBe("125%");
++
++    // Wheel zoom out
++    act(() => {
++      canvas.dispatchEvent(new WheelEvent("wheel", { deltaY: 120, cancelable: true }));
++    });
++    expect(canvas.getAttribute("data-zoom-mode")).toBe("manual");
++
++    // Drag pan
++    act(() => {
++      canvas.dispatchEvent(new MouseEvent("mousedown", { button: 0, clientX: 100, clientY: 100, bubbles: true }));
++    });
++    act(() => {
++      window.dispatchEvent(new MouseEvent("mousemove", { clientX: 145, clientY: 125 }));
++      window.dispatchEvent(new MouseEvent("mouseup"));
++    });
++    expect(stage.style.transform).toContain("translate3d(45px, 25px, 0)");
++
++    // 100% button resets pan
++    const zoom100Btn = document.body.querySelector('[data-testid="media-viewer-zoom-100"]') as HTMLButtonElement;
++    act(() => {
++      zoom100Btn.click();
++    });
++    expect(scaleLabel.textContent).toBe("100%");
++    expect(stage.style.transform).toContain("translate3d(0px, 0px, 0)");
++
++    // Double-click toggles manual -> fit
++    act(() => {
++      canvas.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
++    });
++    expect(canvas.getAttribute("data-zoom-mode")).toBe("fit");
++
++    // Double-click again toggles fit -> 100%
++    act(() => {
++      canvas.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
++    });
++    expect(canvas.getAttribute("data-zoom-mode")).toBe("manual");
++    expect(scaleLabel.textContent).toBe("100%");
++  });
++
++  it("switches canvas backgrounds and handles Mermaid source toggle, copy, and SVG export", async () => {
++    const writeText = vi.fn().mockResolvedValue(undefined);
++    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
++    const createObjectURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:svg-export");
++    const revokeObjectURL = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
++    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
++
++    act(() => {
++      root.render(createElement(MarkdownMediaViewer, { items: sampleItems, initialIndex: 0, onClose: vi.fn() }));
++    });
++
++    const canvas = document.body.querySelector('[data-testid="markdown-media-canvas"]') as HTMLDivElement;
++    expect(canvas.getAttribute("data-bg-mode")).toBe("theme");
++
++    const checkerBtn = document.body.querySelector('[data-testid="media-viewer-bg-checkerboard"]') as HTMLButtonElement;
++    act(() => {
++      checkerBtn.click();
++    });
++    expect(canvas.getAttribute("data-bg-mode")).toBe("checkerboard");
++
++    // Toggle Mermaid source pane
++    const sourceBtn = document.body.querySelector('[data-testid="media-viewer-toggle-source"]') as HTMLButtonElement;
++    act(() => {
++      sourceBtn.click();
++    });
++    const sourcePane = document.body.querySelector('[data-testid="media-viewer-source-pane"]');
++    expect(sourcePane?.textContent).toContain("graph TD");
++
++    // Copy Mermaid source
++    const copyBtn = document.body.querySelector('[data-testid="media-viewer-copy-source"]') as HTMLButtonElement;
++    await act(async () => {
++      copyBtn.click();
++      await Promise.resolve();
++    });
++    expect(writeText).toHaveBeenCalledWith("graph TD\n  A-->B");
++
++    // Export SVG
++    const downloadSvgBtn = document.body.querySelector('[data-testid="media-viewer-download-svg"]') as HTMLButtonElement;
++    act(() => {
++      downloadSvgBtn.click();
++    });
++    expect(createObjectURL).toHaveBeenCalledTimes(1);
++    expect(clickSpy).toHaveBeenCalledTimes(1);
++
++    // Wait for revoke timeout
++    await new Promise((r) => setTimeout(r, 1050));
++    expect(revokeObjectURL).toHaveBeenCalledWith("blob:svg-export");
++  });
++});
++
++describe("ChatMarkdown MarkdownMediaContext integration", () => {
++  let host: HTMLDivElement;
++  let root: Root;
++
++  beforeEach(() => {
++    host = document.createElement("div");
++    document.body.appendChild(host);
++    root = createRoot(host);
++  });
++
++  afterEach(() => {
++    act(() => {
++      root.unmount();
++    });
++    host.remove();
++    vi.restoreAllMocks();
++  });
++
++  it("loads relative workspace images via fetchExplorerRawBlob and revokes object URL on unmount", async () => {
++    const fetchMock = vi.fn().mockResolvedValue(new Response(new Blob(["png-bytes"], { type: "image/png" }), { status: 200 }));
++    vi.stubGlobal("fetch", fetchMock);
++    const createObjectURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:ws-image-1");
++    const revokeObjectURL = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
++    const onOpenImage = vi.fn();
++
++    await act(async () => {
++      root.render(
++        createElement(
++          MarkdownMediaContext.Provider,
++          {
++            value: {
++              workspaceRoot: "/repo",
++              resolveWorkspaceImage: (rawSrc) => resolveMarkdownWorkspaceImagePath("docs/readme.md", rawSrc, "/repo"),
++              onOpenImage,
++            },
++          },
++          createElement(ChatMarkdown, { text: "![Diagram](./assets/arch.png)", cacheable: false }),
++        ),
++      );
++      await Promise.resolve();
++      await Promise.resolve();
++    });
++
++    expect(createObjectURL).toHaveBeenCalledTimes(1);
++    const img = host.querySelector("img") as HTMLImageElement | null;
++    expect(img).not.toBeNull();
++    expect(img?.getAttribute("src")).toBe("blob:ws-image-1");
++
++    act(() => {
++      img?.click();
++    });
++    expect(onOpenImage).toHaveBeenCalledWith(
++      expect.objectContaining({
++        src: "blob:ws-image-1",
++        alt: "Diagram",
++      }),
++    );
++
++    act(() => {
++      root.unmount();
++    });
++    expect(revokeObjectURL).toHaveBeenCalledWith("blob:ws-image-1");
++  });
++});
+diff --git a/src/components/MarkdownMediaViewer.tsx b/src/components/MarkdownMediaViewer.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..3dfe4e23a46711d965fde53828c9a5b833de01d7
+--- /dev/null
++++ b/src/components/MarkdownMediaViewer.tsx
+@@ -0,0 +1,685 @@
++import { useCallback, useEffect, useRef, useState } from "react";
++import { createPortal } from "react-dom";
++import {
++  Check,
++  ChevronLeft,
++  ChevronRight,
++  Code2,
++  Copy,
++  Download,
++  Maximize2,
++  Minus,
++  Plus,
++  RotateCcw,
++  X,
++} from "lucide-react";
++import { cn } from "@/lib/cn";
++import { explorerText } from "@/lib/workspace-explorer";
++
++export type MarkdownMediaItem =
++  | { kind: "mermaid"; id: string; title: string; svg: string; code: string }
++  | { kind: "image"; id: string; title: string; src: string; alt?: string; downloadName?: string };
++
++export interface MarkdownMediaViewerProps {
++  items: MarkdownMediaItem[];
++  initialIndex: number;
++  onClose: () => void;
++}
++
++export type CanvasBackgroundMode = "theme" | "light" | "dark" | "checkerboard";
++
++const MIN_SCALE = 0.25;
++const MAX_SCALE = 5;
++const ZOOM_STEP = 1.25;
++
++export function clampMediaScale(scale: number): number {
++  if (!Number.isFinite(scale)) return 1;
++  return Math.min(MAX_SCALE, Math.max(MIN_SCALE, Math.round(scale * 100) / 100));
++}
++
++export function sanitizeDownloadBaseName(name: string, fallback = "diagram"): string {
++  const cleaned = name
++    .trim()
++    .replace(/[\\/:*?"<>|\s]+/g, "-")
++    .replace(/-+/g, "-")
++    .replace(/^-+|-+$/g, "");
++  return cleaned || fallback;
++}
++
++export interface PreparedViewerSvg {
++  svg: string;
++  width: number;
++  height: number;
++}
++
++/**
++ * Normalizes a Mermaid/inline SVG for standalone modal viewing:
++ * 1. Scopes all `id` attributes and `#id` / `url(#id)` references to avoid colliding with the
++ *    underlying document's live SVG definitions (`<marker>`, `<clipPath>`, `<style>#id`).
++ * 2. Extracts intrinsic dimensions from `viewBox` (or numeric `width`/`height`) and writes
++ *    explicit pixel dimensions so `width="100%"` SVGs never collapse to 0x0 inside flex containers.
++ */
++export function prepareViewerSvg(rawSvg: string, scopeSuffix = "viewer"): PreparedViewerSvg {
++  let width = 0;
++  let height = 0;
++
++  const viewBoxMatch = /\bviewBox\s*=\s*["']\s*([+-]?[\d.]+)[,\s]+([+-]?[\d.]+)[,\s]+([+-]?[\d.]+)[,\s]+([+-]?[\d.]+)\s*["']/i.exec(rawSvg);
++  if (viewBoxMatch) {
++    const vbW = Number.parseFloat(viewBoxMatch[3]!);
++    const vbH = Number.parseFloat(viewBoxMatch[4]!);
++    if (Number.isFinite(vbW) && vbW > 0 && Number.isFinite(vbH) && vbH > 0) {
++      width = Math.ceil(vbW);
++      height = Math.ceil(vbH);
++    }
++  }
++
++  const openTagMatch = /<svg\b[^>]*>/i.exec(rawSvg);
++  if (openTagMatch && (width <= 0 || height <= 0)) {
++    const tag = openTagMatch[0];
++    const wMatch = /\bwidth\s*=\s*["']\s*([\d.]+)(?:px)?\s*["']/i.exec(tag);
++    const hMatch = /\bheight\s*=\s*["']\s*([\d.]+)(?:px)?\s*["']/i.exec(tag);
++    const parsedW = wMatch ? Number.parseFloat(wMatch[1]!) : 0;
++    const parsedH = hMatch ? Number.parseFloat(hMatch[1]!) : 0;
++    if (width <= 0 && Number.isFinite(parsedW) && parsedW > 0) width = Math.ceil(parsedW);
++    if (height <= 0 && Number.isFinite(parsedH) && parsedH > 0) height = Math.ceil(parsedH);
++  }
++
++  if (width <= 0) width = 800;
++  if (height <= 0) height = 500;
++
++  const safeSuffix = scopeSuffix.replace(/[^a-zA-Z0-9_-]/g, "") || "viewer";
++  const idMap = new Map<string, string>();
++  let scoped = rawSvg.replace(/\bid\s*=\s*(["'])([^"']+)\1/g, (_match, quote: string, id: string) => {
++    const next = `${id}-${safeSuffix}`;
++    idMap.set(id, next);
++    return `id=${quote}${next}${quote}`;
++  });
++
++  if (idMap.size > 0) {
++    const sortedIds = [...idMap.keys()].sort((a, b) => b.length - a.length);
++    const escaped = sortedIds.map((id) => id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
++    // Rewrite url(#id), href="#id", xlink:href="#id", and CSS #id selectors inside <style>.
++    scoped = scoped.replace(
++      new RegExp(`(url\\(\\s*["']?#|(?:xlink:)?href\\s*=\\s*["']#|#)(${escaped})(?=[)"'\\s.,:{>+~\\[]|$)`, "g"),
++      (_m, prefix: string, oldId: string) => `${prefix}${idMap.get(oldId) ?? oldId}`,
++    );
++  }
++
++  scoped = scoped.replace(/<svg\b([^>]*)>/i, (_match, attrs: string) => {
++    let nextAttrs = attrs
++      .replace(/\s+\bwidth\s*=\s*["'][^"']*["']/gi, "")
++      .replace(/\s+\bheight\s*=\s*["'][^"']*["']/gi, "")
++      .replace(/\bstyle\s*=\s*(["'])([^"']*)\1/i, (_sm, quote: string, css: string) => {
++        const cleaned = css
++          .replace(/(?:^|;)\s*max-width\s*:[^;]*/gi, "")
++          .replace(/(?:^|;)\s*width\s*:[^;]*/gi, "")
++          .replace(/(?:^|;)\s*height\s*:[^;]*/gi, "")
++          .replace(/^;+|;+$/g, "")
++          .trim();
++        return cleaned ? `style=${quote}${cleaned}${quote}` : "";
++      });
++    if (!/\bviewBox\s*=/i.test(nextAttrs)) {
++      nextAttrs += ` viewBox="0 0 ${width} ${height}"`;
++    }
++    return `<svg${nextAttrs} width="${width}" height="${height}">`;
++  });
++
++  return { svg: scoped, width, height };
++}
++
++const CHECKERBOARD_STYLE = {
++  backgroundImage:
++    "linear-gradient(45deg, rgba(128,128,128,0.14) 25%, transparent 25%), linear-gradient(-45deg, rgba(128,128,128,0.14) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(128,128,128,0.14) 75%), linear-gradient(-45deg, transparent 75%, rgba(128,128,128,0.14) 75%)",
++  backgroundSize: "16px 16px",
++  backgroundPosition: "0 0, 0 8px, 8px -8px, -8px 0px",
++};
++
++function canvasBackgroundClass(mode: CanvasBackgroundMode): string {
++  switch (mode) {
++    case "light":
++      return "bg-white text-neutral-900";
++    case "dark":
++      return "bg-[#111318] text-neutral-100";
++    case "checkerboard":
++      return "bg-neutral-900 text-neutral-100";
++    case "theme":
++    default:
++      return "bg-app text-ink";
++  }
++}
++
++export function MarkdownMediaViewer({ items, initialIndex, onClose }: MarkdownMediaViewerProps) {
++  const total = items.length;
++  const [index, setIndex] = useState(() => Math.min(Math.max(0, initialIndex), Math.max(0, total - 1)));
++  const [zoomMode, setZoomMode] = useState<"fit" | "manual">("fit");
++  const [scale, setScale] = useState(1);
++  const [pan, setPan] = useState({ x: 0, y: 0 });
++  const [dragging, setDragging] = useState(false);
++  const [bgMode, setBgMode] = useState<CanvasBackgroundMode>("theme");
++  const [showSource, setShowSource] = useState(false);
++  const [copiedSource, setCopiedSource] = useState(false);
++  const [imageLoadError, setImageLoadError] = useState(false);
++
++  const canvasRef = useRef<HTMLDivElement | null>(null);
++  const dialogRef = useRef<HTMLDivElement | null>(null);
++  const dragOriginRef = useRef<{ clientX: number; clientY: number; panX: number; panY: number; moved: boolean } | null>(null);
++  const suppressNextDoubleClickRef = useRef(false);
++  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
++
++  useEffect(() => {
++    setIndex(Math.min(Math.max(0, initialIndex), Math.max(0, items.length - 1)));
++  }, [initialIndex, items.length]);
++
++  const current = items[index] ?? null;
++
++  useEffect(() => {
++    setImageLoadError(false);
++  }, [current?.id, index]);
++
++  const preparedSvg = current?.kind === "mermaid"
++    ? prepareViewerSvg(current.svg, `v${index}`)
++    : null;
++
++  const resetView = useCallback((mode: "fit" | "manual" = "fit", nextScale = 1) => {
++    suppressNextDoubleClickRef.current = false;
++    setZoomMode(mode);
++    setScale(clampMediaScale(nextScale));
++    setPan({ x: 0, y: 0 });
++  }, []);
++
++  const navigate = useCallback((delta: number) => {
++    if (total <= 1) return;
++    setIndex((prev) => (prev + delta + total) % total);
++    setZoomMode("fit");
++    setScale(1);
++    setPan({ x: 0, y: 0 });
++    setCopiedSource(false);
++  }, [total]);
++
++  const zoomIn = useCallback(() => {
++    setZoomMode("manual");
++    setScale((prev) => clampMediaScale((zoomMode === "fit" ? 1 : prev) * ZOOM_STEP));
++  }, [zoomMode]);
++
++  const zoomOut = useCallback(() => {
++    setZoomMode("manual");
++    setScale((prev) => clampMediaScale((zoomMode === "fit" ? 1 : prev) / ZOOM_STEP));
++  }, [zoomMode]);
++
++  useEffect(() => {
++    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
++    dialogRef.current?.focus();
++
++    const onKeyDown = (event: KeyboardEvent) => {
++      if (event.key === "Escape") {
++        event.preventDefault();
++        onClose();
++        return;
++      }
++      if (event.key === "ArrowLeft" && total > 1) {
++        event.preventDefault();
++        navigate(-1);
++        return;
++      }
++      if (event.key === "ArrowRight" && total > 1) {
++        event.preventDefault();
++        navigate(1);
++        return;
++      }
++      if ((event.metaKey || event.ctrlKey) && (event.key === "=" || event.key === "+")) {
++        event.preventDefault();
++        zoomIn();
++        return;
++      }
++      if ((event.metaKey || event.ctrlKey) && event.key === "-") {
++        event.preventDefault();
++        zoomOut();
++        return;
++      }
++      if ((event.metaKey || event.ctrlKey) && event.key === "0") {
++        event.preventDefault();
++        resetView("fit", 1);
++      }
++    };
++
++    window.addEventListener("keydown", onKeyDown);
++    return () => {
++      window.removeEventListener("keydown", onKeyDown);
++      if (copyTimerRef.current) {
++        clearTimeout(copyTimerRef.current);
++        copyTimerRef.current = null;
++      }
++      previousFocus?.focus();
++    };
++  }, [navigate, onClose, resetView, total, zoomIn, zoomOut]);
++
++  useEffect(() => {
++    const canvas = canvasRef.current;
++    if (!canvas) return;
++    const onWheel = (event: WheelEvent) => {
++      event.preventDefault();
++      const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
++      setZoomMode("manual");
++      setScale((prev) => clampMediaScale((zoomMode === "fit" ? 1 : prev) * factor));
++    };
++    canvas.addEventListener("wheel", onWheel, { passive: false });
++    return () => canvas.removeEventListener("wheel", onWheel);
++  }, [zoomMode]);
++
++  useEffect(() => {
++    if (!dragging) return;
++    const onMouseMove = (event: MouseEvent) => {
++      const origin = dragOriginRef.current;
++      if (!origin) return;
++      const dx = event.clientX - origin.clientX;
++      const dy = event.clientY - origin.clientY;
++      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
++        origin.moved = true;
++      }
++      setPan({ x: origin.panX + dx, y: origin.panY + dy });
++    };
++    const onMouseUp = () => {
++      if (dragOriginRef.current?.moved) {
++        suppressNextDoubleClickRef.current = true;
++      }
++      dragOriginRef.current = null;
++      setDragging(false);
++    };
++    window.addEventListener("mousemove", onMouseMove);
++    window.addEventListener("mouseup", onMouseUp);
++    return () => {
++      window.removeEventListener("mousemove", onMouseMove);
++      window.removeEventListener("mouseup", onMouseUp);
++    };
++  }, [dragging]);
++
++  const handleCanvasMouseDown = (event: React.MouseEvent<HTMLDivElement>) => {
++    if (event.button !== 0) return;
++    event.preventDefault();
++    suppressNextDoubleClickRef.current = false;
++    dragOriginRef.current = {
++      clientX: event.clientX,
++      clientY: event.clientY,
++      panX: pan.x,
++      panY: pan.y,
++      moved: false,
++    };
++    setDragging(true);
++  };
++
++  const handleCanvasDoubleClick = () => {
++    if (suppressNextDoubleClickRef.current) {
++      suppressNextDoubleClickRef.current = false;
++      return;
++    }
++    if (zoomMode === "fit") {
++      resetView("manual", 1);
++    } else {
++      resetView("fit", 1);
++    }
++  };
++
++  const handleCopyMermaidSource = async () => {
++    if (!current || current.kind !== "mermaid") return;
++    try {
++      const copyFn = window.ogb?.copyText
++        ? window.ogb.copyText(current.code)
++        : navigator.clipboard?.writeText(current.code);
++      await Promise.resolve(copyFn);
++      setCopiedSource(true);
++      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
++      copyTimerRef.current = setTimeout(() => {
++        copyTimerRef.current = null;
++        setCopiedSource(false);
++      }, 1600);
++    } catch {
++      setCopiedSource(false);
++    }
++  };
++
++  const handleDownloadSvg = () => {
++    if (!current || current.kind !== "mermaid") return;
++    const blob = new Blob([current.svg], { type: "image/svg+xml;charset=utf-8" });
++    const url = URL.createObjectURL(blob);
++    const link = document.createElement("a");
++    link.href = url;
++    link.download = `${sanitizeDownloadBaseName(current.title, "mermaid-diagram")}.svg`;
++    document.body.appendChild(link);
++    link.click();
++    link.remove();
++    setTimeout(() => URL.revokeObjectURL(url), 1000);
++  };
++
++  if (!current || typeof document === "undefined") return null;
++
++  const zoomPercent = zoomMode === "fit" ? explorerText("适应", "Fit") : `${Math.round(scale * 100)}%`;
++
++  const bgOptions: Array<{ id: CanvasBackgroundMode; label: string; title: string }> = [
++    { id: "theme", label: explorerText("主题", "Theme"), title: explorerText("跟随当前主题", "Follow current theme") },
++    { id: "light", label: explorerText("浅色", "Light"), title: explorerText("浅色白底", "Light background") },
++    { id: "dark", label: explorerText("深色", "Dark"), title: explorerText("深色暗底", "Dark background") },
++    { id: "checkerboard", label: explorerText("棋盘", "Grid"), title: explorerText("透明棋盘格", "Checkerboard background") },
++  ];
++
++  return createPortal(
++    <div
++      data-testid="markdown-media-viewer-backdrop"
++      className="fixed inset-0 z-[90] flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm sm:p-5"
++      onMouseDown={(event) => {
++        if (event.target === event.currentTarget) onClose();
++      }}
++    >
++      <div
++        ref={dialogRef}
++        role="dialog"
++        aria-modal="true"
++        aria-label={current.title}
++        tabIndex={-1}
++        data-testid="markdown-media-viewer"
++        className="flex h-full max-h-[92vh] w-full max-w-[1360px] flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#16181d] text-white shadow-2xl outline-none"
++      >
++        <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-black/40 px-4 py-2.5">
++          <div className="flex min-w-0 items-center gap-2.5">
++            <span className="rounded border border-white/15 bg-white/10 px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-white/80">
++              {index + 1} / {total}
++            </span>
++            <span className="truncate text-[13px] font-medium text-white">{current.title}</span>
++          </div>
++
++          <div className="flex flex-wrap items-center gap-1.5">
++            {total > 1 && (
++              <div className="mr-1 flex items-center rounded-lg border border-white/10 bg-white/[0.04] p-0.5">
++                <button
++                  type="button"
++                  data-testid="media-viewer-prev"
++                  onClick={() => navigate(-1)}
++                  title={explorerText("上一项 (←)", "Previous (←)")}
++                  aria-label={explorerText("上一项", "Previous item")}
++                  className="flex size-7 items-center justify-center rounded-md text-white/75 transition-colors hover:bg-white/10 hover:text-white"
++                >
++                  <ChevronLeft size={15} />
++                </button>
++                <button
++                  type="button"
++                  data-testid="media-viewer-next"
++                  onClick={() => navigate(1)}
++                  title={explorerText("下一项 (→)", "Next (→)")}
++                  aria-label={explorerText("下一项", "Next item")}
++                  className="flex size-7 items-center justify-center rounded-md text-white/75 transition-colors hover:bg-white/10 hover:text-white"
++                >
++                  <ChevronRight size={15} />
++                </button>
++              </div>
++            )}
++
++            <div className="flex items-center rounded-lg border border-white/10 bg-white/[0.04] p-0.5">
++              <button
++                type="button"
++                data-testid="media-viewer-zoom-out"
++                onClick={zoomOut}
++                disabled={zoomMode === "manual" && scale <= MIN_SCALE}
++                title={explorerText("缩小", "Zoom out")}
++                aria-label={explorerText("缩小", "Zoom out")}
++                className="flex size-7 items-center justify-center rounded-md text-white/75 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-35"
++              >
++                <Minus size={14} />
++              </button>
++              <span
++                data-testid="media-viewer-scale-label"
++                className="min-w-[52px] px-1.5 text-center font-mono text-[11px] tabular-nums text-white/85"
++              >
++                {zoomPercent}
++              </span>
++              <button
++                type="button"
++                data-testid="media-viewer-zoom-in"
++                onClick={zoomIn}
++                disabled={zoomMode === "manual" && scale >= MAX_SCALE}
++                title={explorerText("放大", "Zoom in")}
++                aria-label={explorerText("放大", "Zoom in")}
++                className="flex size-7 items-center justify-center rounded-md text-white/75 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-35"
++              >
++                <Plus size={14} />
++              </button>
++              <button
++                type="button"
++                data-testid="media-viewer-zoom-100"
++                onClick={() => resetView("manual", 1)}
++                className={cn(
++                  "rounded-md px-2 py-1 font-mono text-[11px] transition-colors",
++                  zoomMode === "manual" && scale === 1
++                    ? "bg-white/15 font-medium text-white"
++                    : "text-white/70 hover:bg-white/10 hover:text-white",
++                )}
++              >
++                100%
++              </button>
++              <button
++                type="button"
++                data-testid="media-viewer-zoom-fit"
++                onClick={() => resetView("fit", 1)}
++                className={cn(
++                  "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors",
++                  zoomMode === "fit"
++                    ? "bg-white/15 font-medium text-white"
++                    : "text-white/70 hover:bg-white/10 hover:text-white",
++                )}
++              >
++                <RotateCcw size={11} />
++                <span>{explorerText("适应", "Fit")}</span>
++              </button>
++            </div>
++
++            <div
++              className="flex items-center rounded-lg border border-white/10 bg-white/[0.04] p-0.5"
++              role="group"
++              aria-label={explorerText("画布底色", "Canvas background")}
++            >
++              {bgOptions.map((option) => (
++                <button
++                  key={option.id}
++                  type="button"
++                  data-testid={`media-viewer-bg-${option.id}`}
++                  onClick={() => setBgMode(option.id)}
++                  title={option.title}
++                  aria-pressed={bgMode === option.id}
++                  className={cn(
++                    "rounded-md px-2 py-1 text-[11px] transition-colors",
++                    bgMode === option.id
++                      ? "bg-white/15 font-medium text-white"
++                      : "text-white/65 hover:bg-white/10 hover:text-white",
++                  )}
++                >
++                  {option.label}
++                </button>
++              ))}
++            </div>
++
++            {current.kind === "mermaid" ? (
++              <>
++                <button
++                  type="button"
++                  data-testid="media-viewer-toggle-source"
++                  onClick={() => setShowSource((prev) => !prev)}
++                  aria-pressed={showSource}
++                  className={cn(
++                    "inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] transition-colors",
++                    showSource
++                      ? "border-accent/60 bg-accent/20 text-white"
++                      : "border-white/10 bg-white/[0.04] text-white/80 hover:bg-white/10 hover:text-white",
++                  )}
++                >
++                  <Code2 size={13} />
++                  <span>{explorerText("源码", "Source")}</span>
++                </button>
++                <button
++                  type="button"
++                  data-testid="media-viewer-copy-source"
++                  onClick={() => void handleCopyMermaidSource()}
++                  className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] text-white/80 transition-colors hover:bg-white/10 hover:text-white"
++                >
++                  {copiedSource ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
++                  <span>{copiedSource ? explorerText("已复制", "Copied") : explorerText("复制源码", "Copy")}</span>
++                </button>
++                <button
++                  type="button"
++                  data-testid="media-viewer-download-svg"
++                  onClick={handleDownloadSvg}
++                  className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] text-white/80 transition-colors hover:bg-white/10 hover:text-white"
++                >
++                  <Download size={13} />
++                  <span>{explorerText("导出 SVG", "Export SVG")}</span>
++                </button>
++              </>
++            ) : (
++              <a
++                data-testid="media-viewer-download-image"
++                href={current.src}
++                download={current.downloadName ?? sanitizeDownloadBaseName(current.title, "image")}
++                className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] text-white/80 transition-colors hover:bg-white/10 hover:text-white"
++              >
++                <Download size={13} />
++                <span>{explorerText("下载原图", "Download")}</span>
++              </a>
++            )}
++
++            <button
++              type="button"
++              data-testid="media-viewer-close"
++              onClick={onClose}
++              title={explorerText("关闭 (Esc)", "Close (Esc)")}
++              aria-label={explorerText("关闭", "Close")}
++              className="ml-1 flex size-8 items-center justify-center rounded-lg text-white/70 transition-colors hover:bg-white/10 hover:text-white"
++            >
++              <X size={17} />
++            </button>
++          </div>
++        </header>
++
++        <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
++          <div
++            ref={canvasRef}
++            data-testid="markdown-media-canvas"
++            data-bg-mode={bgMode}
++            data-zoom-mode={zoomMode}
++            onMouseDown={handleCanvasMouseDown}
++            onDoubleClick={handleCanvasDoubleClick}
++            style={bgMode === "checkerboard" ? CHECKERBOARD_STYLE : undefined}
++            className={cn(
++              "relative flex min-h-0 flex-1 select-none items-center justify-center overflow-hidden p-6 transition-colors",
++              dragging ? "cursor-grabbing" : "cursor-grab",
++              canvasBackgroundClass(bgMode),
++            )}
++          >
++            {total > 1 && (
++              <>
++                <button
++                  type="button"
++                  onMouseDown={(event) => event.stopPropagation()}
++                  onDoubleClick={(event) => event.stopPropagation()}
++                  onClick={() => navigate(-1)}
++                  aria-label={explorerText("上一项", "Previous item")}
++                  className="absolute left-3 top-1/2 z-10 flex size-9 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/50 text-white/85 backdrop-blur-sm transition-colors hover:bg-black/75 hover:text-white"
++                >
++                  <ChevronLeft size={18} />
++                </button>
++                <button
++                  type="button"
++                  onMouseDown={(event) => event.stopPropagation()}
++                  onDoubleClick={(event) => event.stopPropagation()}
++                  onClick={() => navigate(1)}
++                  aria-label={explorerText("下一项", "Next item")}
++                  className="absolute right-3 top-1/2 z-10 flex size-9 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/50 text-white/85 backdrop-blur-sm transition-colors hover:bg-black/75 hover:text-white"
++                >
++                  <ChevronRight size={18} />
++                </button>
++              </>
++            )}
++
++            <div
++              data-testid="markdown-media-stage"
++              style={{
++                transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoomMode === "fit" ? 1 : scale})`,
++                transformOrigin: "center center",
++              }}
++              className={cn(
++                "flex items-center justify-center",
++                dragging ? "" : "transition-transform duration-100 ease-out",
++                zoomMode === "fit" ? "max-h-full max-w-full" : "",
++              )}
++            >
++              {current.kind === "mermaid" && preparedSvg ? (
++                <div
++                  data-testid="media-viewer-mermaid-svg"
++                  style={
++                    zoomMode === "fit"
++                      ? {
++                          width: `min(${preparedSvg.width}px, calc(100vw - 8rem))`,
++                          maxHeight: "calc(92vh - 11rem)",
++                          aspectRatio: `${preparedSvg.width} / ${preparedSvg.height}`,
++                        }
++                      : {
++                          width: `${preparedSvg.width}px`,
++                          height: `${preparedSvg.height}px`,
++                        }
++                  }
++                  className="flex items-center justify-center rounded-lg p-3 [&_svg]:block [&_svg]:h-full [&_svg]:w-full"
++                  dangerouslySetInnerHTML={{ __html: preparedSvg.svg }}
++                />
++              ) : current.kind === "image" && imageLoadError ? (
++                <div
++                  role="alert"
++                  className="rounded-xl border border-danger/30 bg-danger/10 px-5 py-4 text-center text-[13px] text-danger"
++                >
++                  {explorerText("图片加载失败，请返回文档重试或点击右上角下载原图。", "Failed to load image. Retry from the document or download the original.")}
++                </div>
++              ) : current.kind === "image" ? (
++                <img
++                  data-testid="media-viewer-image"
++                  src={current.src}
++                  alt={current.alt ?? current.title}
++                  draggable={false}
++                  onError={() => setImageLoadError(true)}
++                  className={cn(
++                    "block rounded-lg object-contain shadow-lg",
++                    zoomMode === "fit" ? "max-h-[calc(92vh-11rem)] max-w-[calc(100vw-8rem)]" : "max-h-none max-w-none",
++                  )}
++                />
++              ) : null}
++            </div>
++
++            <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-white/10 bg-black/55 px-3 py-1 text-[11px] text-white/70 backdrop-blur-sm">
++              <span className="inline-flex items-center gap-1.5">
++                <Maximize2 size={11} />
++                <span>{explorerText("滚轮缩放 · 拖拽平移 · 双击切换适应/100%", "Scroll to zoom · Drag to pan · Double-click Fit/100%")}</span>
++              </span>
++            </div>
++          </div>
++
++          {current.kind === "mermaid" && showSource && (
++            <aside
++              data-testid="media-viewer-source-pane"
++              className="flex max-h-[38vh] shrink-0 flex-col border-t border-white/10 bg-[#0f1115] lg:max-h-none lg:w-[360px] lg:border-l lg:border-t-0"
++            >
++              <div className="flex items-center justify-between border-b border-white/10 px-3.5 py-2 text-[11px] font-medium text-white/75">
++                <span>{explorerText("Mermaid 源码", "Mermaid Source")}</span>
++                <button
++                  type="button"
++                  onClick={() => void handleCopyMermaidSource()}
++                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-white/70 hover:bg-white/10 hover:text-white"
++                >
++                  {copiedSource ? <Check size={11} className="text-emerald-400" /> : <Copy size={11} />}
++                  <span>{copiedSource ? explorerText("已复制", "Copied") : explorerText("复制", "Copy")}</span>
++                </button>
++              </div>
++              <pre className="min-h-0 flex-1 overflow-auto p-3.5 font-mono text-[12px] leading-relaxed text-white/85">
++                <code>{current.code}</code>
++              </pre>
++            </aside>
++          )}
++        </div>
++      </div>
++    </div>,
++    document.body,
++  );
++}
 diff --git a/src/components/RoomComputerPanel.test.ts b/src/components/RoomComputerPanel.test.ts
 new file mode 100644
-index 0000000..d5b3501
+index 0000000000000000000000000000000000000000..d5b35016954d62455665601866e6ba5934eb75b4
 --- /dev/null
 +++ b/src/components/RoomComputerPanel.test.ts
 @@ -0,0 +1,173 @@
@@ -1915,7 +3022,7 @@ index 0000000..d5b3501
 +});
 diff --git a/src/components/RoomComputerPanel.tsx b/src/components/RoomComputerPanel.tsx
 new file mode 100644
-index 0000000..7d69ec0
+index 0000000000000000000000000000000000000000..7d69ec002f5810fe119cd16591110029c8b25348
 --- /dev/null
 +++ b/src/components/RoomComputerPanel.tsx
 @@ -0,0 +1,89 @@
@@ -2010,7 +3117,7 @@ index 0000000..7d69ec0
 +});
 diff --git a/src/components/RoomFilesPanel.tsx b/src/components/RoomFilesPanel.tsx
 new file mode 100644
-index 0000000..32608ab
+index 0000000000000000000000000000000000000000..32608ab76d369ca89dc00e6e3383825ab310b80c
 --- /dev/null
 +++ b/src/components/RoomFilesPanel.tsx
 @@ -0,0 +1,147 @@
@@ -2163,15 +3270,15 @@ index 0000000..32608ab
 +}
 diff --git a/src/components/WorkspaceExplorer.navigation.test.ts b/src/components/WorkspaceExplorer.navigation.test.ts
 new file mode 100644
-index 0000000..8aee18f
+index 0000000000000000000000000000000000000000..c0f5d5dd6d96775bfb6aa13f405e7d3a66f470a5
 --- /dev/null
 +++ b/src/components/WorkspaceExplorer.navigation.test.ts
-@@ -0,0 +1,99 @@
+@@ -0,0 +1,100 @@
 +// @vitest-environment happy-dom
 +import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 +import { tmpdir } from "node:os";
 +import { join } from "node:path";
-+import { act, createElement } from "react";
++import { act, createContext, createElement } from "react";
 +import { createRoot, type Root } from "react-dom/client";
 +import { afterEach, beforeEach, expect, it, vi } from "vitest";
 +import { listExplorerDirectory, readExplorerFile } from "../../server/workspace-explorer";
@@ -2185,6 +3292,7 @@ index 0000000..8aee18f
 +  ChatMarkdown: ({ text }: { text: string }) => createElement("div", { "data-document": true }, text),
 +  ensureChatKatex: () => Promise.resolve(),
 +  auditChatMarkdownLatex: () => ({ totalFormulas: 0, displayCount: 0, inlineCount: 0, macroCount: 0, issues: [] }),
++  MarkdownMediaContext: createContext(null),
 +}));
 +
 +import { WorkspaceExplorer } from "./WorkspaceExplorer";
@@ -2268,12 +3376,12 @@ index 0000000..8aee18f
 +});
 diff --git a/src/components/WorkspaceExplorer.test.ts b/src/components/WorkspaceExplorer.test.ts
 new file mode 100644
-index 0000000..968e640
+index 0000000000000000000000000000000000000000..3b93629d28b2336184e16faa6c0482f931e1ddff
 --- /dev/null
 +++ b/src/components/WorkspaceExplorer.test.ts
-@@ -0,0 +1,928 @@
+@@ -0,0 +1,929 @@
 +// @vitest-environment happy-dom
-+import { act, createElement } from "react";
++import { act, createContext, createElement } from "react";
 +import { flushSync } from "react-dom";
 +import { createRoot, type Root } from "react-dom/client";
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -2306,6 +3414,7 @@ index 0000000..968e640
 +    }, text),
 +  ensureChatKatex: () => Promise.resolve(),
 +  auditChatMarkdownLatex: () => ({ totalFormulas: 3, displayCount: 1, inlineCount: 2, macroCount: 0, issues: [] }),
++  MarkdownMediaContext: createContext(null),
 +}));
 +
 +import {
@@ -3202,10 +4311,10 @@ index 0000000..968e640
 +});
 diff --git a/src/components/WorkspaceExplorer.tsx b/src/components/WorkspaceExplorer.tsx
 new file mode 100644
-index 0000000..54f66d3
+index 0000000000000000000000000000000000000000..b3a0eecaea3ef1ec87ba06a8774d88d9b42ed465
 --- /dev/null
 +++ b/src/components/WorkspaceExplorer.tsx
-@@ -0,0 +1,3036 @@
+@@ -0,0 +1,3260 @@
 +import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 +import {
 +  AlertTriangle,
@@ -3224,6 +4333,7 @@ index 0000000..54f66d3
 +  Folder,
 +  FolderOpen,
 +  FolderSearch,
++  Images,
 +  Loader2,
 +  MessageSquarePlus,
 +  PanelBottom,
@@ -3281,6 +4391,7 @@ index 0000000..54f66d3
 +  readRecentExplorerRoots,
 +  relativePathWithinRoot,
 +  rememberExplorerRoot,
++  resolveMarkdownWorkspaceImagePath,
 +  saveExplorerFile,
 +  swapExplorerLayout,
 +  writeExplorerLayout,
@@ -3304,7 +4415,15 @@ index 0000000..54f66d3
 +  lineRangeFromTextarea,
 +} from "@/lib/workspace-explorer-selection";
 +import type { Bot } from "@/state/store";
-+import { auditChatMarkdownLatex, ChatMarkdown, ensureChatKatex, type LatexAuditReport } from "./ChatMarkdown";
++import {
++  auditChatMarkdownLatex,
++  ChatMarkdown,
++  ensureChatKatex,
++  MarkdownMediaContext,
++  type LatexAuditReport,
++  type MarkdownMediaContextValue,
++} from "./ChatMarkdown";
++import { MarkdownMediaViewer, type MarkdownMediaItem } from "./MarkdownMediaViewer";
 +import { mayHoldMath } from "@/lib/markdown-stream-blocks";
 +
 +const MAX_INACTIVE_LOADED_CLEAN_TABS = 4;
@@ -3316,6 +4435,81 @@ index 0000000..54f66d3
 +  macroCount: 0,
 +  issues: [],
 +};
++
++interface CollectedMarkdownMedia {
++  item: MarkdownMediaItem;
++  element: HTMLElement;
++}
++
++function countMarkdownMedia(container: HTMLElement | null): number {
++  if (!container) return 0;
++  let count = 0;
++  const nodes = container.querySelectorAll("[data-mermaid-diagram], img");
++  nodes.forEach((node) => {
++    if (!(node instanceof HTMLElement)) return;
++    if (node.hasAttribute("data-mermaid-diagram")) {
++      if (node.querySelector("svg")) count += 1;
++      return;
++    }
++    if (node instanceof HTMLImageElement) {
++      const src = node.getAttribute("src") ?? "";
++      if (!src || node.getAttribute("data-image-failed") === "true") return;
++      if (node.complete && node.naturalWidth === 0 && node.naturalHeight === 0 && !/^(?:blob:|data:)/i.test(src) && !src.startsWith("http")) {
++        return;
++      }
++      count += 1;
++    }
++  });
++  return count;
++}
++
++function collectMarkdownMedia(container: HTMLElement | null): CollectedMarkdownMedia[] {
++  if (!container) return [];
++  const collected: CollectedMarkdownMedia[] = [];
++  let mermaidCount = 0;
++  let imageCount = 0;
++  const nodes = container.querySelectorAll("[data-mermaid-diagram], img");
++  nodes.forEach((node, idx) => {
++    if (!(node instanceof HTMLElement)) return;
++    if (node.hasAttribute("data-mermaid-diagram")) {
++      const svgEl = node.querySelector("svg");
++      if (!svgEl) return;
++      mermaidCount += 1;
++      const code = node.getAttribute("data-mermaid-code") ?? "";
++      collected.push({
++        element: node,
++        item: {
++          kind: "mermaid",
++          id: `mermaid-${idx}`,
++          title: explorerText(`Mermaid 图谱 #${mermaidCount}`, `Mermaid Diagram #${mermaidCount}`),
++          svg: svgEl.outerHTML,
++          code,
++        },
++      });
++      return;
++    }
++    if (node instanceof HTMLImageElement) {
++      const src = node.getAttribute("src") ?? "";
++      if (!src || node.getAttribute("data-image-failed") === "true") return;
++      if (node.complete && node.naturalWidth === 0 && node.naturalHeight === 0 && !/^(?:blob:|data:)/i.test(src) && !src.startsWith("http")) {
++        return;
++      }
++      imageCount += 1;
++      const alt = node.getAttribute("alt")?.trim() || undefined;
++      collected.push({
++        element: node,
++        item: {
++          kind: "image",
++          id: `image-${idx}`,
++          title: alt || explorerText(`图片 #${imageCount}`, `Image #${imageCount}`),
++          src,
++          alt,
++        },
++      });
++    }
++  });
++  return collected;
++}
 +
 +function trimInactiveCleanTabBodies(tabs: OpenFileTab[], keepPaths: readonly (string | null | undefined)[]): OpenFileTab[] {
 +  const keepSet = new Set(keepPaths.filter((p): p is string => Boolean(p)));
@@ -5111,6 +6305,114 @@ index 0000000..54f66d3
 +    });
 +  }, [activeTab]);
 +
++  const markdownPreviewRef = useRef<HTMLDivElement | null>(null);
++  const [mediaViewerState, setMediaViewerState] = useState<{ items: MarkdownMediaItem[]; initialIndex: number } | null>(null);
++  const [markdownMediaCount, setMarkdownMediaCount] = useState(0);
++
++  const activeTabRoot = activeTab?.data?.root ?? resolvedRoot ?? targetRoot;
++  const isActiveMarkdownPreview = Boolean(activeTab && activeTab.mode === "preview" && isMarkdownFile(activeTab.name));
++
++  useEffect(() => {
++    setMediaViewerState(null);
++  }, [activeTabPath, activeTab?.mode, bot.id]);
++
++  useEffect(() => {
++    if (!isActiveMarkdownPreview) {
++      setMarkdownMediaCount(0);
++      return;
++    }
++    const containerEl = markdownPreviewRef.current;
++    if (!containerEl) {
++      setMarkdownMediaCount(0);
++      return;
++    }
++    const syncCount = () => {
++      setMarkdownMediaCount(countMarkdownMedia(containerEl));
++    };
++    syncCount();
++    if (typeof MutationObserver === "undefined") return;
++    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
++    const scheduleSync = () => {
++      if (debounceTimer !== null) clearTimeout(debounceTimer);
++      debounceTimer = setTimeout(() => {
++        debounceTimer = null;
++        syncCount();
++      }, 120);
++    };
++    const observer = new MutationObserver(scheduleSync);
++    observer.observe(containerEl, { childList: true, subtree: true, attributes: true, attributeFilter: ["src", "data-image-failed"] });
++    return () => {
++      if (debounceTimer !== null) clearTimeout(debounceTimer);
++      observer.disconnect();
++    };
++  }, [isActiveMarkdownPreview, activeTab?.path, activeTab?.dirty, activeTab?.draft, activeTab?.data]);
++
++  const openMarkdownMediaGallery = useCallback((initialIndex = 0) => {
++    const entries = collectMarkdownMedia(markdownPreviewRef.current);
++    if (entries.length === 0) return;
++    setMediaViewerState({
++      items: entries.map((entry) => entry.item),
++      initialIndex: Math.min(Math.max(0, initialIndex), entries.length - 1),
++    });
++  }, []);
++
++  const markdownMediaContextValue = useMemo<MarkdownMediaContextValue | null>(() => {
++    if (!isActiveMarkdownPreview || !activeTab) return null;
++    return {
++      workspaceRoot: activeTabRoot,
++      resolveWorkspaceImage: (rawSrc: string) => resolveMarkdownWorkspaceImagePath(activeTab.path, rawSrc, activeTabRoot),
++      onOpenMermaid: ({ svg, code, element }) => {
++        const entries = collectMarkdownMedia(markdownPreviewRef.current);
++        if (entries.length === 0) {
++          setMediaViewerState({
++            items: [{
++              kind: "mermaid",
++              id: "mermaid-0",
++              title: explorerText("Mermaid 图谱 #1", "Mermaid Diagram #1"),
++              svg,
++              code,
++            }],
++            initialIndex: 0,
++          });
++          return;
++        }
++        const matchedIndex = entries.findIndex((entry) =>
++          entry.item.kind === "mermaid"
++          && ((element && (entry.element === element || element.contains(entry.element))) || entry.item.code === code),
++        );
++        setMediaViewerState({
++          items: entries.map((entry) => entry.item),
++          initialIndex: matchedIndex >= 0 ? matchedIndex : 0,
++        });
++      },
++      onOpenImage: ({ src, alt, name, element }) => {
++        const entries = collectMarkdownMedia(markdownPreviewRef.current);
++        if (entries.length === 0) {
++          setMediaViewerState({
++            items: [{
++              kind: "image",
++              id: "image-0",
++              title: name || alt || explorerText("图片 #1", "Image #1"),
++              src,
++              alt,
++              downloadName: name,
++            }],
++            initialIndex: 0,
++          });
++          return;
++        }
++        const matchedIndex = entries.findIndex((entry) =>
++          entry.item.kind === "image"
++          && ((element && entry.element === element) || entry.item.src === src),
++        );
++        setMediaViewerState({
++          items: entries.map((entry) => entry.item),
++          initialIndex: matchedIndex >= 0 ? matchedIndex : 0,
++        });
++      },
++    };
++  }, [activeTab, activeTabRoot, isActiveMarkdownPreview]);
++
 +  const handleMarkdownPreviewClick = useCallback((event: MouseEvent<HTMLDivElement>) => {
 +    const sel = window.getSelection();
 +    if (sel && !sel.isCollapsed) return;
@@ -5901,6 +7203,27 @@ index 0000000..54f66d3
 +                          >
 +                            <span>{justCopiedFormula ? explorerText("已复制 LaTeX", "Copied TeX") : `Σ ${Math.round(mathScale * 100)}%`}</span>
 +                          </button>
++                          <button
++                            type="button"
++                            data-testid="explorer-media-viewer"
++                            onClick={() => openMarkdownMediaGallery(0)}
++                            disabled={markdownMediaCount === 0}
++                            title={explorerText("单独阅览文档中的图谱与图片", "Open diagrams & images viewer")}
++                            aria-label={explorerText("单独阅览图谱与图片", "Open diagrams & images viewer")}
++                            className={cn(
++                              "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60 disabled:opacity-45",
++                              markdownMediaCount > 0
++                                ? "text-ink-secondary hover:bg-ink/[0.04] hover:text-ink"
++                                : "text-ink-tertiary",
++                            )}
++                          >
++                            <Images size={11} aria-hidden="true" />
++                            <span>
++                              {markdownMediaCount > 0
++                                ? explorerText(`图谱/图片 (${markdownMediaCount})`, `Media (${markdownMediaCount})`)
++                                : explorerText("图谱/图片", "Media")}
++                            </span>
++                          </button>
 +                        </>
 +                      )}
 +                    </div>
@@ -6129,6 +7452,7 @@ index 0000000..54f66d3
 +                </div>
 +              ) : activeTab.mode === "preview" && isMarkdownFile(activeTab.name) ? (
 +                <div
++                  ref={markdownPreviewRef}
 +                  data-testid="explorer-markdown-preview"
 +                  onClick={handleMarkdownPreviewClick}
 +                  style={{ ["--explorer-math-scale" as string]: String(mathScale) }}
@@ -6206,12 +7530,14 @@ index 0000000..54f66d3
 +                      ) : null}
 +                    </div>
 +                  )}
-+                  <ChatMarkdown
-+                    text={activeTab.dirty ? activeTab.draft : activeTab.data.content}
-+                    fullLatex={fullLatexMode}
-+                    renderLatexFences={renderLatexFences}
-+                    cacheable={false}
-+                  />
++                  <MarkdownMediaContext.Provider value={markdownMediaContextValue}>
++                    <ChatMarkdown
++                      text={activeTab.dirty ? activeTab.draft : activeTab.data.content}
++                      fullLatex={fullLatexMode}
++                      renderLatexFences={renderLatexFences}
++                      cacheable={false}
++                    />
++                  </MarkdownMediaContext.Provider>
 +                </div>
 +              ) : activeTab.mode === "preview" && isSvgFile(activeTab.name) ? (
 +                <ExplorerBlobImage
@@ -6239,11 +7565,54 @@ index 0000000..54f66d3
 +        {!treeFirst && splitHandleElement}
 +        {!treeFirst && treePaneElement}
 +      </div>
++      {mediaViewerState && (
++        <MarkdownMediaViewer
++          items={mediaViewerState.items}
++          initialIndex={mediaViewerState.initialIndex}
++          onClose={() => setMediaViewerState(null)}
++        />
++      )}
 +    </div>
 +  );
 +});
+diff --git a/src/components/published-apps/AppPreviewPanel.tsx b/src/components/published-apps/AppPreviewPanel.tsx
+index fa9af2f86f4dfb024804657a958a0f894640ebbf..6246648e5bfede9b8d32976723617e7d70b934f8 100644
+--- a/src/components/published-apps/AppPreviewPanel.tsx
++++ b/src/components/published-apps/AppPreviewPanel.tsx
+@@ -5,7 +5,7 @@ import { useCaptionChrome } from "@/components/DesktopCapabilities";
+ import { openExternalLink } from "@/lib/app-links";
+ import { closeAppPreview, useAppPreview } from "@/lib/app-preview";
+ import { t } from "@/lib/i18n";
+-import { useStore } from "@/state/store";
++import { sameFields, useStoreSelector } from "@/state/store-select";
+ import { PANEL_MIN_WIDTH, useComputerPanelResize } from "../computer-panel-resize";
+ import { SiteFrame } from "./SiteFrame";
+ 
+@@ -13,14 +13,19 @@ import { SiteFrame } from "./SiteFrame";
+  * sits. One panel has that side at a time: it gives way when another one opens. */
+ export function AppPreviewPanel() {
+   const preview = useAppPreview();
+-  const { state } = useStore();
+-  const otherPanel = state.computerOpen || state.settingsOpen || state.inspectorOpen || state.activityOpen;
++  const { otherPanel, inChat } = useStoreSelector(
++    (state) => ({
++      otherPanel: state.computerOpen || state.settingsOpen || state.inspectorOpen || state.activityOpen,
++      inChat: state.activeView === "chat",
++    }),
++    sameFields,
++  );
+   const hadOtherPanel = useRef(otherPanel);
+   useEffect(() => {
+     if (otherPanel && !hadOtherPanel.current) closeAppPreview();
+     hadOtherPanel.current = otherPanel;
+   }, [otherPanel]);
+-  if (!preview || otherPanel || state.activeView !== "chat") return null;
++  if (!preview || otherPanel || !inChat) return null;
+   return <PreviewPanel key={preview.url} url={preview.url} title={preview.title} loginOnly={preview.loginOnly === true} />;
+ }
+ 
 diff --git a/src/hooks/use-remembered-side-panel.ts b/src/hooks/use-remembered-side-panel.ts
-index 8fba49a..fc8d75b 100644
+index 8fba49aad1c7b3e47dcf651bded792a713ce1ad5..fc8d75b59e8558372d8d5e58e4184cae8c3682ac 100644
 --- a/src/hooks/use-remembered-side-panel.ts
 +++ b/src/hooks/use-remembered-side-panel.ts
 @@ -1,4 +1,5 @@
@@ -6274,7 +7643,7 @@ index 8fba49a..fc8d75b 100644
    }
 diff --git a/src/lib/workspace-explorer-open.test.ts b/src/lib/workspace-explorer-open.test.ts
 new file mode 100644
-index 0000000..92d03d9
+index 0000000000000000000000000000000000000000..92d03d9303bb338358ecd8e513a7e73a1a35d838
 --- /dev/null
 +++ b/src/lib/workspace-explorer-open.test.ts
 @@ -0,0 +1,265 @@
@@ -6545,7 +7914,7 @@ index 0000000..92d03d9
 +});
 diff --git a/src/lib/workspace-explorer-open.ts b/src/lib/workspace-explorer-open.ts
 new file mode 100644
-index 0000000..4ce556f
+index 0000000000000000000000000000000000000000..4ce556fe301374da5fa39707e5f7919f7f58807b
 --- /dev/null
 +++ b/src/lib/workspace-explorer-open.ts
 @@ -0,0 +1,290 @@
@@ -6841,7 +8210,7 @@ index 0000000..4ce556f
 +}
 diff --git a/src/lib/workspace-explorer-selection.test.ts b/src/lib/workspace-explorer-selection.test.ts
 new file mode 100644
-index 0000000..6439283
+index 0000000000000000000000000000000000000000..64392832cb0352d71ac555e11e4f42c4d886c273
 --- /dev/null
 +++ b/src/lib/workspace-explorer-selection.test.ts
 @@ -0,0 +1,81 @@
@@ -6928,7 +8297,7 @@ index 0000000..6439283
 +});
 diff --git a/src/lib/workspace-explorer-selection.ts b/src/lib/workspace-explorer-selection.ts
 new file mode 100644
-index 0000000..01fd42a
+index 0000000000000000000000000000000000000000..01fd42ad6beff217041138cb479aa27e5021b440
 --- /dev/null
 +++ b/src/lib/workspace-explorer-selection.ts
 @@ -0,0 +1,113 @@
@@ -7047,7 +8416,7 @@ index 0000000..01fd42a
 +}
 diff --git a/src/lib/workspace-explorer-thread-state.test.ts b/src/lib/workspace-explorer-thread-state.test.ts
 new file mode 100644
-index 0000000..9ad469b
+index 0000000000000000000000000000000000000000..9ad469bc2c6a7d6d0ecb5b0f755e4a000a6a1ca2
 --- /dev/null
 +++ b/src/lib/workspace-explorer-thread-state.test.ts
 @@ -0,0 +1,257 @@
@@ -7310,7 +8679,7 @@ index 0000000..9ad469b
 +});
 diff --git a/src/lib/workspace-explorer-thread-state.ts b/src/lib/workspace-explorer-thread-state.ts
 new file mode 100644
-index 0000000..0654124
+index 0000000000000000000000000000000000000000..06541243bb1c8aa23867ceb3dea510ae7a28d9dd
 --- /dev/null
 +++ b/src/lib/workspace-explorer-thread-state.ts
 @@ -0,0 +1,499 @@
@@ -7815,10 +9184,10 @@ index 0000000..0654124
 +}
 diff --git a/src/lib/workspace-explorer.ts b/src/lib/workspace-explorer.ts
 new file mode 100644
-index 0000000..f201137
+index 0000000000000000000000000000000000000000..2c75ebb16ca765a45e0135bc229615481998e962
 --- /dev/null
 +++ b/src/lib/workspace-explorer.ts
-@@ -0,0 +1,455 @@
+@@ -0,0 +1,522 @@
 +import { activeLocale } from "@/lib/i18n";
 +import { serverFetch } from "@/lib/relay-server";
 +
@@ -8273,4 +9642,71 @@ index 0000000..f201137
 +
 +export function explorerText(zh: string, en: string): string {
 +  return activeLocale().toLowerCase().startsWith("zh") ? zh : en;
++}
++
++export function isExternalOrInlineImageSrc(src: string): boolean {
++  const trimmed = src.trim();
++  return /^(?:https?:|data:|blob:)/i.test(trimmed) || trimmed.startsWith("//");
++}
++
++function normalizePosixSegments(segments: string[]): string | null {
++  const stack: string[] = [];
++  for (const seg of segments) {
++    if (!seg || seg === ".") continue;
++    if (seg === "..") {
++      if (stack.length === 0) return null;
++      stack.pop();
++      continue;
++    }
++    stack.push(seg);
++  }
++  return stack.length > 0 ? stack.join("/") : null;
++}
++
++/**
++ * Resolves a Markdown image `src` relative to `baseFilePath` inside `root`.
++ * Returns a safe root-relative POSIX path, or `null` if external, invalid, or escaping `root`.
++ */
++export function resolveMarkdownWorkspaceImagePath(
++  baseFilePath: string,
++  rawSrc: string,
++  root?: string | null,
++): string | null {
++  const trimmed = rawSrc.trim();
++  if (!trimmed || isExternalOrInlineImageSrc(trimmed)) return null;
++  const withoutQuery = trimmed.split(/[?#]/, 1)[0] ?? "";
++  if (!withoutQuery) return null;
++
++  let decoded = withoutQuery;
++  try {
++    decoded = decodeURIComponent(withoutQuery);
++  } catch {
++    decoded = withoutQuery;
++  }
++
++  if (/^file:\/\//i.test(decoded)) {
++    try {
++      const url = new URL(decoded);
++      let filePath = decodeURIComponent(url.pathname);
++      if (/^\/[a-z]:[\\/]/i.test(filePath)) filePath = filePath.slice(1);
++      const inside = relativePathWithinRoot(filePath, root);
++      return inside ? normalizePosixSegments(inside.split("/")) : null;
++    } catch {
++      return null;
++    }
++  }
++
++  if (/^[a-z][a-z\d+.-]*:/i.test(decoded) && !/^[a-z]:[\\/]/i.test(decoded)) {
++    return null;
++  }
++
++  const clean = decoded.replace(/\\/g, "/");
++  if (clean.startsWith("/") || /^[a-z]:\//i.test(clean)) {
++    const inside = relativePathWithinRoot(clean, root);
++    return inside ? normalizePosixSegments(inside.split("/")) : null;
++  }
++
++  const baseParts = baseFilePath.replace(/\\/g, "/").split("/").filter(Boolean);
++  baseParts.pop();
++  return normalizePosixSegments([...baseParts, ...clean.split("/")]);
 +}

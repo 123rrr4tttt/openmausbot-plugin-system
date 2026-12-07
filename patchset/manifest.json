@@ -6,7 +6,7 @@
   "maintainedBy": "拓维 (OpenMausBot 拓展开发专员 · 后勤部门)",
   "ledger": "../PATCHSET_LEDGER.md",
   "intentsRegistry": "patch-intents.json",
-  "updatedAt": "2026-12-07T04:42:28.092396+00:00",
+  "updatedAt": "2026-12-07T06:34:21.842Z",
   "desktopActiveCdhash": "fa07c35e7ff4a7b57b3df5225360e3e97508568e",
   "releasePromotion": {
     "sopDoc": "docs/RELEASE_PROMOTION_SOP.md",
@@ -15,8 +15,8 @@
     "hotUpdateBuilderScript": "scripts/build-local-update.sh",
     "hotUpdateApplierScript": "scripts/apply-local-update.py",
     "latestHotUpdate": {
-      "releaseId": "v0.1.181-hotupdate-057",
-      "patchLevel": 57,
+      "releaseId": "v0.1.181-hotupdate-060",
+      "patchLevel": 60,
       "patches": [
         "TOPIC-01",
         "TOPIC-02",
@@ -28,18 +28,18 @@
         "TOPIC-08",
         "TOPIC-09",
         "TOPIC-10",
-        "TOPIC-11"
+        "TOPIC-11",
+        "TOPIC-12"
       ],
-      "uiIndexSha256": "afa75f0343cb2ac8920b3f449dbf40e0926ed77a3b98e4e3c7f3481eab7f1a56",
-      "serverEntrySha256": "fe9231bf9110342e6de176e67cc0f9f921a47ad460e85fca970221d35b3bf6f7",
-      "builtAt": "2026-12-07T04:48:35.624Z",
-      "dir": "updates/v0.1.181-hotupdate-057",
+      "uiIndexSha256": "7ea8021c463b0e7273d3fd2b7953e43e2ec85c5069bfb5011119e1d518553ad9",
+      "serverEntrySha256": "ded2890b1eba7aec7dc16bdd7e04066455a4cd0b31cd8146100c6c52646d7a18",
+      "builtAt": "2026-12-07T06:38:30.068Z",
+      "dir": "updates/v0.1.181-hotupdate-060",
       "serverFileCount": 35,
-      "installCommand": "updates/v0.1.181-hotupdate-057/安装热更新.command",
-      "drainReloadCommand": "updates/v0.1.181-hotupdate-057/安全排空并重载热更新.command",
-      "rollbackCommand": "updates/v0.1.181-hotupdate-057/回退上一更新.command",
-      "clearCommand": "updates/v0.1.181-hotupdate-057/清除热更新回内置版.command",
-      "sourceCommit": "93f370202d467bcf3dcf2bdb756e40c0c6a4f9f3"
+      "installCommand": "updates/v0.1.181-hotupdate-060/安装热更新.command",
+      "drainReloadCommand": "updates/v0.1.181-hotupdate-060/安全排空并重载热更新.command",
+      "rollbackCommand": "updates/v0.1.181-hotupdate-060/回退上一更新.command",
+      "clearCommand": "updates/v0.1.181-hotupdate-060/清除热更新回内置版.command"
     },
     "latestCandidate": {
       "releaseId": "v0.1.181-patchset-001-032",
@@ -89,7 +89,7 @@
   "sandbox": {
     "dir": "../openmausbot-sandbox",
     "mode": "live-hmr-no-rebuild",
-    "liveSourceDir": "/Users/mars/.openmausbot/workspaces/536d3607-1320-48ee-8b94-92bd0b69a61b/openmausbot-sandbox/sandbox-src",
+    "liveSourceDir": "/Users/wangyiliang/.openmausbot/workspaces/536d3607-1320-48ee-8b94-92bd0b69a61b/openmausbot-sandbox/sandbox-src",
     "livePatches": [
       "TOPIC-01",
       "TOPIC-02",
@@ -118,8 +118,8 @@
     "seeder": "../openmausbot-sandbox/填充测试数据.command",
     "resetter": "../openmausbot-sandbox/重置隔离测试数据.command",
     "readme": "../openmausbot-sandbox/README.md",
-    "sandboxCommit": "93f3702",
-    "patchLevel": 57
+    "sandboxCommit": "c6f7ef2",
+    "patchLevel": 46
   },
   "desktopBackup": {
     "officialVersion": "0.1.181",
@@ -144,10 +144,10 @@
         "patches/0001-ui-theme-typography-and-katex.patch"
       ],
       "sha256": {
-        "patches/0001-ui-theme-typography-and-katex.patch": "026ce132d5defcd724d328165861a940700bffa40b691e8d8f535cf150a88dc4"
+        "patches/0001-ui-theme-typography-and-katex.patch": "cd1f2a9480658c418d2fa11f45c76302a6ba61b5f829f71a6c38cf6cdab663d1"
       },
       "fileCount": 11,
-      "bytes": 117272,
+      "bytes": 128032,
       "coversLinearPatches": [
         "PATCH-001",
         "PATCH-032",
@@ -155,7 +155,9 @@
         "PATCH-034",
         "PATCH-035",
         "PATCH-054",
-        "PATCH-055"
+        "PATCH-055",
+        "PATCH-057",
+        "PATCH-059"
       ],
       "dependsOn": []
     },
@@ -172,10 +174,10 @@
         "patches/0002-workspace-explorer-and-file-panes.patch"
       ],
       "sha256": {
-        "patches/0002-workspace-explorer-and-file-panes.patch": "c64ac01196d77e4d69398a2b7382484710d7f41a440c079c1f9c9d34e7ff441f"
+        "patches/0002-workspace-explorer-and-file-panes.patch": "3f81963468474d2bd4b532757b4aa97ad1f77f7e71d3a91c1300f9b10b041584"
       },
-      "fileCount": 23,
-      "bytes": 368731,
+      "fileCount": 27,
+      "bytes": 430659,
       "coversLinearPatches": [
         "PATCH-002",
         "PATCH-004",
@@ -193,7 +195,10 @@
         "PATCH-049",
         "PATCH-050",
         "PATCH-051",
-        "PATCH-052"
+        "PATCH-052",
+        "PATCH-057",
+        "PATCH-058",
+        "PATCH-059"
       ],
       "dependsOn": [
         "TOPIC-01"
@@ -207,15 +212,15 @@
       "status": "applied",
       "installedOnDesktop": false,
       "baseCommit": "4556df2",
-      "sandboxCommit": "93f3702",
+      "sandboxCommit": "c6f7ef2",
       "files": [
         "patches/0003-split-tabs-and-navigation.patch"
       ],
       "sha256": {
-        "patches/0003-split-tabs-and-navigation.patch": "7b8187cdadf8ed39bdd48ea89a77c8af377f2855da70cc819740e7f369002b6c"
+        "patches/0003-split-tabs-and-navigation.patch": "8edab73591e99d32e80dbbc1f9be7a6619fa36be9f161af769d53f70bc1244c8"
       },
-      "fileCount": 54,
-      "bytes": 401741,
+      "fileCount": 71,
+      "bytes": 476537,
       "coversLinearPatches": [
         "PATCH-011",
         "PATCH-013",
@@ -233,7 +238,7 @@
         "PATCH-053",
         "PATCH-054",
         "PATCH-055",
-        "PATCH-057"
+        "PATCH-059"
       ],
       "dependsOn": [
         "TOPIC-02"
@@ -252,10 +257,10 @@
         "patches/0004-conversation-kernel-and-quotient-viewport.patch"
       ],
       "sha256": {
-        "patches/0004-conversation-kernel-and-quotient-viewport.patch": "d93d4f3305f1a5ea0a97cdd76750c28d34361a4c7d9e2a82dd20cfa0d1dd2c44"
+        "patches/0004-conversation-kernel-and-quotient-viewport.patch": "98091691e865bca4b64be970806c7833158369e02a9693e396a7cd53cdae92c6"
       },
-      "fileCount": 72,
-      "bytes": 562465,
+      "fileCount": 79,
+      "bytes": 610207,
       "coversLinearPatches": [
         "PATCH-009",
         "PATCH-012",
@@ -275,7 +280,8 @@
         "PATCH-053",
         "PATCH-054",
         "PATCH-055",
-        "PATCH-056"
+        "PATCH-056",
+        "PATCH-059"
       ],
       "dependsOn": [
         "TOPIC-03"
@@ -477,9 +483,33 @@
       "dependsOn": [
         "TOPIC-10"
       ]
+    },
+    {
+      "id": "TOPIC-12",
+      "order": 12,
+      "title": "模型冷却锁实时额度对齐、Antigravity Resets-in 精确解析与 Failover 联动释放",
+      "category": "runtime",
+      "status": "applied",
+      "installedOnDesktop": false,
+      "baseCommit": "4556df2",
+      "sandboxCommit": "c6f7ef2",
+      "files": [
+        "patches/0012-realtime-model-cooldown-sync.patch"
+      ],
+      "sha256": {
+        "patches/0012-realtime-model-cooldown-sync.patch": "462b60b59776d9025782c0735646635853e98399d5db5300269c9919754ee22c"
+      },
+      "fileCount": 8,
+      "bytes": 65986,
+      "coversLinearPatches": [
+        "PATCH-060"
+      ],
+      "dependsOn": [
+        "TOPIC-11"
+      ]
     }
   ],
-  "patchLevel": 56,
+  "patchLevel": 60,
   "patchsetLayout": "orthogonal-topics-v1",
   "linearArchiveDir": "archive/linear-0001-0044",
   "verifiedTreeSha": "494794d324a2d66926f2b0a9b3373cdbc1c92596"

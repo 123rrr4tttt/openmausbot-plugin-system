@@ -21,6 +21,46 @@
     {
       "id": "doc.1bbe7910e2a538c783b9",
       "path": "docs/03-工作台扫描与EntryShape目录派生回执.md"
+    },
+    {
+      "id": "omb.patchset.ledger",
+      "path": "PATCHSET_LEDGER.md"
+    },
+    {
+      "id": "omb.doc.09",
+      "path": "docs/09-学说几何二阶方块与流形力场设计规范.md"
+    },
+    {
+      "id": "omb.doc.14",
+      "path": "docs/14-力场几何参数正交收束与双端内核精简方案.md"
+    },
+    {
+      "id": "omb.doc.16density",
+      "path": "docs/16-基数归一化力场与恒定阅读密度参数系统规范.md"
+    },
+    {
+      "id": "omb.doc.16t1",
+      "path": "docs/16-T1服务端上下文、通讯链几何与异构CLI衔接统一收敛总方案.md"
+    },
+    {
+      "id": "omb.doc.19speed",
+      "path": "docs/19-OpenMausBot零模型折损纯框架与缓存系统性优化总方案.md"
+    },
+    {
+      "id": "omb.doc.21sheaf",
+      "path": "docs/21-共享上下文全局与局部层截面重构及存量治理规范.md"
+    },
+    {
+      "id": "omb.doc.22audit",
+      "path": "docs/22-精简-全量43补丁与运行态冗余及漏洞扫描报告.md"
+    },
+    {
+      "id": "omb.doc.23ui",
+      "path": "docs/23-Wave2.2-极简现代界面与后端提效综合审核与执行方案.md"
+    },
+    {
+      "id": "omb.doc.24gen",
+      "path": "docs/24-Wave2.2-框架一般性与硬编码综合审核与抽离方案.md"
     }
   ],
   "nodes": [
@@ -280,6 +320,94 @@
         }
       ],
       "updated_at": "2026-11-28T01:22:18+08:00"
+    },
+    {
+      "id": "W21-MANIFOLD-SEAL",
+      "title": "学说几何二阶流形力场与双端单源内核 Wave 2.1 封板",
+      "scope": "消费工作台 theory-geometry/1 二阶复形，收束力场几何参数与恒定阅读密度至双端单源内核（沙箱 isolated-verified）",
+      "done_when": "28 Python + 457 Vitest 测试全绿并登记 PATCHSET_LEDGER.md",
+      "status": "complete",
+      "references": [
+        {
+          "document": "omb.patchset.ledger",
+          "role": "evidence"
+        },
+        {
+          "document": "omb.doc.09",
+          "role": "design"
+        },
+        {
+          "document": "omb.doc.14",
+          "role": "design"
+        },
+        {
+          "document": "omb.doc.16density",
+          "role": "design"
+        }
+      ],
+      "evidence": [
+        "PATCHSET_LEDGER.md",
+        "docs/14-力场几何参数正交收束与双端内核精简方案.md"
+      ]
+    },
+    {
+      "id": "LIVE-L0L3-CONTEXT-SHEAF",
+      "title": "共享上下文 L0–L3 层截面治理与线上六大支柱热更（双轨待合流）",
+      "scope": "线上热更轨已落地六大提速支柱与 L0–L3 层截面治理（TOPIC-07/09/10，至 hotupdate-058），待回同步至沙箱源码仓",
+      "done_when": "线上热更补丁与 openmausbot-src 沙箱主线完成零分叉合流",
+      "status": "in_progress",
+      "references": [
+        {
+          "document": "omb.doc.19speed",
+          "role": "design"
+        },
+        {
+          "document": "omb.doc.21sheaf",
+          "role": "design"
+        },
+        {
+          "document": "omb.doc.22audit",
+          "role": "evidence"
+        }
+      ],
+      "evidence": [
+        "docs/21-共享上下文全局与局部层截面重构及存量治理规范.md",
+        "docs/22-精简-全量43补丁与运行态冗余及漏洞扫描报告.md"
+      ]
+    },
+    {
+      "id": "W22-GENERALITY-DECOUPLE",
+      "title": "Wave 2.2 极简现代界面与 GraphManifoldCore 三层去硬编码抽离",
+      "scope": "抽离通用图流形核、工作台探针包与站点切面适配器，清理 openmausbot-src 91 项脏改动并重封板合流线上桌面端",
+      "done_when": "三层物理拆包完成、补丁集 SHA256 重封板并与线上主线合流",
+      "status": "in_progress",
+      "references": [
+        {
+          "document": "omb.doc.23ui",
+          "role": "design"
+        },
+        {
+          "document": "omb.doc.24gen",
+          "role": "design"
+        }
+      ],
+      "evidence": [
+        "docs/23-Wave2.2-极简现代界面与后端提效综合审核与执行方案.md",
+        "docs/24-Wave2.2-框架一般性与硬编码综合审核与抽离方案.md"
+      ]
+    },
+    {
+      "id": "T1-SERVER-CTX-GEOM",
+      "title": "T1 服务端上下文几何（CtxIR / Eval_ref）、通讯链与异构 CLI 桥接",
+      "scope": "实现 omb.ctx-ir/1 保持结构层单态嵌入与语义商分离的纪元压缩树、进程内 HTTP MCP 局部化网关、UniversalToolBridge 与 L-Gate-1..5",
+      "done_when": "Phase 0 Lean 门禁与 shared/context-geometry 内核及 PATCH-006..008 验收通过",
+      "status": "planned",
+      "references": [
+        {
+          "document": "omb.doc.16t1",
+          "role": "design"
+        }
+      ]
     }
   ],
   "edges": [
@@ -330,6 +458,30 @@
       "to": "W2-WITNESS-GATE",
       "kind": "requires",
       "deliverable": "可测 PlacesRail 面板与内嵌套件"
+    },
+    {
+      "from": "W2-WITNESS-GATE",
+      "to": "W21-MANIFOLD-SEAL",
+      "kind": "precedes",
+      "deliverable": "Wave 2.1 单源流形封板"
+    },
+    {
+      "from": "W21-MANIFOLD-SEAL",
+      "to": "W22-GENERALITY-DECOUPLE",
+      "kind": "requires",
+      "deliverable": "三层一般性解耦基础"
+    },
+    {
+      "from": "LIVE-L0L3-CONTEXT-SHEAF",
+      "to": "W22-GENERALITY-DECOUPLE",
+      "kind": "enhances",
+      "deliverable": "线上热更轨与沙箱轨合流"
+    },
+    {
+      "from": "LIVE-L0L3-CONTEXT-SHEAF",
+      "to": "T1-SERVER-CTX-GEOM",
+      "kind": "precedes",
+      "deliverable": "L0–L3 层截面升级至 CtxIR 纪元树"
     }
   ],
   "targets": {},
@@ -369,5 +521,15 @@
   "context_sheaf": {
     "store": "context-sheaf-store.json",
     "root": "default"
+  },
+  "current_section": {
+    "target": "W22-GENERALITY-DECOUPLE",
+    "documents": [
+      "omb.doc.21sheaf",
+      "omb.doc.23ui",
+      "omb.doc.24gen",
+      "omb.doc.16t1",
+      "omb.patchset.ledger"
+    ]
   }
 }
