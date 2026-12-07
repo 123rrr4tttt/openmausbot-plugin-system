@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "repo": "123rrr4tttt/openmausbot-plugin-system",
-  "tag": "v0.1.181-hotupdate-056",
-  "releaseId": "v0.1.181-hotupdate-056",
+  "tag": "v0.1.181-hotupdate-057",
+  "releaseId": "v0.1.181-hotupdate-057",
   "baseVersion": "0.1.181",
   "baseCommit": "4556df2",
-  "patchLevel": 56,
+  "patchLevel": 57,
   "patches": [
     "TOPIC-01",
     "TOPIC-02",
@@ -19,11 +19,11 @@
     "TOPIC-10",
     "TOPIC-11"
   ],
-  "uiIndexSha256": "885ed11c685a8798bcf631eb0987b618068132459e1a67f4daacaafa12c7b9e8",
+  "uiIndexSha256": "afa75f0343cb2ac8920b3f449dbf40e0926ed77a3b98e4e3c7f3481eab7f1a56",
   "serverEntrySha256": "fe9231bf9110342e6de176e67cc0f9f921a47ad460e85fca970221d35b3bf6f7",
-  "bundleAsset": "v0.1.181-hotupdate-056.tar.gz",
-  "bundleSha256": "b5acf508b7e6943e77c61353ae7ad668c7b1156352b4b862e38d3c5f99cb90a4",
-  "bundleBytes": 18985703,
-  "builtAt": "2026-12-03T15:28:39.808Z",
-  "publishedAt": "2026-12-03T15:29:23.149462+00:00"
+  "bundleAsset": "v0.1.181-hotupdate-057.tar.gz",
+  "bundleSha256": "1d2f705acf32bc28067e77d550ad1cdc4571471bd6cdfed5ffe9e6655bea0500",
+  "bundleBytes": 18963095,
+  "builtAt": "2026-12-07T04:48:35.624Z",
+  "publishedAt": "2026-12-07T04:51:19.927269+00:00"
 }

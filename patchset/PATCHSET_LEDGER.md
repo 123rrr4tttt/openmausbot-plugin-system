@@ -6,7 +6,7 @@
 > - **机器可读清单**：[openmausbot-patches/manifest.json](openmausbot-patches/manifest.json)
 > - **维护规范与脚本目录**：[openmausbot-patches/README.md](openmausbot-patches/README.md) · [RELEASE_PROMOTION_SOP.md](openmausbot-patches/docs/RELEASE_PROMOTION_SOP.md) · [apply-patches.sh](openmausbot-patches/scripts/apply-patches.sh) · [build-release-candidate.sh](openmausbot-patches/scripts/build-release-candidate.sh) · [promote-desktop.py](openmausbot-patches/scripts/promote-desktop.py) · [build-local-update.sh](openmausbot-patches/scripts/build-local-update.sh) · [apply-local-update.py](openmausbot-patches/scripts/apply-local-update.py) · [auto-update-watcher.py](openmausbot-patches/scripts/auto-update-watcher.py) · [rebuild-sandbox.sh](openmausbot-patches/scripts/rebuild-sandbox.sh) · [seed-sandbox-data.mjs](openmausbot-patches/scripts/seed-sandbox-data.mjs)
 > - **当前本机正式版（`/Applications/OpenMausBot.app`）已装补丁**：`PATCH-001`–`032`（`CDHash=fa07c35e7ff4a7b57b3df5225360e3e97508568e`，由 `auto-update-watcher.py` 于 2026-11-29 04:28 闲时自动原子实装）
-> - **最新免重签本地热更新包（不触动 `.app`、不重签）**：`openmausbot-patches/updates/v0.1.181-hotupdate-056/`（`patchLevel=56`，由 11 份正交专题补丁 `TOPIC-01`–`TOPIC-11` 从纯净基线 `4556df2` 零死重构建，涵盖原 `PATCH-001`–`056` 全部有效变更，含 35 文件瘦身服务端包与全量 `serverFilesSha256` 校验）
+> - **最新免重签本地热更新包（不触动 `.app`、不重签）**：`openmausbot-patches/updates/v0.1.181-hotupdate-057/`（`patchLevel=57`，由 11 份正交专题补丁 `TOPIC-01`–`TOPIC-11` 从纯净基线 `4556df2` 零死重构建，涵盖原 `PATCH-001`–`057` 全部有效变更，含 35 文件瘦身服务端包与全量 `serverFilesSha256` 校验）
 > - **最新深度签名桌面候选 `.app`（含 `PATCH-031` 拍平多窗口 Electron 壳 + `PATCH-001`–`032` 全量能力）**：`openmausbot-patches/releases/v0.1.181-patchset-001-032/`（已由监控脚本自动装机）
 > - **长期隔离测试版沙盒（免重构热更新模式，可与正式版并行运行）**：[openmausbot-sandbox/README.md](openmausbot-sandbox/README.md) · 源码目录 `openmausbot-sandbox/sandbox-src/`（当前 `HEAD=1c0d133`，已加载 `PATCH-001`–`047` / `TOPIC-01`–`11`，Vite HMR `15199` + 直跑 TS 后端 `18799`）
 > - **官方 `0.1.181` 备份位置（已迁移固化并严格验签，`TeamIdentifier=993D98NH4J`，`CDHash=d2021f8eb8c39b431474308477bd054a8348821e`）**：`openmausbot-patches/official/OpenMausBot-0.1.181-official.app`
@@ -1095,3 +1095,25 @@
   - 生效方式：因含服务端与前端协同变更，已交付至 `openmausbot-patches/updates/v0.1.181-hotupdate-056/` 并同步远端仓，由 `auto-update-watcher.py` 在全线程空闲时自动安全排空并重载生效（不打断任何运行中线程）
   - 修改前备份：`/Users/wangyiliang/.openmausbot/task-workspaces/536d3607-1320-48ee-8b94-92bd0b69a61b/21449501-d5b1-4240-9815-c6a55ce3619a/patch-056-previous`
   - 架构设计文档：[patch-056-room-parallel-threads.md](file:///Users/wangyiliang/.openmausbot/task-workspaces/536d3607-1320-48ee-8b94-92bd0b69a61b/21449501-d5b1-4240-9815-c6a55ce3619a/patch-056-room-parallel-threads.md)
+
+
+---
+
+### PATCH-057: 根治主窗口四栏整栏上移裁切 187px 与底部空白带显示错误（非滚动 `overflow-clip` 边界与滚动容器内层包含块收敛）
+- **记录时间**：2026-12-06（太平洋时间） / 2026-12-07 UTC
+- **状态**：`applied`（纯前端零重启热更新 `v0.1.181-hotupdate-057`，`patchLevel=57`）
+- **正交归并**：合入 `TOPIC-03`（`patches/0003-split-tabs-and-navigation.patch`，54 文件，`SHA-256 = 7b8187cdadf8ed39bdd48ea89a77c8af377f2855da70cc819740e7f369002b6c`）；同步增强 `scripts/build-local-update.sh` 自动挂载 `~/.local/node-v24/bin` 兼容迁移主机环境。11 份专题补丁全部零文件交集。
+- **问题现象与实证根因**：
+  1. 主窗口 `WindowFrameBar`（`y=0..28`）下方四栏（`Sidebar`、`ChatView`、`ComputerPanel`/`ActivityPanel`、`InboxPanel`）顶部约 `187px` 被整体向上裁切，窗口底部 `y=1253..1440` 出现 `187px` 纯白背景带（`#fcfcfc`）。
+  2. 根因一（绝对定位节点穿透滚动容器）：`GlassScrollFrame` 在 `fade=true` 模式（`Sidebar` 主列表）下内层 `overflow-y-auto` 与包裹层均为 `position: static`，导致折叠部门标题（`SidebarSectionHeader`）及线程列表（`BotThreadList`）内的 `.sr-only`（`position: absolute; top: auto`）跳过滚动视口，直接相对于外层 `frame` 定位并向下穿透 `SidebarFooter`，将 `[data-window-card].scrollHeight` 从 `1412px` 撑高至 `1599px`（`+187px`）。
+  3. 根因二（跨祖先编程滚动锁死）：`[data-window-card]` 使用 `overflow-hidden`（按 CSS Overflow Level 3 仍属可编程滚动容器），内层行仅设 `overflow-x-clip`（`overflow-y: visible`）；当收件箱点击消息触发 `focus-message.ts` 的 `Element.scrollIntoView({ block: "center" })` 或标签栏触发 `HeaderThreadTabs.tsx` 的 `scrollIntoView` 时，Blink 顺沿祖先链将 `[data-window-card].scrollTop` 推至 `187px`，因无滚动条与滚轮响应而永久卡在截断态。
+- **四层根治方案**：
+  1. **外壳非滚动裁剪边界（`src/App.tsx`）**：将 `[data-look="app"]`、`[data-window-card]` 及内外两层主弹性行统一改为 `overflow-clip`，完整保留三圆角 `12px` 裁剪的同时从 CSS 规范层彻底禁止任何 `scrollTop`/`scrollLeft` 编程滚动偏移。
+  2. **滚动视口内层相对包含块锚定（`GlassScrollFrame.tsx`、`SidebarSectionHeader.tsx`、`Sidebar.tsx`、`InboxPanel.tsx`、`RoomFeedView.tsx`）**：为 `GlassScrollFrame(fade=true)` 的外框补 `overflow-clip`、滚动列表与内容层补 `relative`，并为 `SidebarSectionHeader`、`BotThreadList`、`InboxPanel`、`RoomFeedView` 补齐 `relative`/`overflow-clip`，确保任何 `.sr-only` 与绝对定位子节点严格锚定并裁剪在各自滚动视口内。
+  3. **容器内局部滚动收敛（`HeaderThreadTabs.tsx`、`focus-message.ts`、`SidebarThreadRow.tsx`）**：横向标签栏改为仅计算并更新自身 `scrollLeft`；会话消息聚焦改为直接计算外围 `.glass-scroller` 的 `scrollTop`；侧栏线程揭示优先通过 `scrollParent` 在侧栏内部滚动，彻底切断跨祖先 `Element.scrollIntoView` 传播。
+  4. **新增专项回归单测（`App.window-card-clip.test.ts`、`GlassScrollFrame.test.ts`、`HeaderThreadTabs.dom.test.ts`）**：锁定外壳 `overflow-clip` 不变式、`.sr-only` 包含块封闭性与局部滚动零 `scrollIntoView` 外溢，并通过 Electron 43.7.9 真实 Chromium 几何复现实验验证 `cardScrollTop: 157 -> 0`、`sbTopY/chatHeadY/inboxHeadY: -129 -> 28`、`sbFootBottom: 1440`。
+- **门禁与构建证据**：
+  - 隔离仓提交：`93f370202d467bcf3dcf2bdb756e40c0c6a4f9f3`（Tree SHA `abd350a07ad920be6dc6983acd938a024dbf21af`）
+  - 干净基线构建：`v0.1.181-hotupdate-057` 全量通过（11 正交补丁无冲突合入、`oxlint` 290 文件 0 警、`typecheck` 0 错、`i18n:check` 16 语言、Vitest 82 套 971 项 全绿、Vite 前端构建、服务端打包与 9 项独立冒烟全过）
+  - 构建指纹：`uiIndexSha256 = afa75f0343cb2ac8920b3f449dbf40e0926ed77a3b98e4e3c7f3481eab7f1a56`，`serverEntrySha256 = fe9231bf9110342e6de176e67cc0f9f921a47ad460e85fca970221d35b3bf6f7`（35 份服务端脚本 SHA-256 与 `056` 100% 一致，零重启纯 UI 热更新）；`/Applications/OpenMausBot.app` 原签名未触碰（`CDHash=fa07c35e7ff4a7b57b3df5225360e3e97508568e`）
+  - 修改前备份：`/Users/mars/.openmausbot/task-workspaces/536d3607-1320-48ee-8b94-92bd0b69a61b/57a86698-f430-494d-813d-a95a6675fec4/patch-057-previous`

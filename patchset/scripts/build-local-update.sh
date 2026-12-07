@@ -66,6 +66,22 @@ cleanup() {
 }
 trap cleanup EXIT
 
+NODE_MAJOR="$(node -p 'Number(process.versions.node.split(".")[0])' 2>/dev/null || echo 0)"
+if [[ "$NODE_MAJOR" -lt 24 && -x "$HOME/.local/node-v24/bin/node" ]]; then
+  export PATH="$HOME/.local/node-v24/bin:$PATH"
+  NODE_MAJOR="$(node -p 'Number(process.versions.node.split(".")[0])' 2>/dev/null || echo 0)"
+fi
+ELECTRON_NODE_BIN="$SANDBOX_SRC/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"
+if [[ "$NODE_MAJOR" -lt 24 && -x "$ELECTRON_NODE_BIN" ]]; then
+  mkdir -p "$TMP_BUILD/.node24-bin"
+  cat > "$TMP_BUILD/.node24-bin/node" <<SHIM
+#!/usr/bin/env bash
+ELECTRON_RUN_AS_NODE=1 exec "$ELECTRON_NODE_BIN" "\$@"
+SHIM
+  chmod +x "$TMP_BUILD/.node24-bin/node"
+  export PATH="$TMP_BUILD/.node24-bin:$PATH"
+fi
+
 echo "============================================================"
 echo "OpenMausBot Local Hot-Update Builder (Zero Re-Sign)"
 echo "  Release ID    : $RELEASE_ID"
@@ -168,6 +184,7 @@ echo "==> [4/5] Running verification gate + Vite/Server build..."
     src/lib/window-peers.test.ts
     src/components/renderer-perf.test.ts
     src/components/GroupView.render-count.test.ts
+    src/components/App.window-card-clip.test.ts
     src/components/HeaderThreadTabs.dom.test.ts
     src/components/SplitTabWorkspace.dom.test.ts
     src/components/room-decoupled-tabs-ide.dom.test.ts

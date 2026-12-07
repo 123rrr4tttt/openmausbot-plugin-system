@@ -6,7 +6,7 @@
   "maintainedBy": "拓维 (OpenMausBot 拓展开发专员 · 后勤部门)",
   "ledger": "../PATCHSET_LEDGER.md",
   "intentsRegistry": "patch-intents.json",
-  "updatedAt": "2026-12-03T15:29:17.259403+00:00",
+  "updatedAt": "2026-12-07T04:42:28.092396+00:00",
   "desktopActiveCdhash": "fa07c35e7ff4a7b57b3df5225360e3e97508568e",
   "releasePromotion": {
     "sopDoc": "docs/RELEASE_PROMOTION_SOP.md",
@@ -15,8 +15,8 @@
     "hotUpdateBuilderScript": "scripts/build-local-update.sh",
     "hotUpdateApplierScript": "scripts/apply-local-update.py",
     "latestHotUpdate": {
-      "releaseId": "v0.1.181-hotupdate-056",
-      "patchLevel": 56,
+      "releaseId": "v0.1.181-hotupdate-057",
+      "patchLevel": 57,
       "patches": [
         "TOPIC-01",
         "TOPIC-02",
@@ -30,16 +30,16 @@
         "TOPIC-10",
         "TOPIC-11"
       ],
-      "uiIndexSha256": "885ed11c685a8798bcf631eb0987b618068132459e1a67f4daacaafa12c7b9e8",
+      "uiIndexSha256": "afa75f0343cb2ac8920b3f449dbf40e0926ed77a3b98e4e3c7f3481eab7f1a56",
       "serverEntrySha256": "fe9231bf9110342e6de176e67cc0f9f921a47ad460e85fca970221d35b3bf6f7",
-      "builtAt": "2026-12-03T15:28:39.808Z",
-      "dir": "updates/v0.1.181-hotupdate-056",
+      "builtAt": "2026-12-07T04:48:35.624Z",
+      "dir": "updates/v0.1.181-hotupdate-057",
       "serverFileCount": 35,
-      "installCommand": "updates/v0.1.181-hotupdate-056/安装热更新.command",
-      "drainReloadCommand": "updates/v0.1.181-hotupdate-056/安全排空并重载热更新.command",
-      "rollbackCommand": "updates/v0.1.181-hotupdate-056/回退上一更新.command",
-      "clearCommand": "updates/v0.1.181-hotupdate-056/清除热更新回内置版.command",
-      "sourceCommit": "44fb9ccb9d6bd144d01926d2df7f9b6eac2262fc"
+      "installCommand": "updates/v0.1.181-hotupdate-057/安装热更新.command",
+      "drainReloadCommand": "updates/v0.1.181-hotupdate-057/安全排空并重载热更新.command",
+      "rollbackCommand": "updates/v0.1.181-hotupdate-057/回退上一更新.command",
+      "clearCommand": "updates/v0.1.181-hotupdate-057/清除热更新回内置版.command",
+      "sourceCommit": "93f370202d467bcf3dcf2bdb756e40c0c6a4f9f3"
     },
     "latestCandidate": {
       "releaseId": "v0.1.181-patchset-001-032",
@@ -89,7 +89,7 @@
   "sandbox": {
     "dir": "../openmausbot-sandbox",
     "mode": "live-hmr-no-rebuild",
-    "liveSourceDir": "/Users/wangyiliang/.openmausbot/workspaces/536d3607-1320-48ee-8b94-92bd0b69a61b/openmausbot-sandbox/sandbox-src",
+    "liveSourceDir": "/Users/mars/.openmausbot/workspaces/536d3607-1320-48ee-8b94-92bd0b69a61b/openmausbot-sandbox/sandbox-src",
     "livePatches": [
       "TOPIC-01",
       "TOPIC-02",
@@ -118,8 +118,8 @@
     "seeder": "../openmausbot-sandbox/填充测试数据.command",
     "resetter": "../openmausbot-sandbox/重置隔离测试数据.command",
     "readme": "../openmausbot-sandbox/README.md",
-    "sandboxCommit": "c6f7ef2",
-    "patchLevel": 46
+    "sandboxCommit": "93f3702",
+    "patchLevel": 57
   },
   "desktopBackup": {
     "officialVersion": "0.1.181",
@@ -207,15 +207,15 @@
       "status": "applied",
       "installedOnDesktop": false,
       "baseCommit": "4556df2",
-      "sandboxCommit": "c6f7ef2",
+      "sandboxCommit": "93f3702",
       "files": [
         "patches/0003-split-tabs-and-navigation.patch"
       ],
       "sha256": {
-        "patches/0003-split-tabs-and-navigation.patch": "9eb382a2f3cdf4e0169cc6545cc336853ae7dc267d650463e6190a5ae6d443b1"
+        "patches/0003-split-tabs-and-navigation.patch": "7b8187cdadf8ed39bdd48ea89a77c8af377f2855da70cc819740e7f369002b6c"
       },
-      "fileCount": 49,
-      "bytes": 381861,
+      "fileCount": 54,
+      "bytes": 401741,
       "coversLinearPatches": [
         "PATCH-011",
         "PATCH-013",
@@ -232,7 +232,8 @@
         "PATCH-052",
         "PATCH-053",
         "PATCH-054",
-        "PATCH-055"
+        "PATCH-055",
+        "PATCH-057"
       ],
       "dependsOn": [
         "TOPIC-02"
