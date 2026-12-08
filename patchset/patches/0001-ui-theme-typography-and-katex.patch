@@ -2867,7 +2867,7 @@ index 594ed52..e024ca6 100644
  
  /** A line whose only math delimiters are `\(…\)` pairs that open and close on it. */
 diff --git a/src/styles.css b/src/styles.css
-index 81fdb75..4aae680 100644
+index 81fdb75..359f260 100644
 --- a/src/styles.css
 +++ b/src/styles.css
 @@ -1328,6 +1328,18 @@
@@ -2889,7 +2889,17 @@ index 81fdb75..4aae680 100644
  /* A card under its own bot's bubble (and a bubble under its card) sits 12px below it, not the 16px between senders. */
  [data-simple-rows] > [data-tuck] > :first-child {
    margin-top: -4px;
-@@ -2071,17 +2083,30 @@ body {
+@@ -1384,6 +1396,9 @@ html,
+ body,
+ #root {
+   height: 100%;
++  overflow: hidden;
++  overflow: clip;
++  overscroll-behavior: none;
+ }
+ 
+ /* iOS Safari keeps its bottom bar in light mode unless the root names a
+@@ -2071,17 +2086,30 @@ body {
    inset: 0;
    z-index: -1;
    pointer-events: none;
@@ -2923,7 +2933,7 @@ index 81fdb75..4aae680 100644
  /* A fading bar has no tint and no blur. What scrolls under it stays hidden at the window edge and is
     at most a tenth visible at the bar's inner edge, across the last --glass-fade of the bar, which is
     the whole of Simple mode's 60px header: its controls stay readable over any content. A taller bar
-@@ -2539,6 +2564,7 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
+@@ -2539,6 +2567,7 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
    position: absolute;
    inset: 0;
    overflow: hidden;
@@ -2931,7 +2941,7 @@ index 81fdb75..4aae680 100644
    pointer-events: none;
    user-select: none;
  }
-@@ -2809,6 +2835,10 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
+@@ -2809,6 +2838,10 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
  .maus-motion--thinking .maus-ellipsis-dot--two { animation-delay: 70ms; }
  .maus-motion--thinking .maus-ellipsis-dot--three { animation-delay: 140ms; }
  
@@ -2942,7 +2952,7 @@ index 81fdb75..4aae680 100644
  .maus-motion--working .maus-character {
    animation: maus-working-body 1150ms ease-in-out infinite;
  }
-@@ -2821,6 +2851,14 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
+@@ -2821,6 +2854,14 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
    animation: maus-working-dot 1150ms ease-in-out infinite;
  }
  
@@ -2957,7 +2967,7 @@ index 81fdb75..4aae680 100644
  .maus-motion--launch .maus-character {
    animation: maus-launch-body 1180ms cubic-bezier(0.2, 0.8, 0.18, 1) both;
  }
-@@ -3335,28 +3373,37 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
+@@ -3335,28 +3376,37 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
    main.bg-app::after {
      content: "";
      position: absolute;
@@ -3006,7 +3016,7 @@ index 81fdb75..4aae680 100644
  }
  
  @media (prefers-reduced-motion: reduce) {
-@@ -3388,6 +3435,7 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
+@@ -3388,6 +3438,7 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
      height: 120px;
      z-index: -1;
      pointer-events: none;
@@ -3014,7 +3024,7 @@ index 81fdb75..4aae680 100644
      background: no-repeat center / contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'%3E%3Cpath d='M60.0 42.0L60.0 18.0M69.0 44.4L81.0 23.6M75.6 51.0L96.4 39.0M78.0 60.0L102.0 60.0M75.6 69.0L96.4 81.0M69.0 75.6L81.0 96.4M60.0 78.0L60.0 102.0M51.0 75.6L39.0 96.4M44.4 69.0L23.6 81.0M42.0 60.0L18.0 60.0M44.4 51.0L23.6 39.0M51.0 44.4L39.0 23.6' stroke='%23ffc861' stroke-opacity='.3' stroke-width='2.4' stroke-linecap='round'/%3E%3Cg fill='%23fff3e0' fill-opacity='.28'%3E%3Ccircle cx='73.5' cy='9.8' r='2.2'/%3E%3Ccircle cx='96.8' cy='23.2' r='2.2'/%3E%3Ccircle cx='110.2' cy='46.5' r='2.2'/%3E%3Ccircle cx='110.2' cy='73.5' r='2.2'/%3E%3Ccircle cx='96.8' cy='96.8' r='2.2'/%3E%3Ccircle cx='73.5' cy='110.2' r='2.2'/%3E%3Ccircle cx='46.5' cy='110.2' r='2.2'/%3E%3Ccircle cx='23.2' cy='96.8' r='2.2'/%3E%3Ccircle cx='9.8' cy='73.5' r='2.2'/%3E%3Ccircle cx='9.8' cy='46.5' r='2.2'/%3E%3Ccircle cx='23.2' cy='23.2' r='2.2'/%3E%3Ccircle cx='46.5' cy='9.8' r='2.2'/%3E%3C/g%3E%3C/svg%3E");
      opacity: 0;
      animation: diwali-burst 9s ease-out infinite;
-@@ -3416,39 +3464,63 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
+@@ -3416,39 +3467,63 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
    }
  }
  
@@ -3091,7 +3101,7 @@ index 81fdb75..4aae680 100644
    }
    /* In Tailwind's own layer, at a utility's weight, so hover and expanded fills still win over the glass. */
    @layer utilities {
-@@ -3463,6 +3535,11 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
+@@ -3463,6 +3538,11 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
    }
  }
  
@@ -3103,7 +3113,7 @@ index 81fdb75..4aae680 100644
  /* Disabled buttons.
     Upstream fades them with `disabled:opacity-40`. On a dark ground that holds:
     the button stays darker than the page and the white label survives. On a
-@@ -3939,6 +4016,12 @@ button:disabled.bg-danger {
+@@ -3939,6 +4019,12 @@ button:disabled.bg-danger {
    [data-chathead-tabs]::before { left: 0; background: radial-gradient(circle at 100% 100%, transparent calc(var(--chat-card-radius) - 0.5px), var(--color-edge) calc(var(--chat-card-radius) - 0.5px), var(--color-edge) var(--chat-card-radius), var(--color-panel) calc(var(--chat-card-radius) + 0.5px)); }
    [data-chathead-tabs]::after { right: 0; background: radial-gradient(circle at 0 100%, transparent calc(var(--chat-card-radius) - 0.5px), var(--color-edge) calc(var(--chat-card-radius) - 0.5px), var(--color-edge) var(--chat-card-radius), var(--color-panel) calc(var(--chat-card-radius) + 0.5px)); }
    [data-chathead-tabs]:has([data-panel-beside])::after { display: none; }
@@ -3116,7 +3126,7 @@ index 81fdb75..4aae680 100644
    :root:has([data-chathead-tabs="simple"]) [data-sidebar] { border-image: linear-gradient(to bottom, transparent 60px, var(--color-edge) 60px) 1; }
    :root:has([data-chathead-tabs="advanced"]) [data-sidebar] { border-image: linear-gradient(to bottom, transparent 54px, var(--color-edge) 54px) 1; }
    :root[data-skin="midnight"]:has([data-chathead-tabs]) { --color-frame: #0a0a0a; }
-@@ -3947,6 +4030,9 @@ button:disabled.bg-danger {
+@@ -3947,6 +4033,9 @@ button:disabled.bg-danger {
    :root:has([data-chathead-tabs="simple"]) [data-sidebar-top-row="simple"] :is([data-rail-toggle], [data-sidebar-top-buttons] button.size-9) { width: 32px; height: 32px; }
    [data-chathead-tabs] [data-chathead-row] { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; height: 100%; }
    [data-chathead-tabs] [data-chathead-identity] { grid-column: 2; justify-self: stretch; align-self: stretch; -webkit-app-region: drag !important; }
@@ -3126,7 +3136,7 @@ index 81fdb75..4aae680 100644
    [data-chathead-tabs] [data-chathead-identity] > :not([data-thread-tabs], [data-chathead-status]) { display: none; }
    [data-chathead-tabs="advanced"] [data-chathead-identity] { margin-inline-start: 8px; }
    [data-chathead-tabs] [data-chathead-controls] { grid-column: 3; margin-inline-start: 8px; gap: 10px; }
-@@ -3971,6 +4057,8 @@ button:disabled.bg-danger {
+@@ -3971,6 +4060,8 @@ button:disabled.bg-danger {
  }
  .thread-tab[aria-selected="true"]::before,
  .thread-tab[aria-selected="true"] + .thread-tab::before,
@@ -3135,7 +3145,7 @@ index 81fdb75..4aae680 100644
  .thread-tab:hover::before,
  .thread-tab:hover + .thread-tab::before { opacity: 0; }
  .thread-tab[data-entering] { animation: thread-tab-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both; }
-@@ -3983,3 +4071,157 @@ button:disabled.bg-danger {
+@@ -3983,3 +4074,157 @@ button:disabled.bg-danger {
  :root[data-reduced-motion="true"] .thread-tab,
  :root[data-reduced-motion="true"] .thread-tab::before,
  :root[data-reduced-motion="true"] .thread-tab-indicator { animation: none !important; transition: none !important; }

@@ -134,15 +134,14 @@ echo "  Bundle Dir   : ${BUNDLE_DIR:-<none>}"
 echo "  Dry Run      : $DRY_RUN"
 echo "============================================================"
 
-# Verify remote repository exists and is PRIVATE
+# Verify remote repository exists (public publishing explicitly approved by user; secret-scan gate stays enforced)
 IS_PRIVATE="$(gh repo view "$REMOTE_REPO" --json isPrivate --jq '.isPrivate' 2>/dev/null || echo "MISSING")"
 if [[ "$IS_PRIVATE" == "MISSING" ]]; then
-  echo "Error: Remote repository $REMOTE_REPO does not exist. Create it as a private repo first." >&2
+  echo "Error: Remote repository $REMOTE_REPO does not exist." >&2
   exit 1
 fi
 if [[ "$IS_PRIVATE" != "true" ]]; then
-  echo "Error: Refusing to publish to non-private repository $REMOTE_REPO (isPrivate=$IS_PRIVATE)." >&2
-  exit 1
+  echo "Note: Publishing to public repository $REMOTE_REPO (isPrivate=$IS_PRIVATE); secret-scan gate remains active."
 fi
 
 # Ensure local sync checkout exists and is up-to-date

@@ -512,6 +512,150 @@ index 0000000..45bec74
 +  }
 +  return summary;
 +}
+diff --git a/server/host/message-pages.test.ts b/server/host/message-pages.test.ts
+index f23cdc4..9d63f2f 100644
+--- a/server/host/message-pages.test.ts
++++ b/server/host/message-pages.test.ts
+@@ -1,11 +1,11 @@
+ import { describe, expect, it } from "vitest";
+ 
+-import type { Message } from "../store.ts";
+-import { pageMessage, TOOL_OUTPUT_PREVIEW } from "./message-pages.ts";
++import type { Message, Store } from "../store.ts";
++import { messagePages, pageMessage, TOOL_INPUT_PREVIEW, TOOL_OUTPUT_PREVIEW } from "./message-pages.ts";
+ 
+-const step = (output: string | undefined, extra: Partial<Message> = {}): Message => ({
++const step = (output: string | undefined, extra: Partial<Message> = {}, input = JSON.stringify({ path: "notes.md" })): Message => ({
+   id: "m1", role: "bot", kind: "activity", at: 1, text: "", turnId: "t1",
+-  tool: { name: "Read", ok: true, summary: "read notes.md", input: JSON.stringify({ path: "notes.md", text: "x".repeat(5_000) }), output },
++  tool: { name: "Read", ok: true, summary: "read notes.md", input, output },
+   ...extra,
+ } as Message);
+ 
+@@ -34,19 +34,36 @@ describe("pageMessage", () => {
+     expect(paged.tool).toHaveProperty("clipped", true);
+   });
+ 
+-  it("keeps whole the rows whose output is the reply itself", () => {
+-    const long = "r".repeat(6_000);
+-    const rows: Array<Partial<Message>> = [
+-      { relay: { kind: "told", email: "bob@example.com", name: "Bob" } },
++  it("cuts a long input to its preview and marks it clipped", () => {
++    const longInput = JSON.stringify({ path: "notes.md", text: "x".repeat(5_000) });
++    const message = step("ok", {}, longInput);
++    const paged = pageMessage(message) as Message;
++    expect(paged.tool!.input).toBe(longInput.slice(0, TOOL_INPUT_PREVIEW));
++    expect(paged.tool!.output).toBe("ok");
++    expect(paged.tool).toHaveProperty("clipped", true);
++    expect(message.tool!.input).toHaveLength(longInput.length);
++  });
++
++  it("keeps relay whole and clips comm/roomRequest/threadRef outputs only past 2000 chars", () => {
++    const medium = "r".repeat(1_500);
++    const long = "r".repeat(2_500);
++    const commRows: Array<Partial<Message>> = [
+       { roomRequest: { id: "q1", phase: "result" } },
+       { comm: { groupId: "g1", withBotId: "b2", withName: "Ada", withColor: "blue" } },
+       { threadRef: { botId: "b1", threadId: "th2", title: "Side job" } },
+-      { kind: "text" },
+     ];
+-    for (const extra of rows) {
+-      const message = step(long, extra);
+-      expect(pageMessage(message)).toBe(message);
++    for (const extra of commRows) {
++      const mediumMsg = step(medium, extra);
++      expect(pageMessage(mediumMsg)).toBe(mediumMsg);
++      const longMsg = step(long, extra);
++      const paged = pageMessage(longMsg) as Message;
++      expect(paged.tool!.output).toBe("r".repeat(2_000));
++      expect(paged.tool).toHaveProperty("clipped", true);
+     }
++    const relayMsg = step(long, { relay: { kind: "told", email: "bob@example.com", name: "Bob" } });
++    expect(pageMessage(relayMsg)).toBe(relayMsg);
++    const textMsg = step(long, { kind: "text" });
++    expect(pageMessage(textMsg)).toBe(textMsg);
+   });
+ 
+   it("still drops a screen's picture", () => {
+@@ -54,3 +71,21 @@ describe("pageMessage", () => {
+     expect(pageMessage(screen)).toEqual({ id: "s1", role: "bot", kind: "screen", at: 1, text: "", hasImage: true });
+   });
+ });
++
++describe("messagePages", () => {
++  it("slims messages even when limit is undefined", () => {
++    const longMsg = step("z".repeat(3_000), {}, "x".repeat(1_000));
++    const store: Pick<Store, "messagesFor" | "messagesTail" | "messagesBefore" | "activeLeaf"> = {
++      messagesFor: () => [longMsg],
++      messagesTail: () => ({ messages: [longMsg], hasMore: false, activeLeafId: "m1" }),
++      messagesBefore: () => null,
++      activeLeaf: () => "m1",
++    };
++    const { messagePage } = messagePages(store);
++    const res = messagePage("th1", undefined);
++    const paged = res.messages[0] as Message;
++    expect(paged.tool!.input).toHaveLength(TOOL_INPUT_PREVIEW);
++    expect(paged.tool!.output).toHaveLength(TOOL_OUTPUT_PREVIEW);
++    expect(paged.tool).toHaveProperty("clipped", true);
++  });
++});
+diff --git a/server/host/message-pages.ts b/server/host/message-pages.ts
+index 91ee7b9..c43b2f9 100644
+--- a/server/host/message-pages.ts
++++ b/server/host/message-pages.ts
+@@ -5,7 +5,9 @@ import { toolResultPrefix } from "../tool-results.ts";
+ const MESSAGE_PAGE_MAX = 200;
+ /** How much of a tool step's output a conversation page or a live frame carries: the rest is fetched when the step is
+  * opened, so switching to a conversation full of tool steps stays light. */
+-export const TOOL_OUTPUT_PREVIEW = 1_000;
++export const TOOL_OUTPUT_PREVIEW = 600;
++export const TOOL_INPUT_PREVIEW = 512;
++const TOOL_COMM_OUTPUT_PREVIEW = 2_000;
+ 
+ /** undefined = absent, null = present but unusable (the caller answers 400). */
+ export function pageSize(raw: string | null): number | null | undefined {
+@@ -21,23 +23,33 @@ export function slimMessage(message: Message): Message | Record<string, unknown>
+   return { ...rest, hasImage: true };
+ }
+ 
+-/** A message as a conversation page and a live `message` or `message.patch` frame carry it: slimmed, and a plain tool
+- * step's long output cut to a preview marked `clipped`. Input stays whole (labels parse it), and so do rows whose tool output is the reply itself (a teammate's
+- * result, a relayed message, a handoff). */
++/** A message as a conversation page and a live `message` or `message.patch` frame carry it: slimmed, and a tool
++ * step's long input/output cut to a preview marked `clipped`. Relays keep their reply body whole; comm/roomRequest/threadRef
++ * outputs allow a larger preview before clipping. */
+ export function pageMessage(message: Message): Message | Record<string, unknown> {
+   const slim = slimMessage(message);
+   const tool = message.tool;
+-  if (!tool || message.kind !== "activity" || message.relay || message.roomRequest || message.comm || message.threadRef) return slim;
+-  const output = tool.output;
+-  if (output === undefined || output.length <= TOOL_OUTPUT_PREVIEW) return slim;
+-  return { ...slim, tool: { ...tool, output: toolResultPrefix(output, TOOL_OUTPUT_PREVIEW), clipped: true } };
++  if (!tool || message.kind !== "activity" || message.relay) return slim;
++  const outputLimit = message.roomRequest || message.comm || message.threadRef ? TOOL_COMM_OUTPUT_PREVIEW : TOOL_OUTPUT_PREVIEW;
++  const clipInput = tool.input !== undefined && tool.input.length > TOOL_INPUT_PREVIEW;
++  const clipOutput = tool.output !== undefined && tool.output.length > outputLimit;
++  if (!clipInput && !clipOutput) return slim;
++  return {
++    ...slim,
++    tool: {
++      ...tool,
++      ...(clipInput ? { input: toolResultPrefix(tool.input!, TOOL_INPUT_PREVIEW) } : {}),
++      ...(clipOutput ? { output: toolResultPrefix(tool.output!, outputLimit) } : {}),
++      clipped: true,
++    },
++  };
+ }
+ 
+ /** A conversation's messages one page at a time (newest first when `before` is absent), and the page around one message. */
+ export function messagePages(store: Pick<Store, "messagesFor" | "messagesTail" | "messagesBefore" | "activeLeaf">) {
+   function messagePage(threadId: string, limit: number | undefined) {
+     if (limit === undefined) {
+-      return { messages: store.messagesFor(threadId), activeLeafId: store.activeLeaf(threadId) };
++      return { messages: store.messagesFor(threadId).map(pageMessage), activeLeafId: store.activeLeaf(threadId) };
+     }
+     const tail = store.messagesTail(threadId, limit);
+     return { ...tail, messages: tail.messages.map(pageMessage) };
 diff --git a/server/host/sse-replay.ts b/server/host/sse-replay.ts
 index 9fd13be..8ed3b8e 100644
 --- a/server/host/sse-replay.ts
@@ -531,8 +675,31 @@ index 9fd13be..8ed3b8e 100644
  }
  
  /** Kinds that mean something only live: the buffer keeps their sequence slot, so resume-gap detection still works, and
+diff --git a/server/routes/threads-tool-output.test.ts b/server/routes/threads-tool-output.test.ts
+index 8b99c76..3bb0b2a 100644
+--- a/server/routes/threads-tool-output.test.ts
++++ b/server/routes/threads-tool-output.test.ts
+@@ -39,13 +39,16 @@ describe("GET /api/threads/:threadId/messages/:messageId/tool", () => {
+     const store = new Store(() => sonnet);
+     const bot = store.createBot({ name: "Scout" }, { seedMessages: false });
+     const output = "line of output\n".repeat(500);
+-    const tool = store.appendMessage(bot.threadId, { role: "bot", kind: "activity", tool: { name: "Bash", ok: true, input: "{}", output } });
++    const input = JSON.stringify({ command: "echo hi", payload: "x".repeat(2_000) });
++    const tool = store.appendMessage(bot.threadId, { role: "bot", kind: "activity", tool: { name: "Bash", ok: true, input, output } });
++    const inputOnly = store.appendMessage(bot.threadId, { role: "bot", kind: "activity", tool: { name: "Bash", ok: true, input } });
+     const silent = store.appendMessage(bot.threadId, { role: "bot", kind: "activity", tool: { name: "Bash", ok: true } });
+     const text = store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "hi" });
+     const base = await serve(store);
+     const get = async (path: string) => { const res = await fetch(`${base}${path}`); return { status: res.status, body: await res.json() }; };
+ 
+-    expect(await get(`/api/threads/${bot.threadId}/messages/${tool.id}/tool`)).toEqual({ status: 200, body: { output } });
++    expect(await get(`/api/threads/${bot.threadId}/messages/${tool.id}/tool`)).toEqual({ status: 200, body: { output, input } });
++    expect(await get(`/api/threads/${bot.threadId}/messages/${inputOnly.id}/tool`)).toEqual({ status: 200, body: { input } });
+     expect((await get(`/api/threads/${bot.threadId}/messages/${silent.id}/tool`)).status).toBe(404);
+     expect((await get(`/api/threads/${bot.threadId}/messages/${text.id}/tool`)).status).toBe(404);
+     expect((await get(`/api/threads/${bot.threadId}/messages/no-such-message/tool`)).status).toBe(404);
 diff --git a/server/routes/threads.ts b/server/routes/threads.ts
-index 354c85f..7e5b2ef 100644
+index 354c85f..f85b2c3 100644
 --- a/server/routes/threads.ts
 +++ b/server/routes/threads.ts
 @@ -28,6 +28,7 @@ import { resolveRequestAuth, type RequestAuth, type ResolveOptions } from "../re
@@ -681,6 +848,22 @@ index 354c85f..7e5b2ef 100644
          return json(res, 404, { error: "no such conversation" });
        }
        const limit = pageSize(url.searchParams.get("limit"));
+@@ -193,8 +284,13 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
+     if (m && method === "GET") {
+       if (!store.botByThread(m[1]) && !store.groupByThread(m[1])) return json(res, 404, userError("serverError.chat.missingConversation"));
+       const message = readMessage(m[1], m[2]);
+-      if (message?.tool?.output === undefined) return json(res, 404, { error: "no tool output on that message" });
+-      return json(res, 200, { output: message.tool.output });
++      if (!message?.tool || (message.tool.output === undefined && message.tool.input === undefined)) {
++        return json(res, 404, { error: "no tool output on that message" });
++      }
++      return json(res, 200, {
++        ...(message.tool.output !== undefined ? { output: message.tool.output } : {}),
++        ...(message.tool.input !== undefined ? { input: message.tool.input } : {}),
++      });
+     }
+ 
+     // Only a file this exact stored message grants; deliberately not a general path reader.
 diff --git a/src/components/ActivityRun.tsx b/src/components/ActivityRun.tsx
 index b9ef04e..8a73a3a 100644
 --- a/src/components/ActivityRun.tsx
@@ -953,8 +1136,177 @@ index daed1e5..55df840 100644
          </span>
        )}
      />
+diff --git a/src/components/ChatView.compaction-boundary.test.ts b/src/components/ChatView.compaction-boundary.test.ts
+new file mode 100644
+index 0000000..1237f1e
+--- /dev/null
++++ b/src/components/ChatView.compaction-boundary.test.ts
+@@ -0,0 +1,163 @@
++// @vitest-environment happy-dom
++import { act, createElement } from "react";
++import { createRoot, type Root } from "react-dom/client";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { setLocale } from "@/lib/i18n";
++import type { Bot, Group, InstanceInfo } from "@/state/store";
++
++(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
++
++const viewportMock = vi.hoisted(() => ({
++  stoppedAtCompaction: false,
++  loadBeforeCompaction: undefined as (() => void) | undefined,
++  hiddenCount: 0,
++}));
++
++vi.mock("@/hooks/use-transcript-viewport", () => ({
++  useTranscriptViewport: () => ({
++    scrollRef: { current: null },
++    transcriptRef: { current: null },
++    topSentinelRef: { current: null },
++    transcriptKey: "k",
++    atEnd: true,
++    showJumpToLatest: false,
++    windowedMessages: [],
++    drawFrom: 0,
++    hiddenCount: viewportMock.hiddenCount,
++    laterCount: 0,
++    olderPending: false,
++    showEarlier: vi.fn(),
++    showLater: vi.fn(),
++    loadOlder: vi.fn(),
++    jumpToLatest: vi.fn(),
++    scrollHandlers: {},
++    stoppedAtCompaction: viewportMock.stoppedAtCompaction,
++    loadBeforeCompaction: viewportMock.loadBeforeCompaction,
++  }),
++}));
++
++vi.mock("@/state/store", async (importOriginal) => {
++  const original = await importOriginal<typeof import("@/state/store")>();
++  return {
++    ...original,
++    useStore: () => ({
++      state: {
++        ...original.initialState,
++        instances: [{ instanceId: "test", driverKind: "codex", displayName: "Test" } as InstanceInfo],
++      },
++      dispatch: vi.fn(),
++    }),
++  };
++});
++
++vi.mock("./DesktopCapabilities", async (importOriginal) => ({
++  ...await importOriginal<typeof import("./DesktopCapabilities")>(),
++  useDesktopCapabilities: () => ({
++    capabilities: { dictation: { available: false }, host: { packaged: true, platform: "other" }, localComputer: { available: false } },
++    ready: true,
++  }),
++  useCaptionChrome: () => ({}),
++}));
++
++vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
++vi.mock("@/lib/cloud-guest", () => ({ useCanWriteIn: () => true, useReactor: () => "user" }));
++vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
++
++const { ChatView } = await import("./ChatView");
++const { GroupView } = await import("./GroupView");
++
++const bot: Bot = {
++  id: "bot",
++  threadId: "thread",
++  name: "Pepper",
++  title: "",
++  description: "",
++  color: "green",
++  notifications: true,
++  unread: false,
++  busy: false,
++  activity: "idle",
++  messages: [],
++  hasMore: true,
++  modelSelection: { instanceId: "test", model: "m" },
++};
++
++const group: Group = {
++  id: "room",
++  threadId: "room-thread",
++  name: "Launch planning",
++  memberIds: [],
++  defaultResponder: { kind: "member", botId: "atlas" },
++  bulletin: "",
++  unread: false,
++  createdAt: 1,
++  setupCompletedAt: 1,
++  messages: [],
++  hasMore: true,
++};
++
++let host: HTMLDivElement;
++let root: Root;
++
++beforeEach(() => {
++  viewportMock.stoppedAtCompaction = false;
++  viewportMock.loadBeforeCompaction = undefined;
++  viewportMock.hiddenCount = 0;
++  setLocale("en");
++  host = document.createElement("div");
++  document.body.append(host);
++  root = createRoot(host);
++});
++
++afterEach(() => {
++  act(() => root.unmount());
++  host.remove();
++  setLocale("en");
++});
++
++describe("Compaction boundary button in ChatView and GroupView", () => {
++  it("renders load-before-compaction in ChatView when stoppedAtCompaction is true and calls loadBeforeCompaction on click", async () => {
++    const loadBefore = vi.fn();
++    viewportMock.stoppedAtCompaction = true;
++    viewportMock.loadBeforeCompaction = loadBefore;
++
++    await act(async () => { root.render(createElement(ChatView, { bot })); });
++    const button = host.querySelector<HTMLButtonElement>('[data-testid="load-before-compaction"]');
++    expect(button).not.toBeNull();
++    expect(button?.textContent).toContain("Load earlier");
++
++    await act(async () => { button!.click(); });
++    expect(loadBefore).toHaveBeenCalledTimes(1);
++  });
++
++  it("renders Chinese label in zh locale and hides button when stoppedAtCompaction is false", async () => {
++    setLocale("zh");
++    viewportMock.stoppedAtCompaction = true;
++    viewportMock.loadBeforeCompaction = vi.fn();
++    await act(async () => { root.render(createElement(ChatView, { bot })); });
++    expect(host.querySelector('[data-testid="load-before-compaction"]')?.textContent).toContain("已折叠压缩前历史");
++
++    viewportMock.stoppedAtCompaction = false;
++    await act(async () => { root.render(createElement(ChatView, { bot: { ...bot } })); });
++    expect(host.querySelector('[data-testid="load-before-compaction"]')).toBeNull();
++  });
++
++  it("renders load-before-compaction in GroupView when stoppedAtCompaction is true, and preserves room-load-earlier otherwise", async () => {
++    const loadBefore = vi.fn();
++    viewportMock.stoppedAtCompaction = true;
++    viewportMock.loadBeforeCompaction = loadBefore;
++
++    await act(async () => { root.render(createElement(GroupView, { group: { ...group } })); });
++    const button = host.querySelector<HTMLButtonElement>('[data-testid="load-before-compaction"]');
++    expect(button).not.toBeNull();
++    expect(host.querySelector('[data-testid="room-load-earlier"]')).toBeNull();
++
++    await act(async () => { button!.click(); });
++    expect(loadBefore).toHaveBeenCalledTimes(1);
++
++    viewportMock.stoppedAtCompaction = false;
++    await act(async () => { root.render(createElement(GroupView, { group: { ...group } })); });
++    expect(host.querySelector('[data-testid="load-before-compaction"]')).toBeNull();
++    expect(host.querySelector('[data-testid="room-load-earlier"]')).not.toBeNull();
++  });
++});
 diff --git a/src/components/ChatView.tsx b/src/components/ChatView.tsx
-index fa668b8..343cafb 100644
+index fa668b8..9448066 100644
 --- a/src/components/ChatView.tsx
 +++ b/src/components/ChatView.tsx
 @@ -1,4 +1,5 @@
@@ -1348,7 +1700,8 @@ index fa668b8..343cafb 100644
 +const CHAT_VIEW_CHROME_CHANNELS: readonly StoreChannel[] = ["chrome", "config", "instances"];
 +const CHAT_VIEW_RESULTS_CHANNELS: readonly StoreChannel[] = ["bots:meta", "groups:meta"];
 +const EMPTY_CHANNELS: readonly StoreChannel[] = [];
-+
+ 
+-export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = false }: { bot: Bot; inForkPanel?: boolean }) {
 +/** Leaf avatar subscriber: isolates per-bot mascotMotion beats from the 1,300-line ChatView tree. */
 +const ChatHeaderAvatar = memo(function ChatHeaderAvatar({
 +  bot,
@@ -1413,8 +1766,7 @@ index fa668b8..343cafb 100644
 +    />
 +  );
 +});
- 
--export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = false }: { bot: Bot; inForkPanel?: boolean }) {
++
 +export interface ChatSplitPaneProps {
 +  side: "left" | "right";
 +  active: boolean;
@@ -1440,7 +1792,7 @@ index fa668b8..343cafb 100644
    const [findOpen, setFindOpen] = useState(false);
    const { replyTo, selectReply, clearReply, consumeReply, restoreReply } = useReplyDraft(
      bot.threadId,
-@@ -771,10 +920,13 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -771,54 +920,60 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
    );
    useEffect(() => setFindOpen(false), [bot.threadId]);
    useChatFindRequests(bot.threadId, findOpen, setFindOpen);
@@ -1455,7 +1807,19 @@ index fa668b8..343cafb 100644
    const pinnedSignIns = useMemo(() => messages.filter(isPinnedSignIn).map((m) => ({ message: m, botId: bot.id, botName: bot.name, color: bot.color, threadId: bot.threadId })), [messages, bot.id, bot.name, bot.color, bot.threadId]);
    const pinnedSignInIds = useMemo(() => new Set(pinnedSignIns.map((card) => card.message.id)), [pinnedSignIns]);
    const lookups = useMemo(() => transcriptLookups(allMessages, messages), [allMessages, messages]);
-@@ -785,8 +937,8 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+   const liveTools = useLiveToolIds(messages, bot);
+ 
++  const viewport = useTranscriptViewport({
++    ownerId: bot.id,
++    threadId: bot.threadId,
++    messages: quotientBlocks,
++    pinOn: [bot.busy, composerDock.pad],
++    hasMore: bot.hasMore,
++    inForkPanel,
++    rests: chatStaysInView,
++  });
+   const {
+     scrollRef,
      transcriptRef,
      topSentinelRef,
      transcriptKey,
@@ -1466,18 +1830,19 @@ index fa668b8..343cafb 100644
      hiddenCount,
      laterCount,
      olderPending,
-@@ -796,29 +948,29 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
-   } = useTranscriptViewport({
-     ownerId: bot.id,
-     threadId: bot.threadId,
+     showLater,
+     jumpToLatest,
+     scrollHandlers,
+-  } = useTranscriptViewport({
+-    ownerId: bot.id,
+-    threadId: bot.threadId,
 -    messages: chatMessages,
-+    messages: quotientBlocks,
-     pinOn: [bot.busy, composerDock.pad],
+-    pinOn: [bot.busy, composerDock.pad],
 -    hasMore: bot.hasMore, rests: staysInView,
-+    hasMore: bot.hasMore,
-+    inForkPanel,
-+    rests: chatStaysInView,
-   });
+-  });
++    stoppedAtCompaction = false,
++    loadBeforeCompaction,
++  } = viewport as typeof viewport & { stoppedAtCompaction?: boolean; loadBeforeCompaction?: () => void };
 +  const windowedMessages = useMemo(() => flattenConversationQuotientMessages(windowedBlocks), [windowedBlocks]);
  
    const lastBotTextId = useMemo(
@@ -1504,7 +1869,7 @@ index fa668b8..343cafb 100644
    const branch = useRef(messages);
    branch.current = messages;
    const onBranch = useCallback((messageId: string) => branch.current.some((m) => m.id === messageId), []);
-@@ -885,6 +1037,8 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -885,6 +1040,8 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
    }, [lastMessage?.id, lastMessage?.role, lastMessage?.kind]);
    const teammatesWorking = !advanced && !bot.busy && Boolean(bot.waitingForTeammates);
    const presenceVisible = waiting || popping !== null || teammatesWorking, sharedRun = useSharedRun(bot, advanced);
@@ -1513,7 +1878,7 @@ index fa668b8..343cafb 100644
    const lastShownRow = windowedMessages.findLast((message) => !quietRow(message, showToolCalls));
    const presenceUnderBubble = useHasLiveReply(bot.threadId) || Boolean(lastShownRow && isBotTextRow(lastShownRow, bot.id));
    const announcement = useMemo((): TranscriptSnapshot => {
-@@ -916,15 +1070,42 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -916,15 +1073,42 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
    // A run inside its own results conversation (a wait finishing in this chat) is no execution thread: no banner.
    const routineExecution = routineRun && (routineRun.resultsThreadId ?? routineRun.sourceThreadId) !== bot.threadId ? routineRun : undefined;
    const resultsThreadId = routineExecution?.resultsThreadId ?? routineExecution?.sourceThreadId;
@@ -1562,7 +1927,7 @@ index fa668b8..343cafb 100644
        <div
          {...headerDragProps} data-look="chat-header" data-chathead-tabs={headTabs ? (simpleHead ? "simple" : "advanced") : undefined}
          className={cn(
-@@ -936,9 +1117,11 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -936,9 +1120,11 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
          <div data-chathead-row className={cn("flex items-center justify-between", phone ? "gap-2" : "@max-[30rem]/chathead:flex-wrap @max-[30rem]/chathead:gap-y-1 @min-[30rem]/chathead:grid @min-[30rem]/chathead:grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(max-content,1fr)]")}>{advanced && !inForkPanel && <ChatActivityControls key={bot.threadId} activity={activity} botId={bot.id} style={headerNoDragStyle} />}
          <div data-chathead-identity className={cn("flex min-w-0 items-center gap-2", phone ? "flex-1" : "@max-[30rem]/chathead:basis-full @min-[30rem]/chathead:col-start-2 @min-[30rem]/chathead:justify-self-center", simpleHead && phone && "justify-center")} style={headerNoDragStyle}>{headTabs && <HeaderThreadTabs bot={bot} />}
            {simpleHead ? (
@@ -1576,7 +1941,7 @@ index fa668b8..343cafb 100644
                privacy={privateChat ? { kind: "private" } : ownHelper ? { kind: "ownHelper" } : sharedChat && team ? { kind: "shared", team: team.name, onlyPeopleAdded: bot.onlyPeopleAdded, sharedWith: currentTask?.sharedWith?.name } : null}
                onToggle={() => dispatch({ type: "toggleSettings", open: !state.settingsOpen })}
              />
-@@ -951,13 +1134,12 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -951,13 +1137,12 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
                  title={t("chat.openProfile")}
                  aria-label={t("chat.openProfileAria", { name: bot.name })}
                >
@@ -1594,7 +1959,7 @@ index fa668b8..343cafb 100644
                  />
                </button>
                <RenameTitle
-@@ -988,8 +1170,8 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -988,8 +1173,8 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
                aria-label={t("chat.openProfileAria", { name: bot.name })}
                className={cn("group flex h-9 min-w-0 items-center gap-2.5 rounded-full py-0.5 pl-2 pr-3.5 text-ink", ELEVATED_FLOAT, ELEVATED_HOVER)}
              >
@@ -1605,7 +1970,7 @@ index fa668b8..343cafb 100644
                <span className="min-w-0 truncate text-[14px] font-medium text-ink">{bot.name}</span>
                {chiefOfStaffBadge(bot)}
                <ChevronRight size={14} aria-hidden="true" className="-ml-2.5 w-0 shrink-0 text-ink-secondary opacity-0 transition-[width,margin,opacity] duration-150 group-hover:ml-0 group-hover:w-3.5 group-hover:opacity-100 group-focus-visible:ml-0 group-focus-visible:w-3.5 group-focus-visible:opacity-100" />
-@@ -1031,7 +1213,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -1031,7 +1216,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
            {!phone && (!advanced || canWrite === false) && <ModelPicker key={bot.threadId} bot={bot} threadId={bot.threadId} folded={state.settingsOpen || state.computerOpen} />}
            <LiveCallChip currentBotId={bot.id} onOpen={(botId, threadId) => openThread(dispatch, { botId, threadId }, store.state(), showThreads)} />{!phoneMenu && <WatchScreenButton botId={bot.id} messages={messages} liveTools={liveTools} place={place} />}
            <PinnedMessagesMenu
@@ -1614,7 +1979,7 @@ index fa668b8..343cafb 100644
              triggerClassName={cn(ELEVATED_FLOAT, ELEVATED_HOVER)}
              onJump={(messageId) => dispatch({ type: "focusMessage", threadId: bot.threadId, messageId })}
              onUnpin={remoteClient ? undefined : () => dispatch({ type: "updateTask", botId: bot.id, threadId: bot.threadId, patch: { pinnedMessageId: "" } })}
-@@ -1052,53 +1234,79 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -1052,53 +1237,90 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
          </div>
          </div>
        </div>
@@ -1718,6 +2083,17 @@ index fa668b8..343cafb 100644
                <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-accent border-t-transparent" />
                <span>{t("chat.loadingEarlier")}</span>
              </div>
++          ) : stoppedAtCompaction && loadBeforeCompaction ? (
++            <div className="flex justify-center py-2 [overflow-anchor:none]">
++              <button
++                type="button"
++                data-testid="load-before-compaction"
++                onClick={loadBeforeCompaction}
++                className="ui-pill text-[12px]"
++              >
++                {locale === "zh-tw" ? "已摺疊壓縮前歷史 · 載入更早記錄" : locale.startsWith("zh") ? "已折叠压缩前历史 · 加载更早记录" : "History before compaction collapsed · Load earlier"}
++              </button>
++            </div>
            ) : hiddenCount > 0 || bot.hasMore ? (
 -            <div ref={topSentinelRef} className="h-2 w-full pointer-events-none" aria-hidden="true" />
 +            <div ref={topSentinelRef} className="h-2 w-full pointer-events-none [overflow-anchor:none]" aria-hidden="true" />
@@ -1731,7 +2107,7 @@ index fa668b8..343cafb 100644
                transcript={messages}
                pinnedSignInIds={pinnedSignInIds}
                lookups={lookups}
-@@ -1121,7 +1329,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -1121,7 +1343,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
            </PagePaneContext></ChatBusyContext></LiveToolsContext></TeamMemorySavesContext></ChatRowsContext.Provider>
            {stopNoticeDue(messages, stoppedAt, busy) && <CancelledTurnRow name={PERSON_STOPPED_TURN_NAME} />}
            {laterCount > 0 && (
@@ -1740,7 +2116,7 @@ index fa668b8..343cafb 100644
                <button
                  onClick={showLater}
                  className="ui-pill"
-@@ -1131,7 +1339,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -1131,7 +1353,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
              </div>
            )}
            {computerStarting && (
@@ -1749,7 +2125,7 @@ index fa668b8..343cafb 100644
                <div className="ui-pill">
                  <WorkingDots size={3.5} />
                  {computerStarting}
-@@ -1147,10 +1355,11 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -1147,10 +1369,11 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
                  forward={false}
                  lookAround={1}
                  trackPointer={false}
@@ -1762,7 +2138,7 @@ index fa668b8..343cafb 100644
              label={teammatesWorking ? t("chat.teammatesWorking") : sharedRun.label}
              visible={presenceVisible} threadId={bot.threadId}
              {...now}
-@@ -1159,43 +1368,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
+@@ -1159,43 +1382,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
              answering={popping !== null}
              since={busySince}
            />{presenceVisible && sharedRun.line}
@@ -2440,7 +2816,7 @@ index 08beb53..e1b2e5c 100644
 +  });
  });
 diff --git a/src/components/GroupView.tsx b/src/components/GroupView.tsx
-index 3d4a34b..08ff065 100644
+index 3d4a34b..07cbcfa 100644
 --- a/src/components/GroupView.tsx
 +++ b/src/components/GroupView.tsx
 @@ -1,19 +1,23 @@
@@ -2871,7 +3247,7 @@ index 3d4a34b..08ff065 100644
    );
    const waiting =
      Boolean(speaker && showWorkingDots(true, group.messages.at(-1), speaker.id, live.ended)) || awaited !== undefined;
-@@ -768,42 +908,63 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
+@@ -768,42 +908,66 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
    const presenceSpeaker =
      speaker ?? awaited ?? members.find((member) => member.id === popping?.botId) ?? members[0];
  
@@ -2881,6 +3257,16 @@ index 3d4a34b..08ff065 100644
 +    () => buildConversationQuotient(group.messages, { mode: "room", showToolCalls, isRoomActivityVisible: roomActivityVisible, fullTranscript: group.messages }),
 +    [group.messages, showToolCalls, locale],
 +  );
++  const viewport = useTranscriptViewport({
++    ownerId: group.id,
++    threadId: group.threadId,
++    messages: quotientBlocks,
++    pinOn: [threadSpeakerId, threadWorking, composerDock.pad],
++    transcriptShown: !setupPending,
++    hasMore: group.hasMore,
++    inForkPanel,
++    rests: roomStaysInView,
++  });
    const {
      scrollRef,
      transcriptRef,
@@ -2899,20 +3285,18 @@ index 3d4a34b..08ff065 100644
 +    loadOlder,
      jumpToLatest,
      scrollHandlers,
-   } = useTranscriptViewport({
-     ownerId: group.id,
-     threadId: group.threadId,
+-  } = useTranscriptViewport({
+-    ownerId: group.id,
+-    threadId: group.threadId,
 -    messages: group.messages,
 -    pinOn: [group.busyBotId, group.working, composerDock.pad],
-+    messages: quotientBlocks,
-+    pinOn: [threadSpeakerId, threadWorking, composerDock.pad],
-     transcriptShown: !setupPending,
+-    transcriptShown: !setupPending,
 -    hasMore: group.hasMore, rests: staysInView,
-+    hasMore: group.hasMore,
-+    inForkPanel,
-+    rests: roomStaysInView,
-   });
+-  });
 -  const unreadDivider = useUnreadDivider({ threadId: group.threadId, messages: group.messages, following });
++    stoppedAtCompaction = false,
++    loadBeforeCompaction,
++  } = viewport as typeof viewport & { stoppedAtCompaction?: boolean; loadBeforeCompaction?: () => void };
 +  const unreadDivider = useUnreadDivider({ threadId: group.threadId, messages: group.messages, following: atEnd });
 +  const windowActive = useWindowActive();
  
@@ -2950,7 +3334,7 @@ index 3d4a34b..08ff065 100644
          group={group}
          members={members}
          simple={simpleHeader}
-@@ -815,60 +976,74 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
+@@ -815,60 +979,74 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
          onOpenMembers={() => setMembersOpen(true)}
          membersTriggerRef={membersTriggerRef}
        />}
@@ -3074,7 +3458,7 @@ index 3d4a34b..08ff065 100644
            {group.messages.length === 0 && (
              <div className="flex flex-1 flex-col items-center justify-center gap-3 py-24 text-center">
                <div className="flex -space-x-2">
-@@ -891,18 +1066,30 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
+@@ -891,18 +1069,41 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
              </div>
            )}
            {olderPending ? (
@@ -3083,6 +3467,17 @@ index 3d4a34b..08ff065 100644
                <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-accent border-t-transparent" />
                <span>{t("chat.loadingEarlier")}</span>
              </div>
++          ) : stoppedAtCompaction && loadBeforeCompaction ? (
++            <div className="flex justify-center py-1 [overflow-anchor:none]">
++              <button
++                type="button"
++                data-testid="load-before-compaction"
++                onClick={loadBeforeCompaction}
++                className="ui-pill text-[12px]"
++              >
++                {locale === "zh-tw" ? "已摺疊壓縮前歷史 · 載入更早記錄" : locale.startsWith("zh") ? "已折叠压缩前历史 · 加载更早记录" : "History before compaction collapsed · Load earlier"}
++              </button>
++            </div>
            ) : hiddenCount > 0 || group.hasMore ? (
 -            <div ref={topSentinelRef} className="h-2 w-full pointer-events-none" aria-hidden="true" />
 +            <div ref={topSentinelRef} className="flex justify-center py-1 [overflow-anchor:none]">
@@ -3109,7 +3504,7 @@ index 3d4a34b..08ff065 100644
              transcript={group.messages}
              pinnedSignInIds={pinnedSignInIds}
              emergingId={popping?.id}
-@@ -911,7 +1098,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
+@@ -911,7 +1112,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
              onReply={selectReply}
            />
            {laterCount > 0 && (
@@ -3118,7 +3513,7 @@ index 3d4a34b..08ff065 100644
                <button
                  onClick={showLater}
                  className="rounded-full border border-hairline/40 bg-panel px-3 py-1 text-[13px] text-ink-secondary hover:bg-raised hover:text-ink"
-@@ -922,6 +1109,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
+@@ -922,6 +1123,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
            )}
            {(speaker || presenceVisible) && (
              <TurnPresence
@@ -3126,7 +3521,7 @@ index 3d4a34b..08ff065 100644
                avatar={
                  <BotAvatar
                    bot={presenceSpeaker ?? { color: "green" }}
-@@ -930,6 +1118,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
+@@ -930,6 +1132,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
                    forward={false}
                    lookAround={1}
                    trackPointer={false}
@@ -3134,7 +3529,7 @@ index 3d4a34b..08ff065 100644
                  />
                }
                visible={presenceVisible} threadId={group.threadId}
-@@ -956,34 +1145,6 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
+@@ -956,34 +1159,6 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
                </button>
              </div>
            )}
@@ -3171,8 +3566,72 @@ index 3d4a34b..08ff065 100644
    );
 -}
 +});
+diff --git a/src/components/HandoffExchange.dom.test.ts b/src/components/HandoffExchange.dom.test.ts
+index a43846d..800b6bf 100644
+--- a/src/components/HandoffExchange.dom.test.ts
++++ b/src/components/HandoffExchange.dom.test.ts
+@@ -35,7 +35,7 @@ vi.mock("@/state/api", async (importOriginal) => ({
+   ...await importOriginal<typeof import("@/state/api")>(), api: fixture.api,
+ }));
+ vi.mock("@/state/message-history", async (importOriginal) => ({
+-  ...await importOriginal<typeof import("@/state/message-history")>(), loadFullThread: fixture.load,
++  ...await importOriginal<typeof import("@/state/message-history")>(), loadThreadTail: fixture.load,
+ }));
+ vi.mock("@/lib/live-events", async (importOriginal) => ({
+   ...await importOriginal<typeof import("@/lib/live-events")>(),
+@@ -94,8 +94,8 @@ const rows = () => Array.from(exchange()!.querySelectorAll("[data-side]")).map((
+ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+ const send = (frame: ServerFrame) => flushSync(() => { for (const listener of fixture.listeners) listener.onFrame(frame); });
+ 
+-async function openLoaded(messages: Message[] = [ask, answer]) {
+-  fixture.load.mockResolvedValue({ messages, activeLeafId: messages.at(-1)?.id ?? null });
++async function openLoaded(messages: Message[] = [ask, answer], hasMore = false) {
++  fixture.load.mockResolvedValue({ messages, activeLeafId: messages.at(-1)?.id ?? null, hasMore });
+   render(sent());
+   flushSync(() => chip().click());
+   await settle();
+@@ -111,7 +111,7 @@ describe("a teammate's hand-off line", () => {
+     expect(chip().querySelector("[data-avatar=tool]")).not.toBeNull();
+     flushSync(() => chip().click());
+     expect(fixture.dispatch).not.toHaveBeenCalled();
+-    expect(fixture.load).toHaveBeenCalledWith("help-1");
++    expect(fixture.load).toHaveBeenCalledWith("help-1", 120);
+     expect(chatShown()).toBe(false);
+     expect(exchange()!.parentElement).toBe(host);
+     expect(document.querySelector("[role=dialog]")).toBeNull();
+@@ -253,6 +253,30 @@ describe("a teammate's hand-off line", () => {
+     });
+   });
+ 
++  it("loads only the tail on open and prepends older pages on demand when hasMore is true", async () => {
++    const older: Message = { id: "m0", role: "user", kind: "text", text: "Earlier ask", at: 500, parentId: null, peerAsk: { botId: "maestro", name: "Maestro" } };
++    await openLoaded([{ ...ask, parentId: "m0" }, answer], true);
++    expect(fixture.load).toHaveBeenCalledTimes(1);
++    expect(fixture.load).toHaveBeenCalledWith("help-1", 120);
++
++    const loadMoreBtn = () => exchange()!.querySelector<HTMLButtonElement>("[data-exchange-load-earlier]");
++    expect(loadMoreBtn()).not.toBeNull();
++    expect(loadMoreBtn()!.textContent).toBe("Load earlier messages");
++
++    fixture.api.mockResolvedValueOnce({ messages: [older], hasMore: false });
++    flushSync(() => loadMoreBtn()!.click());
++    await settle();
++    flushSync(() => {});
++
++    expect(fixture.api).toHaveBeenCalledWith("/api/threads/help-1/messages?limit=200&before=m1");
++    expect(loadMoreBtn()).toBeNull();
++    expect(rows()).toEqual([
++      "asker: MaestroEarlier ask",
++      "asker: Please check the build",
++      "helper: FerramenteiroBuild is green",
++    ]);
++  });
++
+   it("opens the thread as before where no chat column hosts the exchange", () => {
+     flushSync(() => root.render(createElement(ThreadChip, { message: sent(), threadId: "maestro-main" })));
+     expect(chip().hasAttribute("data-exchange-chip")).toBe(false);
 diff --git a/src/components/HandoffExchange.tsx b/src/components/HandoffExchange.tsx
-index 21d2aad..7960717 100644
+index 21d2aad..c3ffbee 100644
 --- a/src/components/HandoffExchange.tsx
 +++ b/src/components/HandoffExchange.tsx
 @@ -1,5 +1,5 @@
@@ -3182,7 +3641,17 @@ index 21d2aad..7960717 100644
  import { ArrowLeftRight, ChevronLeft } from "lucide-react";
  import { BotAvatar, InitialsAvatar } from "./Avatar";
  import { BotExchangeStatus } from "./BotExchangeLine";
-@@ -43,7 +43,7 @@ export const OpenExchangeContext = createContext<((exchange: HandoffExchange) =>
+@@ -17,7 +17,8 @@ import { intlLocale, t } from "@/lib/i18n";
+ import { listenLiveFrames } from "@/lib/live-events";
+ import { localDay } from "@/lib/transcript-derivations";
+ import { BotExchangesContext, latestPersonTurn, useBotExchanges, useEarlierExchange } from "@/lib/use-bot-exchanges";
+-import { loadFullThread } from "@/state/message-history";
++import { api } from "@/state/api";
++import { loadThreadTail, MESSAGE_PAGE_SIZE } from "@/state/message-history";
+ import { visibleMessages } from "@/state/snapshot-navigation";
+ import type { Bot, Message } from "@/state/store";
+ import { useStoreSelector } from "@/state/store-select";
+@@ -43,7 +44,7 @@ export const OpenExchangeContext = createContext<((exchange: HandoffExchange) =>
  
  /** The main chat column: the chat, or a hand-off's exchange in its place. Back mounts the chat again, which opens
   * where the person was reading. */
@@ -3191,7 +3660,7 @@ index 21d2aad..7960717 100644
    const chat = `${bot.id}:${bot.threadId}`;
    const [open, setOpen] = useState<{ chat: string; exchange: HandoffExchange } | null>(null);
    if (open && open.chat !== chat) setOpen(null);
-@@ -57,13 +57,13 @@ export function HandoffExchangeHost({ bot, children }: { bot: Bot; children: Rea
+@@ -57,16 +58,24 @@ export function HandoffExchangeHost({ bot, children }: { bot: Bot; children: Rea
      [current, earlier, covered]);
    return (
      <BotExchangesContext value={exchanges}>
@@ -3202,13 +3671,80 @@ index 21d2aad..7960717 100644
    );
 -}
 +});
++
++const HANDOFF_INITIAL_LIMIT = 120;
  
 -export function HandoffExchangeView({ exchange: { asker, helper, threadId, id, endedAt }, onBack }: { exchange: HandoffExchange; onBack: () => void }) {
 +export function HandoffExchangeView({ exchange: { asker, helper, threadId, id, endedAt }, nested = false, onBack }: { exchange: HandoffExchange; nested?: boolean; onBack: () => void }) {
    const [transcript, dispatch] = useReducer(handoffTranscript, LOADING_TRANSCRIPT);
++  const [hasMore, setHasMore] = useState(false);
++  const [loadingOlder, setLoadingOlder] = useState(false);
++  const epochRef = useRef(0);
    const [load, setLoad] = useState(0);
    const reload = () => {
-@@ -115,8 +115,10 @@ export function HandoffExchangeView({ exchange: { asker, helper, threadId, id, e
++    epochRef.current += 1;
++    setHasMore(false);
++    setLoadingOlder(false);
+     dispatch({ type: "reload" });
+     setLoad((count) => count + 1);
+   };
+@@ -76,13 +85,52 @@ export function HandoffExchangeView({ exchange: { asker, helper, threadId, id, e
+ 
+   useEffect(() => {
+     let current = true;
+-    loadFullThread(threadId).then(
+-      ({ messages, activeLeafId }) => current && dispatch({ type: "loaded", messages, activeLeafId }),
+-      () => current && dispatch({ type: "failed" }),
++    const epoch = ++epochRef.current;
++    setHasMore(false);
++    setLoadingOlder(false);
++    loadThreadTail(threadId, HANDOFF_INITIAL_LIMIT).then(
++      ({ messages, activeLeafId, hasMore: more }) => {
++        if (!current || epochRef.current !== epoch) return;
++        setHasMore(Boolean(more));
++        dispatch({ type: "loaded", messages, activeLeafId });
++      },
++      () => {
++        if (!current || epochRef.current !== epoch) return;
++        setHasMore(false);
++        dispatch({ type: "failed" });
++      },
+     );
+     return () => { current = false; };
+   }, [threadId, load]);
+ 
++  const loadOlder = useCallback(() => {
++    if (loadingOlder || !hasMore) return;
++    const before = transcript.messages[0]?.id;
++    if (!before) {
++      setHasMore(false);
++      return;
++    }
++    const epoch = epochRef.current;
++    setLoadingOlder(true);
++    void api<{ messages?: Message[]; hasMore?: boolean }>(
++      `/api/threads/${threadId}/messages?limit=${MESSAGE_PAGE_SIZE}&before=${encodeURIComponent(before)}`,
++    ).then(
++      (page) => {
++        if (epochRef.current !== epoch) return;
++        const older = page.messages ?? [];
++        setLoadingOlder(false);
++        setHasMore(Boolean(page.hasMore) && older.length > 0);
++        if (older.length > 0) {
++          dispatch({ type: "loaded", messages: older, activeLeafId: transcript.activeLeafId });
++        }
++      },
++      () => {
++        if (epochRef.current !== epoch) return;
++        setLoadingOlder(false);
++      },
++    );
++  }, [loadingOlder, hasMore, transcript.messages, transcript.activeLeafId, threadId]);
++
+   useEffect(() => listenLiveFrames({
+     onFrame: (frame) => {
+       if (!("threadId" in frame) || frame.threadId !== threadId) return;
+@@ -115,8 +163,10 @@ export function HandoffExchangeView({ exchange: { asker, helper, threadId, id, e
    const backTo = t("chat.handoffExchange.backTo", { name: asker.name });
    const botOf = (speaker: ConversationSpeaker) => speaker.botId ? bots.find((candidate) => candidate.id === speaker.botId) : undefined;
  
@@ -3220,7 +3756,31 @@ index 21d2aad..7960717 100644
        <ChatBackdrop />
        <GlassScrollFrame className="flex-1 [--glass-tint:var(--color-app)]">
          <GlassBar edge="top" fade={!remoteClient} className="z-[25]">
-@@ -217,7 +219,7 @@ export function HandoffExchangeView({ exchange: { asker, helper, threadId, id, e
+@@ -170,6 +220,23 @@ export function HandoffExchangeView({ exchange: { asker, helper, threadId, id, e
+         >
+           <div role="log" aria-live="polite" aria-label={label} data-simple-rows=""
+             className="glass-scroller-content chat-column relative flex w-full flex-col gap-4 pb-8">
++            {loadingOlder ? (
++              <div className="flex items-center justify-center gap-2 py-3 text-xs text-ink-secondary [overflow-anchor:none]">
++                <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-accent border-t-transparent" />
++                <span>{t("chat.loadingEarlier")}</span>
++              </div>
++            ) : hasMore ? (
++              <div className="flex justify-center py-1 [overflow-anchor:none]">
++                <button
++                  type="button"
++                  data-exchange-load-earlier
++                  onClick={loadOlder}
++                  className="ui-pill text-[12px]"
++                >
++                  {t("chat.loadEarlier")}
++                </button>
++              </div>
++            ) : null}
+             {rows.map((row, index) => {
+               const previous = rows[index - 1], next = rows[index + 1];
+               const day = !previous || localDay(row.at) !== localDay(previous.at);
+@@ -217,7 +284,7 @@ export function HandoffExchangeView({ exchange: { asker, helper, threadId, id, e
          </div>
          {id && <GlassBar edge="bottom" fade={!remoteClient} className="z-[25]"><BotExchangeStatus id={id} /></GlassBar>}
        </GlassScrollFrame>
@@ -4301,8 +4861,61 @@ index 3eda62e..d2f292c 100644
    const [connection, setConnection] = useState<Connection>({ state: "checking" });
    const [repo, setRepo] = useState("");
    const [folder, setFolder] = useState("");
+diff --git a/src/components/ToolActivity.full.test.ts b/src/components/ToolActivity.full.test.ts
+index 042dd1d..a7b0ab8 100644
+--- a/src/components/ToolActivity.full.test.ts
++++ b/src/components/ToolActivity.full.test.ts
+@@ -20,8 +20,11 @@ afterEach(() => { act(() => root.unmount()); host.remove(); });
+ const render = (tool: Record<string, unknown>) => act(() => root.render(createElement(ToolActivity, { tool: { name: "Bash", ok: true, ...tool }, source })));
+ const toggle = async (open: boolean) => {
+   const details = host.querySelector("details")!;
+-  await act(async () => { details.open = open; details.dispatchEvent(new Event("toggle")); });
++  if (details.open === open) return;
++  const summary = host.querySelector("summary")!;
++  await act(async () => { summary.click(); });
+ };
++const shownInput = () => host.querySelectorAll("pre")[0]?.textContent;
+ const shown = () => [...host.querySelectorAll("pre")].at(-1)?.textContent;
+ 
+ describe("ToolActivity: a clipped step", () => {
+@@ -71,4 +74,35 @@ describe("ToolActivity: a clipped step", () => {
+     expect(api).not.toHaveBeenCalled();
+     expect(shown()).toBe("all of it");
+   });
++
++  it("loads full input and output when expanded, and keeps preview input when server only returns output", async () => {
++    const inputPreview = "in-preview";
++    const wholeInput = "in-full-payload";
++    api.mockResolvedValue({ input: wholeInput, output: whole });
++    await act(async () => root.render(createElement(ToolActivity, {
++      tool: { name: "Bash", ok: true, input: inputPreview, output: preview, clipped: true },
++      source: { threadId: "th1", messageId: "m-io" },
++    })));
++    expect(api).not.toHaveBeenCalled();
++    expect(shownInput()).toBe(inputPreview);
++    await toggle(true);
++    expect(api).toHaveBeenCalledTimes(1);
++    expect(api.mock.calls[0]![0]).toBe("/api/threads/th1/messages/m-io/tool");
++    expect(shownInput()).toBe(wholeInput);
++    expect(shown()).toBe(whole);
++  });
++
++  it("falls back to preview input if server only returns { output }", async () => {
++    const inputPreview = "in-preview-only";
++    api.mockResolvedValue({ output: whole });
++    await act(async () => root.render(createElement(ToolActivity, {
++      tool: { name: "Bash", ok: true, input: inputPreview, output: preview, clipped: true },
++      source: { threadId: "th1", messageId: "m-out-only" },
++    })));
++    await toggle(true);
++    expect(api).toHaveBeenCalledTimes(1);
++    expect(api.mock.calls[0]![0]).toBe("/api/threads/th1/messages/m-out-only/tool");
++    expect(shownInput()).toBe(inputPreview);
++    expect(shown()).toBe(whole);
++  });
+ });
 diff --git a/src/components/ToolActivity.tsx b/src/components/ToolActivity.tsx
-index 173cf20..8abfb13 100644
+index 173cf20..72f7828 100644
 --- a/src/components/ToolActivity.tsx
 +++ b/src/components/ToolActivity.tsx
 @@ -8,6 +8,7 @@ import { placeLabelKey, type Place } from "@/lib/place";
@@ -4313,20 +4926,23 @@ index 173cf20..8abfb13 100644
  import { isNoticeCode, routineLineText } from "@/lib/activity-text";
  import type { MessageAttachmentContext } from "./AttachmentPreview";
  import { PlaceIcon } from "./PlaceIcon";
-@@ -15,7 +16,11 @@ import { WorkingDots } from "./WorkingIndicator";
+@@ -15,8 +16,13 @@ import { WorkingDots } from "./WorkingIndicator";
  
  /** Which stored message a step is: a clipped step (its output cut short in conversation pages) loads the rest from it. */
  export function ToolActivity({ tool, place = null, live = false, source }: { tool: NonNullable<Message["tool"]>; place?: Place | null; live?: boolean; source?: MessageAttachmentContext }) {
 -  const [expanded, setExpanded] = useState(false);
+-  const full = useFullOutput(expanded && tool.clipped ? source : undefined, tool.output);
 +  const { open: expanded, toggle, anchorRef } = useAnchoredToggle<HTMLElement>(
 +    source ? `tool:${source.threadId}:${source.messageId}` : undefined,
 +    false,
 +    "top",
 +  );
-   const full = useFullOutput(expanded && tool.clipped ? source : undefined, tool.output);
++  const full = useFullToolDetail(expanded && tool.clipped ? source : undefined, tool.input, tool.output);
++  const input = full.input ?? tool.input;
    const output = full.output ?? tool.output;
    const failed = tool.ok === false;
-@@ -26,11 +31,16 @@ export function ToolActivity({ tool, place = null, live = false, source }: { too
+   const advanced = useAdvancedMode();
+@@ -26,11 +32,16 @@ export function ToolActivity({ tool, place = null, live = false, source }: { too
    const label = problem ?? (advanced && !notice ? tool.label ?? tool.name : toolStepLabel(tool));
    const status = tool.ok === undefined ? (live ? t("toolDetail.running") : t("toolDetail.unverified")) : failed ? t("toolDetail.failed") : t("toolDetail.completed");
    return (
@@ -4344,7 +4960,7 @@ index 173cf20..8abfb13 100644
          className={cn("flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-xl px-3 py-1.5 hover:bg-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent [&::-webkit-details-marker]:hidden", failed ? "text-danger" : "text-ink-secondary")}
        >
          <span className="shrink-0" aria-hidden="true">{tool.ok === undefined ? (live ? <WorkingDots size={3.5} /> : <Circle size={13} />) : failed ? <X size={13} /> : <Check size={13} className="text-success" />}</span>
-@@ -39,7 +49,7 @@ export function ToolActivity({ tool, place = null, live = false, source }: { too
+@@ -39,7 +50,7 @@ export function ToolActivity({ tool, place = null, live = false, source }: { too
          {advanced && tool.summary && tool.summary !== tool.name && !nameIsCommand(tool.name) && <span className="min-w-0 flex-1 truncate font-mono" title={summary}>{summary}</span>}
          <ChevronRight size={13} className="ml-auto shrink-0 group-open/tool:rotate-90" aria-hidden="true" />
        </summary>
@@ -4353,6 +4969,48 @@ index 173cf20..8abfb13 100644
          <div className={cn("text-[11px] font-medium", failed && "text-danger")}>{status}</div>
          {label !== tool.name && !notice && <div>
            <div className="mb-1 text-[11px] font-medium">{t("toolDetail.tool")}</div>
+@@ -47,7 +58,7 @@ export function ToolActivity({ tool, place = null, live = false, source }: { too
+         </div>}
+         <div>
+           <div className="mb-1 text-[11px] font-medium">{t("toolDetail.input")}</div>
+-          <pre dir="ltr" className="max-h-52 overflow-auto rounded-lg bg-inset p-2.5 font-mono text-xs whitespace-pre-wrap break-words text-ink">{tool.input ?? (tool.summary ? summary : notice ? label : tool.name)}</pre>
++          <pre dir="ltr" className="max-h-52 overflow-auto rounded-lg bg-inset p-2.5 font-mono text-xs whitespace-pre-wrap break-words text-ink">{input ?? (tool.summary ? summary : notice ? label : tool.name)}</pre>
+         </div>
+         <div>
+           <div className="mb-1 text-[11px] font-medium">{t("toolDetail.output")}</div>
+@@ -60,21 +71,25 @@ export function ToolActivity({ tool, place = null, live = false, source }: { too
+   );
+ }
+ 
+-type FullOutput = { state: "idle" | "loading" | "done" | "failed"; output?: string };
++type FullToolDetail = { state: "idle" | "loading" | "done" | "failed"; output?: string; input?: string };
+ 
+-/** The whole output of a clipped step, fetched when it is opened: kept once it arrives, asked again after a failure. */
+-function useFullOutput(source: MessageAttachmentContext | undefined, preview: string | undefined): FullOutput {
++/** The whole input and output of a clipped step, fetched when it is opened: kept once it arrives, asked again after a failure. */
++function useFullToolDetail(
++  source: MessageAttachmentContext | undefined,
++  inputPreview: string | undefined,
++  outputPreview: string | undefined,
++): FullToolDetail {
+   const url = source && `/api/threads/${encodeURIComponent(source.threadId)}/messages/${encodeURIComponent(source.messageId)}/tool`;
+-  const key = url && `${url}#${preview?.length ?? 0}`;
+-  const [full, setFull] = useState<FullOutput & { key?: string }>({ state: "idle" });
++  const key = url && `${url}#${inputPreview?.length ?? 0}:${outputPreview?.length ?? 0}`;
++  const [full, setFull] = useState<FullToolDetail & { key?: string }>({ state: "idle" });
+   const have = full.key === key && full.state === "done";
+   useEffect(() => {
+     if (!url || have) return;
+     let current = true;
+     const abort = new AbortController();
+     setFull({ state: "loading", key });
+-    api<{ output: string }>(url, { signal: abort.signal })
+-      .then((body) => { if (current) setFull({ state: "done", key, output: body.output }); })
++    api<{ output?: string; input?: string }>(url, { signal: abort.signal })
++      .then((body) => { if (current) setFull({ state: "done", key, output: body.output, input: body.input }); })
+       .catch(() => { if (current) setFull({ state: "failed", key }); });
+     return () => { current = false; abort.abort(); };
+   }, [url, key, have]);
 diff --git a/src/components/TurnNarrationRun.tsx b/src/components/TurnNarrationRun.tsx
 index c87b351..7f9ce06 100644
 --- a/src/components/TurnNarrationRun.tsx
@@ -6042,6 +6700,367 @@ index 287ba31..9dcb79f 100644
        const target = resolvedThreadTarget(widgetThreadTarget(entry), state);
        if (target) openThread(dispatch, target, state, showThreads);
        return;
+diff --git a/src/hooks/use-transcript-viewport.compaction.test.ts b/src/hooks/use-transcript-viewport.compaction.test.ts
+new file mode 100644
+index 0000000..0ebee83
+--- /dev/null
++++ b/src/hooks/use-transcript-viewport.compaction.test.ts
+@@ -0,0 +1,355 @@
++// Verifies compaction boundary barrier in useTranscriptViewport (W2-B).
++import type { DependencyList } from "react";
++import { beforeEach, describe, expect, it, vi } from "vitest";
++
++const react = vi.hoisted(() => {
++  type Committed = { deps?: DependencyList; cleanup?: void | (() => void) };
++  type Pending = { slot: number; layout: boolean; deps?: DependencyList; run: () => void | (() => void) };
++  const runtime = { slots: [] as unknown[], cursor: 0, dirty: false, pending: [] as Pending[] };
++  const same = (a?: DependencyList, b?: DependencyList) =>
++    Boolean(a && b && a.length === b.length && a.every((value, index) => Object.is(value, b[index])));
++  const effect = (layout: boolean) => (run: () => void | (() => void), deps?: DependencyList) => {
++    const slot = runtime.cursor++;
++    if (same((runtime.slots[slot] as Committed | undefined)?.deps, deps)) return;
++    runtime.pending.push({ slot, layout, deps, run });
++  };
++  const memo = <T,>(factory: () => T, deps: DependencyList): T => {
++    const slot = runtime.cursor++;
++    const held = runtime.slots[slot] as { value: T; deps: DependencyList } | undefined;
++    if (held && same(held.deps, deps)) return held.value;
++    const value = factory();
++    runtime.slots[slot] = { value, deps };
++    return value;
++  };
++  const hooks = {
++    useState<T>(initial: T | (() => T)) {
++      const slot = runtime.cursor++;
++      if (!runtime.slots[slot]) {
++        const cell = {
++          value: typeof initial === "function" ? (initial as () => T)() : initial,
++          set: (next: T | ((current: T) => T)) => {
++            const value = typeof next === "function" ? (next as (current: T) => T)(cell.value) : next;
++            if (Object.is(value, cell.value)) return;
++            cell.value = value;
++            runtime.dirty = true;
++          },
++        };
++        runtime.slots[slot] = cell;
++      }
++      const cell = runtime.slots[slot] as { value: T; set: (next: T | ((current: T) => T)) => void };
++      return [cell.value, cell.set] as const;
++    },
++    useRef<T>(initial: T) {
++      const slot = runtime.cursor++;
++      return (runtime.slots[slot] ??= { current: initial }) as { current: T };
++    },
++    useMemo: memo,
++    useCallback: <T,>(callback: T, deps: DependencyList) => memo(() => callback, deps),
++    useEffect: effect(false),
++    useLayoutEffect: effect(true),
++  };
++  function render(draw: () => void, commit: () => void) {
++    for (let pass = 0; pass < 20; pass++) {
++      runtime.cursor = 0;
++      runtime.dirty = false;
++      runtime.pending = [];
++      draw();
++      if (runtime.dirty) continue;
++      commit();
++      const pending = [...runtime.pending.filter((e) => e.layout), ...runtime.pending.filter((e) => !e.layout)];
++      for (const { slot, deps, run } of pending) {
++        (runtime.slots[slot] as Committed | undefined)?.cleanup?.();
++        runtime.slots[slot] = { deps, cleanup: run() };
++      }
++      if (!runtime.dirty) return;
++    }
++    throw new Error("render did not settle");
++  }
++  return { runtime, hooks, render };
++});
++vi.mock("react", async (original) => ({ ...await original<typeof import("react")>(), ...react.hooks }));
++
++const store = vi.hoisted(() => ({
++  state: {
++    focusMessage: null as null | { threadId: string; messageId: string; nonce: number; consumed: boolean },
++    loadingOlder: {} as Record<string, true>,
++  },
++  dispatch: (() => {}) as (action: unknown) => void,
++}));
++vi.mock("@/state/store-select", async (importOriginal) => (await import("@/testing/plain-store-select")).plainStoreSelect(await importOriginal()));
++vi.mock("@/state/store", () => ({ useStore: () => store }));
++vi.mock("@/lib/focus-message", () => ({ useFocusMessage: () => {} }));
++
++import { useTranscriptViewport, type ViewportRow } from "./use-transcript-viewport";
++import { forgetTranscriptPositions } from "@/lib/transcript-follow";
++import { resetLiveReplies } from "@/state/live-reply";
++
++const ROW = 50;
++class Scroller {
++  content = 0;
++  scrollTop = 0;
++  clientHeight = 400;
++  clientWidth = 400;
++  get scrollHeight() {
++    return this.content;
++  }
++  get bottom() {
++    return Math.max(0, this.scrollHeight - this.clientHeight);
++  }
++  scrollTo(options: ScrollToOptions) {
++    this.scrollTop = Math.max(0, Math.min(options.top ?? this.scrollTop, this.bottom));
++  }
++  getBoundingClientRect() {
++    return { top: 0, bottom: this.clientHeight, height: this.clientHeight };
++  }
++}
++
++const transcriptOf = (shown: readonly ViewportRow[]) => ({
++  querySelectorAll: () => {
++    let below = 0;
++    return shown.map((row) => {
++      const top = below - scroller.scrollTop;
++      below += ROW;
++      return { dataset: { mid: row.id }, getBoundingClientRect: () => ({ top, bottom: top + ROW, height: ROW }) };
++    });
++  },
++});
++
++const makeRows = (count: number, from = 0, compactionAt?: number): ViewportRow[] =>
++  Array.from({ length: count }, (_, index) => ({
++    id: `m${from + index}`,
++    ...(index === compactionAt ? { isCompaction: true } : {}),
++  }));
++
++type Props = Parameters<typeof useTranscriptViewport<ViewportRow>>[0];
++let scroller: Scroller;
++let frames: FrameRequestCallback[];
++let dispatched: unknown[];
++
++function mount(initial: Partial<Props> = {}) {
++  let props: Props = { ownerId: "bot-1", threadId: "thread-1", messages: makeRows(10), pinOn: [false], ...initial };
++  let result!: ReturnType<typeof useTranscriptViewport<ViewportRow>>;
++  const draw = () => {
++    result = useTranscriptViewport(props);
++  };
++  const commit = () => {
++    result.scrollRef.current = scroller as unknown as HTMLDivElement;
++    result.transcriptRef.current = transcriptOf(result.windowedMessages) as unknown as HTMLDivElement;
++    scroller.content = result.windowedMessages.length * ROW;
++    scroller.scrollTop = Math.min(scroller.scrollTop, scroller.bottom);
++  };
++  const flushFrames = () => {
++    const queued = frames;
++    frames = [];
++    for (const frame of queued) frame(0);
++  };
++  react.render(draw, commit);
++  return {
++    get current() {
++      return result;
++    },
++    rerender(next: Partial<Props>) {
++      props = { ...props, ...next };
++      react.render(draw, commit);
++    },
++    act(handler: () => void) {
++      handler();
++      react.render(draw, commit);
++      flushFrames();
++    },
++    unmount,
++  };
++}
++
++function unmount() {
++  for (const slot of react.runtime.slots) {
++    const cleanup = (slot as { cleanup?: unknown } | undefined)?.cleanup;
++    if (typeof cleanup === "function") cleanup();
++  }
++  react.runtime.slots = [];
++}
++
++beforeEach(() => {
++  react.runtime.slots = [];
++  scroller = new Scroller();
++  frames = [];
++  dispatched = [];
++  forgetTranscriptPositions();
++  resetLiveReplies();
++  store.state.focusMessage = null;
++  store.state.loadingOlder = {};
++  store.dispatch = (action) => dispatched.push(action);
++  vi.stubGlobal("window", {
++    addEventListener: () => {},
++    removeEventListener: () => {},
++  });
++  const requested: FrameRequestCallback[] = [];
++  vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) => { frames.push(frame); return requested.push(frame); });
++  vi.stubGlobal("cancelAnimationFrame", (id: number) => { frames = frames.filter((frame) => frame !== requested[id - 1]); });
++  vi.stubGlobal("ResizeObserver", class {
++    observe() {}
++    disconnect() {}
++  });
++  vi.stubGlobal("IntersectionObserver", class {
++    observe() {}
++    disconnect() {}
++  });
++  vi.stubGlobal("HTMLTextAreaElement", class {});
++  vi.stubGlobal("HTMLInputElement", class {});
++  return () => {
++    unmount();
++    vi.unstubAllGlobals();
++  };
++});
++
++describe("useTranscriptViewport compaction barrier", () => {
++  it("blocks short-viewport auto-backfill when a compaction boundary is already loaded", () => {
++    // 4 rows = 200px <= clientHeight 400px: normally triggers short-viewport backfill,
++    // but row 0 is a compaction boundary so auto-paging must stop.
++    const view = mount({
++      messages: makeRows(4, 100, 0),
++      hasMore: true,
++    });
++    expect(view.current.stoppedAtCompaction).toBe(true);
++    expect(view.current.hasEarlier).toBe(true);
++    expect(dispatched).toEqual([]);
++  });
++
++  it("stops short-viewport backfill immediately once a fetched page hits a compaction boundary", () => {
++    const tail = makeRows(3, 100);
++    const view = mount({ messages: tail, hasMore: true });
++    // Attempt 1 runs because no compaction row exists yet.
++    expect(view.current.stoppedAtCompaction).toBe(false);
++    expect(dispatched).toEqual([{ type: "loadOlderMessages", threadId: "thread-1" }]);
++
++    // Server replies with 2 rows including a compaction boundary; viewport is still short (250px <= 400px).
++    dispatched = [];
++    view.rerender({
++      messages: [{ id: "comp-1", isCompaction: true }, { id: "m99" }, ...tail],
++      hasMore: true,
++    });
++    expect(view.current.stoppedAtCompaction).toBe(true);
++    expect(dispatched).toEqual([]);
++  });
++
++  it("stops automatic triggerAutoEarlier on scroll/wheel/touch when reaching top at a compaction boundary", () => {
++    const list = makeRows(20, 0, 0); // 1000px > clientHeight 400px, compaction at top
++    const view = mount({ messages: list, hasMore: true });
++    expect(view.current.stoppedAtCompaction).toBe(true);
++    expect(dispatched).toEqual([]);
++
++    view.act(() => {
++      scroller.scrollTop = 0;
++      view.current.scrollHandlers.onWheel({ deltaY: -80 } as never);
++      view.current.scrollHandlers.onScroll();
++    });
++    view.act(() => {
++      view.current.scrollHandlers.onTouchStart({ touches: [{ clientY: 100 }] } as never);
++      view.current.scrollHandlers.onTouchMove({ touches: [{ clientY: 200 }] } as never);
++    });
++    expect(dispatched).toEqual([]);
++  });
++
++  it("still steps local hidden rows up to the compaction boundary, then stops without fetching older pages", () => {
++    // 150 rows (> TRANSCRIPT_WINDOW_SIZE=120) with compaction at index 0: hiddenCount starts at 30.
++    const list = makeRows(150, 0, 0);
++    const view = mount({ messages: list, hasMore: true });
++    expect(view.current.hiddenCount).toBe(30);
++    expect(view.current.stoppedAtCompaction).toBe(true);
++
++    // Step upward until all local rows (including compaction row m0) are drawn.
++    for (let step = 0; step < 5; step += 1) {
++      view.act(() => {
++        scroller.scrollTop = 500;
++        view.current.scrollHandlers.onScroll();
++      });
++      view.act(() => {
++        scroller.scrollTop = 0;
++        view.current.scrollHandlers.onScroll();
++      });
++    }
++    expect(view.current.hiddenCount).toBe(0);
++    expect(view.current.windowedMessages[0]?.id).toBe("m0");
++    expect(view.current.windowedMessages[0]?.isCompaction).toBe(true);
++    // Must not have penetrated past m0 to dispatch loadOlderMessages.
++    expect(dispatched).toEqual([]);
++  });
++
++  it("unlocks the barrier and immediately dispatches loadOlderMessages once when loadBeforeCompaction is called", () => {
++    // Short viewport + compaction boundary: unlocking must dispatch strictly ONE loadOlderMessages.
++    const list = makeRows(4, 100, 0);
++    const view = mount({ messages: list, hasMore: true });
++    expect(view.current.stoppedAtCompaction).toBe(true);
++    expect(dispatched).toEqual([]);
++
++    view.act(() => {
++      view.current.loadBeforeCompaction();
++    });
++    expect(view.current.stoppedAtCompaction).toBe(false);
++    expect(dispatched).toEqual([{ type: "loadOlderMessages", threadId: "thread-1" }]);
++
++    // After pre-compaction rows arrive, scrolling up to top can now auto-page older history normally.
++    dispatched = [];
++    const prepended = [...makeRows(20, 80), ...list];
++    view.rerender({ messages: prepended, hasMore: true });
++    view.act(() => {
++      scroller.scrollTop = 500;
++      view.current.scrollHandlers.onScroll();
++    });
++    view.act(() => {
++      scroller.scrollTop = 0;
++      view.current.scrollHandlers.onScroll();
++    });
++    expect(dispatched).toEqual([{ type: "loadOlderMessages", threadId: "thread-1" }]);
++  });
++
++  it("targets fork panel when loadBeforeCompaction is called with inForkPanel=true", () => {
++    const view = mount({ messages: makeRows(4, 100, 0), hasMore: true, inForkPanel: true });
++    view.act(() => {
++      view.current.loadBeforeCompaction();
++    });
++    expect(dispatched).toEqual([{ type: "loadOlderMessages", threadId: "thread-1", target: "fork" }]);
++  });
++
++  it("resets the compaction barrier when switching transcriptKey and switching back", () => {
++    const threadA = makeRows(4, 100, 0);
++    const threadB = makeRows(4, 200, 0);
++    const view = mount({ ownerId: "bot-1", threadId: "thread-a", messages: threadA, hasMore: true });
++    expect(view.current.stoppedAtCompaction).toBe(true);
++
++    view.act(() => {
++      view.current.loadBeforeCompaction();
++    });
++    expect(view.current.stoppedAtCompaction).toBe(false);
++
++    // Switch to thread-b: barrier is active again, no auto loadOlderMessages.
++    const olderDispatches = () => dispatched.filter((a) => (a as { type?: string }).type === "loadOlderMessages");
++    dispatched = [];
++    view.rerender({ threadId: "thread-b", messages: threadB, hasMore: true });
++    expect(view.current.stoppedAtCompaction).toBe(true);
++    expect(olderDispatches()).toEqual([]);
++
++    // Switch back to thread-a: barrier remains reset (locked again), no auto loadOlderMessages.
++    dispatched = [];
++    view.rerender({ threadId: "thread-a", messages: threadA, hasMore: true });
++    expect(view.current.stoppedAtCompaction).toBe(true);
++    expect(olderDispatches()).toEqual([]);
++  });
++
++  it("reports stoppedAtCompaction=false when hasMore is false", () => {
++    const view = mount({ messages: makeRows(10, 0, 0), hasMore: false });
++    expect(view.current.stoppedAtCompaction).toBe(false);
++  });
++
++  it("keeps the exact drawn tail mounted when head rows are trimmed at the bottom high-water mark", () => {
++    const full = makeRows(300, 0);
++    const view = mount({ messages: full, hasMore: false });
++    const drawnBefore = view.current.windowedMessages.map((r) => r.id);
++    expect(drawnBefore[0]).toBe("m180");
++    expect(drawnBefore.at(-1)).toBe("m299");
++
++    // Simulate active-thread bottom cap freeing the oldest 100 rows (m0..m99).
++    view.rerender({ messages: full.slice(100), hasMore: true });
++    expect(view.current.windowedMessages.map((r) => r.id)).toEqual(drawnBefore);
++  });
++});
 diff --git a/src/hooks/use-transcript-viewport.test.ts b/src/hooks/use-transcript-viewport.test.ts
 index 51017a9..8276484 100644
 --- a/src/hooks/use-transcript-viewport.test.ts
@@ -6659,7 +7678,7 @@ index 51017a9..8276484 100644
 +  });
 +});
 diff --git a/src/hooks/use-transcript-viewport.ts b/src/hooks/use-transcript-viewport.ts
-index 0a01276..de6826d 100644
+index 0a01276..d0bc576 100644
 --- a/src/hooks/use-transcript-viewport.ts
 +++ b/src/hooks/use-transcript-viewport.ts
 @@ -11,7 +11,7 @@ import {
@@ -6718,7 +7737,7 @@ index 0a01276..de6826d 100644
  
  const WIDGETS_WITH_OWN_ARROW_KEYS = '[role="menu"], [role="menubar"], [role="listbox"], [role="tree"], [role="grid"], [role="tablist"], [role="radiogroup"], [role="slider"], select, [contenteditable="true"]';
  
-@@ -63,45 +64,74 @@ const atEndOf = (el: HTMLElement | null) => !el || gapBelow(el) < BOTTOM_FOLLOW_
+@@ -63,31 +64,79 @@ const atEndOf = (el: HTMLElement | null) => !el || gapBelow(el) < BOTTOM_FOLLOW_
  
  interface TranscriptVisit {
    key: string;
@@ -6727,9 +7746,9 @@ index 0a01276..de6826d 100644
    restore?: { rowId: string; offsetWithinRow: number } & TranscriptWindowBounds;
  }
  
- type HeldWindow = { key: string; first: string | undefined } & TranscriptWindowBounds;
- 
--function openVisit(key: string, messages: readonly { id: string }[]): TranscriptVisit {
+-type HeldWindow = { key: string; first: string | undefined } & TranscriptWindowBounds;
++type HeldWindow = { key: string; first: string | undefined; startId?: string } & TranscriptWindowBounds;
++
 +export interface ViewportRow {
 +  id: string;
 +  role?: string;
@@ -6737,6 +7756,8 @@ index 0a01276..de6826d 100644
 +  memberIds?: readonly string[];
 +  /** Earliest raw message id in this block (used for trimHeldMessages, prepend matching, and resting-card tracking). */
 +  anchorId?: string;
++  /** True when this block represents a context compaction boundary (`message.kind === "compaction"`). */
++  isCompaction?: boolean;
 +}
 +
 +function rowBoundaryId(row: ViewportRow | undefined): string | undefined {
@@ -6757,7 +7778,8 @@ index 0a01276..de6826d 100644
 +  }
 +  return indexById;
 +}
-+
+ 
+-function openVisit(key: string, messages: readonly { id: string }[]): TranscriptVisit {
 +function openVisit(key: string, messages: readonly ViewportRow[], indexById: ReadonlyMap<string, number>): TranscriptVisit {
    const remembered = readTranscriptPosition(key);
 -  const rowIndex = remembered && !remembered.atEnd && remembered.rowId ? messages.findIndex((message) => message.id === remembered.rowId) : -1;
@@ -6776,6 +7798,10 @@ index 0a01276..de6826d 100644
   */
 -function nextWindow(window: HeldWindow, messages: readonly { id: string; role?: string }[], following: boolean, readingBottom: () => boolean): TranscriptWindowBounds & { added: number } {
 -  const added = window.first !== undefined && window.first !== messages[0]?.id ? messages.findIndex((message) => message.id === window.first) : -1;
+-  const bounds = added > 0 ? windowAfterPrepend(window, added, messages.length) : { start: window.start, end: window.end };
+-  if (following) {
+-    const start = bounds.end === null ? followWindowStart(messages, bounds.start) : tailWindowStart(messages.length);
+-    return { start, end: null, added };
 +function nextWindow(
 +  window: HeldWindow,
 +  messages: readonly ViewportRow[],
@@ -6784,14 +7810,27 @@ index 0a01276..de6826d 100644
 +): TranscriptWindowBounds & { added: number } {
 +  const firstId = rowBoundaryId(messages[0]);
 +  const added = window.first !== undefined && window.first !== firstId ? (indexById.get(window.first) ?? -1) : -1;
-   const bounds = added > 0 ? windowAfterPrepend(window, added, messages.length) : { start: window.start, end: window.end };
--  if (following) {
--    const start = bounds.end === null ? followWindowStart(messages, bounds.start) : tailWindowStart(messages.length);
--    return { start, end: null, added };
--  }
++  let bounds: TranscriptWindowBounds;
++  if (added > 0) {
++    bounds = windowAfterPrepend(window, added, messages.length);
++  } else if (window.first !== undefined && window.first !== firstId && window.startId !== undefined) {
++    // Head rows were trimmed (e.g. active-thread bottom high-water cap): shift start/end so the exact drawn rows stay mounted.
++    const shiftedStart = indexById.get(window.startId);
++    if (shiftedStart !== undefined) {
++      const delta = shiftedStart - window.start;
++      bounds = {
++        start: shiftedStart,
++        end: window.end === null ? null : Math.max(shiftedStart, window.end + delta),
++      };
++    } else {
++      bounds = { start: window.start, end: window.end };
++    }
++  } else {
++    bounds = { start: window.start, end: window.end };
+   }
    if (bounds.end !== null) return { ...bounds, added };
    const capped = capWindowEnd(bounds, messages.length);
-   if (capped.end === null || !readingBottom()) return { ...capped, added };
+@@ -95,13 +144,13 @@ function nextWindow(window: HeldWindow, messages: readonly { id: string; role?:
    return { start: Math.max(bounds.start, messages.length - TRANSCRIPT_WINDOW_MAX), end: null, added };
  }
  
@@ -6807,7 +7846,7 @@ index 0a01276..de6826d 100644
    rests,
  }: {
    ownerId: string;
-@@ -110,11 +140,14 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
+@@ -110,11 +159,14 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
    pinOn: DependencyList;
    transcriptShown?: boolean;
    hasMore?: boolean;
@@ -6823,11 +7862,20 @@ index 0a01276..de6826d 100644
    const dispatch = useStoreDispatch();
    const scrollRef = useRef<HTMLDivElement>(null);
    const transcriptRef = useRef<HTMLDivElement>(null);
-@@ -122,17 +155,29 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
+@@ -122,17 +174,38 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
    const touchY = useRef(0);
  
    const transcriptKey = `${ownerId}:${threadId}`;
 +  const rowIndexById = useMemo(() => buildRowIndex(messages), [messages]);
++  const hasCompaction = useMemo(() => messages.some((row) => row.isCompaction === true), [messages]);
++  const [unlockedCompactionKey, setUnlockedCompactionKey] = useState<string | null>(null);
++  if (unlockedCompactionKey !== null && unlockedCompactionKey !== transcriptKey) {
++    setUnlockedCompactionKey(null);
++  }
++  const compactionUnlocked = unlockedCompactionKey === transcriptKey;
++  const compactionUnlockedRef = useRef(compactionUnlocked);
++  compactionUnlockedRef.current = compactionUnlocked;
++  const stoppedAtCompaction = Boolean(hasMore) && hasCompaction && !compactionUnlocked;
    const tailStart = tailWindowStart(messages.length);
    /**
 -   * The rows on screen before a window step, each with its top in the content; the commit after it moves the view by as
@@ -6859,7 +7907,7 @@ index 0a01276..de6826d 100644
      anchor.current = el ? { key: transcriptKey, rows, height: el.scrollHeight, from } : null;
    };
    const dragging = useRef(false);
-@@ -144,7 +189,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
+@@ -144,7 +217,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
    const keepSelection = (next: TranscriptWindowBounds, refused?: TranscriptWindowBounds): TranscriptWindowBounds => {
      const list = transcriptRef.current;
      if (!list || typeof document === "undefined") return next;
@@ -6868,20 +7916,23 @@ index 0a01276..de6826d 100644
      const kept = held && holdRows(next, messages.length, held);
      if (!held || kept) return kept ?? next;
      if (dragging.current && refused) return refused;
-@@ -157,32 +202,26 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
+@@ -157,33 +230,29 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
      return Boolean(el) && gapBelow(el!) <= el!.clientHeight;
    };
    const lastTop = useRef(0);
 -  const movingDown = useRef(false);
    // One visit per conversation: switching back opens where the reader left it, or at the end if they were there.
 -  const [visit, setVisit] = useState(() => openVisit(transcriptKey, messages));
-+  const [visit, setVisit] = useState(() => openVisit(transcriptKey, messages, rowIndexById));
-   const [transcriptWindow, setTranscriptWindow] = useState<HeldWindow>(
+-  const [transcriptWindow, setTranscriptWindow] = useState<HeldWindow>(
 -    () => ({ key: transcriptKey, first: messages[0]?.id, start: visit.restore?.start ?? tailStart, end: visit.restore?.end ?? null }),
-+    () => ({ key: transcriptKey, first: rowBoundaryId(messages[0]), start: visit.restore?.start ?? tailStart, end: visit.restore?.end ?? null }),
-   );
+-  );
 -  const followNow = useRef<{ key: string; follow: TranscriptFollow }>({ key: visit.key, follow: visit.follow });
 -  const followRef = useRef(visit.follow.mode === "following");
++  const [visit, setVisit] = useState(() => openVisit(transcriptKey, messages, rowIndexById));
++  const [transcriptWindow, setTranscriptWindow] = useState<HeldWindow>(() => {
++    const start = visit.restore?.start ?? tailStart;
++    return { key: transcriptKey, first: rowBoundaryId(messages[0]), startId: rowBoundaryId(messages[start]), start, end: visit.restore?.end ?? null };
++  });
 +  const keyRef = useRef(transcriptKey);
 +  keyRef.current = transcriptKey;
    const switched = transcriptWindow.key !== transcriptKey;
@@ -6903,14 +7954,18 @@ index 0a01276..de6826d 100644
 +    : nextWindow(transcriptWindow, messages, rowIndexById, readingBottom);
    const moves = proposed.start !== transcriptWindow.start || proposed.end !== transcriptWindow.end;
    const next = !switched && moves ? { ...proposed, ...keepSelection(proposed) } : proposed;
-   if (switched || next.start !== transcriptWindow.start || next.end !== transcriptWindow.end || first !== transcriptWindow.first) {
+-  if (switched || next.start !== transcriptWindow.start || next.end !== transcriptWindow.end || first !== transcriptWindow.first) {
++  const nextStartId = rowBoundaryId(messages[next.start]);
++  if (switched || next.start !== transcriptWindow.start || next.end !== transcriptWindow.end || first !== transcriptWindow.first || nextStartId !== transcriptWindow.startId) {
      // Rows came in front of the drawn ones or left their top: the DOM is still the last commit's, so it is read now.
 -    if (!switched && !following && (next.added > 0 || next.start > transcriptWindow.start)) holdRow();
+-    setTranscriptWindow({ key: transcriptKey, first, start: next.start, end: next.end });
 +    if (!switched && (next.added > 0 || next.start > transcriptWindow.start)) holdRow();
-     setTranscriptWindow({ key: transcriptKey, first, start: next.start, end: next.end });
++    setTranscriptWindow({ key: transcriptKey, first, startId: nextStartId, start: next.start, end: next.end });
    }
    const {
-@@ -195,6 +234,18 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
+     visible: windowedMessages,
+@@ -195,6 +264,18 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
      const range = resolveTranscriptWindow(messages, transcriptWindow.start, TRANSCRIPT_WINDOW_SIZE, transcriptWindow.end);
      return { ...range, visible: withRestingCard(messages, range.visible, range.startIndex, rests) };
    }, [messages, transcriptWindow.start, transcriptWindow.end, rests]);
@@ -6929,7 +7984,7 @@ index 0a01276..de6826d 100644
    // A switch that opens at the end draws the newest rows first; the rows above them follow after that frame is painted.
    const [firstFrame, setFirstFrame] = useState<{ key: string; from: string } | null>(null);
    if (switched) {
-@@ -205,14 +256,15 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
+@@ -205,14 +286,15 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
    const drawFrom = firstFrame?.key === transcriptKey ? firstFrame.from : undefined;
    const drawFromRef = useRef(drawFrom);
    drawFromRef.current = drawFrom;
@@ -6949,7 +8004,7 @@ index 0a01276..de6826d 100644
      if (!el) return;
      if (drawFrom) {
        // Newest rows that do not fill the view would show an empty top for a frame: the rest comes before this paint.
-@@ -221,79 +273,109 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
+@@ -221,79 +303,111 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
      }
      filling.current = null;
      if (filled?.key !== transcriptKey) return;
@@ -7071,6 +8126,7 @@ index 0a01276..de6826d 100644
 +    }
 +    el.scrollTo({ top: el.scrollHeight });
 +    lastTop.current = el.scrollTop;
++    rememberTranscriptPosition(transcriptKey, { atEnd: true });
 +    syncAtEnd();
 +    // eslint-disable-next-line react-hooks/exhaustive-deps -- run strictly once per conversation visit open
 +  }, [current]);
@@ -7083,7 +8139,8 @@ index 0a01276..de6826d 100644
 -  }, [newestId, sentLast, setBottomFollow]);
 +    if (!sentLast) return;
 +    if (laterRef.current > 0 || windowRef.current.end !== null) {
-+      setTranscriptWindow({ key: transcriptKey, first: rowBoundaryId(messages[0]), ...keepSelection({ start: tailStart, end: null }) });
++      const target = keepSelection({ start: tailStart, end: null });
++      setTranscriptWindow({ key: transcriptKey, first: rowBoundaryId(messages[0]), startId: rowBoundaryId(messages[target.start]), ...target });
 +    }
 +    const el = scrollRef.current;
 +    if (!el) return;
@@ -7100,7 +8157,7 @@ index 0a01276..de6826d 100644
  
    // A remembered row is put back before the first paint and held while late layout settles; any move of the reader's
    // own stops that.
-@@ -301,68 +383,90 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
+@@ -301,68 +415,91 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
      const el = scrollRef.current, list = transcriptRef.current, restore = current.restore;
      if (!el || !list || !restore) return;
      const navigations = navigationCount.current;
@@ -7140,7 +8197,8 @@ index 0a01276..de6826d 100644
      if (drawFromRef.current) setFirstFrame(null);
 -    setTranscriptWindow({ key: transcriptKey, first: messages[0]?.id, ...keepSelection(range) });
 -  }, [threadId, messages, followEvent, focusMessage, transcriptKey]);
-+    setTranscriptWindow({ key: transcriptKey, first: rowBoundaryId(messages[0]), ...keepSelection(range) });
++    const target = keepSelection(range);
++    setTranscriptWindow({ key: transcriptKey, first: rowBoundaryId(messages[0]), startId: rowBoundaryId(messages[target.start]), ...target });
 +    setAtEnd(false);
 +  }, [threadId, messages, rowIndexById, focusMessage, transcriptKey]);
    useFocusMessage(threadId, messages.length > 0, scrollRef);
@@ -7224,7 +8282,7 @@ index 0a01276..de6826d 100644
    });
  
    // A selection set aside comes back once both of its rows are drawn again; a click elsewhere lets it go.
-@@ -388,31 +492,60 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
+@@ -388,31 +525,71 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
      };
    }, []);
  
@@ -7235,7 +8293,8 @@ index 0a01276..de6826d 100644
      if (target.start === drawnBounds.start && target.end === drawnBounds.end) return false;
      holdRow(windowRef.current);
 -    startTransition(() => setTranscriptWindow((w) => w.key === transcriptKey ? { ...w, ...target } : w));
-+    setTranscriptWindow((w) => w.key === transcriptKey ? { ...w, ...target } : w);
++    const startId = rowBoundaryId(messages[target.start]);
++    setTranscriptWindow((w) => w.key === transcriptKey ? { ...w, startId, ...target } : w);
      return true;
    };
    const showEarlier = () => {
@@ -7251,6 +8310,15 @@ index 0a01276..de6826d 100644
 -    dispatch({ type: "loadOlderMessages", threadId });
 +    dispatch(inForkPanel ? { type: "loadOlderMessages", threadId, target: "fork" } : { type: "loadOlderMessages", threadId });
    };
++  const loadBeforeCompaction = useCallback(() => {
++    compactionUnlockedRef.current = true;
++    setUnlockedCompactionKey(transcriptKey);
++    if (!hasMore || olderPending) return;
++    shortFillRef.current = { key: transcriptKey, attempts: 2, lastCount: messages.length };
++    expandingRef.current = true;
++    holdRowForPrepend();
++    dispatch(inForkPanel ? { type: "loadOlderMessages", threadId, target: "fork" } : { type: "loadOlderMessages", threadId });
++  }, [transcriptKey, hasMore, olderPending, messages.length, inForkPanel, threadId, dispatch]);
  
    useEffect(() => {
 -    if (!olderPending) expandingRef.current = false;
@@ -7264,9 +8332,10 @@ index 0a01276..de6826d 100644
 +  // the viewport still does not overflow (`scrollHeight <= clientHeight`, e.g. a 4-row snapshot tail),
 +  // and the server has older pages (`hasMore`), fetch up to 2 older pages automatically so scrolling up
 +  // is never blocked while preserving lazy local-window stepping when `hiddenCount > 0`.
++  // Stops immediately at a compaction boundary (`stoppedAtCompaction`) until the reader explicitly unlocks it.
 +  useEffect(() => {
 +    if (!transcriptShown || drawFrom || olderPending || expandingRef.current) return;
-+    if (hiddenCount > 0 || !hasMore) return;
++    if (hiddenCount > 0 || !hasMore || stoppedAtCompaction) return;
 +    const el = scrollRef.current;
 +    if (!el || el.clientHeight <= 0 || el.scrollHeight > el.clientHeight + 8) return;
 +    if (shortFillRef.current.key !== transcriptKey) {
@@ -7286,12 +8355,12 @@ index 0a01276..de6826d 100644
 +      holdRowForPrepend();
 +    }
 +    dispatch(inForkPanel ? { type: "loadOlderMessages", threadId, target: "fork" } : { type: "loadOlderMessages", threadId });
-+  }, [transcriptShown, drawFrom, olderPending, transcriptKey, hiddenCount, hasMore, messages.length, threadId, inForkPanel, dispatch, current.restore]);
++  }, [transcriptShown, drawFrom, olderPending, transcriptKey, hiddenCount, hasMore, stoppedAtCompaction, messages.length, threadId, inForkPanel, dispatch, current.restore]);
 +
    // Leaving a conversation lets go of the rows paged in above the window the reader left.
    const leaving = useRef<{ threadId: string; keepFromId: string | undefined } | null>(null);
    useEffect(() => () => {
-@@ -420,55 +553,37 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
+@@ -420,87 +597,84 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
      if (left?.threadId === threadId) dispatch({ type: "trimHeldMessages", threadId, keepFromId: left.keepFromId });
    }, [threadId, dispatch]);
    useEffect(() => {
@@ -7304,14 +8373,15 @@ index 0a01276..de6826d 100644
      if (hiddenCount > 0) {
 -      setBottomFollow(false);
        expandingRef.current = stepWindow(windowEarlier);
-     } else if (hasMore && !olderPending) {
+-    } else if (hasMore && !olderPending) {
++    } else if (hasMore && !olderPending && !(hasCompaction && !compactionUnlockedRef.current)) {
        expandingRef.current = true;
        holdRowForPrepend();
 -      dispatch({ type: "loadOlderMessages", threadId });
 +      dispatch(inForkPanel ? { type: "loadOlderMessages", threadId, target: "fork" } : { type: "loadOlderMessages", threadId });
      }
 -  }, [hiddenCount, startIndex, laterCount, endIndex, messages.length, hasMore, olderPending, threadId, dispatch, transcriptKey]);
-+  }, [hiddenCount, startIndex, laterCount, endIndex, messages.length, hasMore, olderPending, threadId, inForkPanel, dispatch, transcriptKey]);
++  }, [hiddenCount, startIndex, laterCount, endIndex, messages.length, hasMore, olderPending, hasCompaction, stoppedAtCompaction, threadId, inForkPanel, dispatch, transcriptKey]);
    const triggerAutoLater = () => {
      if (expandingRef.current || drawFromRef.current || laterCount === 0) return;
      expandingRef.current = stepWindow(windowLater);
@@ -7353,17 +8423,19 @@ index 0a01276..de6826d 100644
  
    const canScroll = () => {
      const el = scrollRef.current;
-@@ -476,31 +591,44 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
+     return Boolean(el && el.scrollHeight - el.clientHeight >= 1);
    };
    // Rows that draw nothing (hidden tool steps) can leave a window too short to scroll while earlier ones exist.
-   const canScrollUp = () => canScroll() || hiddenCount > 0 || Boolean(hasMore);
+-  const canScrollUp = () => canScroll() || hiddenCount > 0 || Boolean(hasMore);
++  const canScrollUp = () => canScroll() || hiddenCount > 0 || (Boolean(hasMore) && !stoppedAtCompaction);
 +
 +  /** Plain one-shot scroll to the bottom of the conversation — never enters a special sticky follow mode. */
    const jumpToLatest = () => {
 -    setBottomFollow(true);
 -    setTranscriptWindow({ key: transcriptKey, first: messages[0]?.id, ...keepSelection({ start: tailStart, end: null }) });
 +    if (transcriptWindow.start !== tailStart || transcriptWindow.end !== null) {
-+      setTranscriptWindow({ key: transcriptKey, first: rowBoundaryId(messages[0]), ...keepSelection({ start: tailStart, end: null }) });
++      const target = keepSelection({ start: tailStart, end: null });
++      setTranscriptWindow({ key: transcriptKey, first: rowBoundaryId(messages[0]), startId: rowBoundaryId(messages[target.start]), ...target });
 +    }
 +    const smooth = !reducedMotion();
 +    jumpingSmoothRef.current = smooth;
@@ -7373,6 +8445,7 @@ index 0a01276..de6826d 100644
 +      if (!el) return;
 +      el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
 +      lastTop.current = el.scrollTop;
++      if (atLiveEnd(el)) rememberTranscriptPosition(keyRef.current, { atEnd: true });
 +      syncAtEnd();
 +      if (!smooth) jumpingSmoothRef.current = false;
      });
@@ -7408,7 +8481,7 @@ index 0a01276..de6826d 100644
        } else if (e.deltaY > 0 && nearWindowBottom()) {
          triggerAutoLater();
        }
-@@ -509,17 +637,14 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
+@@ -509,17 +683,14 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
        touchY.current = e.touches[0]?.clientY ?? 0;
      },
      onTouchMove: (e: TouchEvent<HTMLDivElement>) => {
@@ -7428,7 +8501,7 @@ index 0a01276..de6826d 100644
          triggerAutoLater();
        }
      },
-@@ -528,17 +653,23 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
+@@ -528,17 +699,23 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
        if (!el) return;
        const moved = el.scrollTop - lastTop.current;
        lastTop.current = el.scrollTop;
@@ -7456,7 +8529,7 @@ index 0a01276..de6826d 100644
    const [jumpShown, setJumpShown] = useState(false);
    useEffect(() => {
      if (!wantsJump) return setJumpShown(false);
-@@ -551,8 +682,11 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
+@@ -551,8 +728,11 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
      transcriptRef,
      topSentinelRef,
      transcriptKey,
@@ -7470,6 +8543,15 @@ index 0a01276..de6826d 100644
      showJumpToLatest: wantsJump && jumpShown,
      windowedMessages,
      /** While a switch draws its first frame: the oldest row drawn. */
+@@ -561,6 +741,8 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
+     laterCount,
+     olderPending,
+     hasEarlier: hiddenCount > 0 || Boolean(hasMore),
++    stoppedAtCompaction,
++    loadBeforeCompaction,
+     showEarlier,
+     showLater,
+     loadOlder,
 diff --git a/src/lib/activity-runs.test.ts b/src/lib/activity-runs.test.ts
 index 05dbb9f..32aff81 100644
 --- a/src/lib/activity-runs.test.ts
@@ -7953,6 +9035,179 @@ index 0000000..d776cb9
 +    expect(unified.some(conversationBlockRests((m) => m.id === "b1"))).toBe(true);
 +  });
 +});
+diff --git a/src/lib/conversation-transcript.test.ts b/src/lib/conversation-transcript.test.ts
+new file mode 100644
+index 0000000..9e7a80d
+--- /dev/null
++++ b/src/lib/conversation-transcript.test.ts
+@@ -0,0 +1,92 @@
++import { beforeEach, describe, expect, it, vi } from "vitest";
++import type { Message } from "@/state/store";
++
++const fixture = vi.hoisted(() => ({
++  api: vi.fn(),
++}));
++
++vi.mock("@/state/api", async (importOriginal) => ({
++  ...await importOriginal<typeof import("@/state/api")>(),
++  api: fixture.api,
++}));
++
++import { conversationTranscript, DEFAULT_EXPORT_MAX_PAGES } from "./conversation-transcript";
++
++const msg = (id: string, text: string, parentId: string | null, at: number): Message => ({
++  id,
++  role: "user",
++  kind: "text",
++  text,
++  parentId,
++  at,
++});
++
++describe("conversationTranscript", () => {
++  beforeEach(() => {
++    fixture.api.mockReset();
++  });
++
++  it("formats synchronously without API calls when hasMore is false", () => {
++    const m1 = msg("m1", "Hello", null, 1_000);
++    const result = conversationTranscript({
++      threadId: "t1",
++      hasMore: false,
++      title: "Coder",
++      messages: [m1],
++    });
++    expect(typeof result).toBe("string");
++    expect(result).toContain("Hello");
++    expect(fixture.api).not.toHaveBeenCalled();
++  });
++
++  it("fetches bounded pages and stops when hasMore becomes false", async () => {
++    const m1 = msg("m1", "First message", null, 1_000);
++    const m2 = msg("m2", "Second message", "m1", 2_000);
++    const m3 = msg("m3", "Latest message", "m2", 3_000);
++
++    fixture.api
++      .mockResolvedValueOnce({ messages: [m2, m3], hasMore: true, activeLeafId: "m3" })
++      .mockResolvedValueOnce({ messages: [m1], hasMore: false, activeLeafId: "m3" });
++
++    const markdown = await conversationTranscript({
++      threadId: "t1",
++      hasMore: true,
++      activeLeafId: "m3",
++      title: "Coder",
++      messages: [m3],
++    });
++
++    expect(fixture.api).toHaveBeenCalledTimes(2);
++    expect(fixture.api).toHaveBeenNthCalledWith(1, "/api/threads/t1/messages?limit=200");
++    expect(fixture.api).toHaveBeenNthCalledWith(2, "/api/threads/t1/messages?limit=200&before=m2");
++    expect(markdown).toContain("First message");
++    expect(markdown).toContain("Latest message");
++    expect(markdown).not.toContain("Earlier history was truncated");
++  });
++
++  it("caps fetching at DEFAULT_EXPORT_MAX_PAGES (5) and marks truncation in the output", async () => {
++    expect(DEFAULT_EXPORT_MAX_PAGES).toBe(5);
++    const held = msg("m-tail", "Tail message", "m-page-5", 10_000);
++
++    fixture.api
++      .mockResolvedValueOnce({ messages: [msg("m-page-5", "Page 5", "m-page-4", 5_000), held], hasMore: true, activeLeafId: "m-tail" })
++      .mockResolvedValueOnce({ messages: [msg("m-page-4", "Page 4", "m-page-3", 4_000)], hasMore: true, activeLeafId: "m-tail" })
++      .mockResolvedValueOnce({ messages: [msg("m-page-3", "Page 3", "m-page-2", 3_000)], hasMore: true, activeLeafId: "m-tail" })
++      .mockResolvedValueOnce({ messages: [msg("m-page-2", "Page 2", "m-page-1", 2_000)], hasMore: true, activeLeafId: "m-tail" })
++      .mockResolvedValueOnce({ messages: [msg("m-page-1", "Page 1", "m-earlier", 1_000)], hasMore: true, activeLeafId: "m-tail" });
++
++    const markdown = await conversationTranscript({
++      threadId: "t1",
++      hasMore: true,
++      activeLeafId: "m-tail",
++      title: "Coder",
++      messages: [held],
++    });
++
++    expect(fixture.api).toHaveBeenCalledTimes(5);
++    expect(markdown).toContain("Page 1");
++    expect(markdown).toContain("Tail message");
++    expect(markdown).toContain("Earlier history was truncated");
++    expect(markdown).toContain("5 pages / 1000 messages");
++  });
++});
+diff --git a/src/lib/conversation-transcript.ts b/src/lib/conversation-transcript.ts
+index 351841b..27b9e59 100644
+--- a/src/lib/conversation-transcript.ts
++++ b/src/lib/conversation-transcript.ts
+@@ -1,19 +1,53 @@
+-import { loadFullThread } from "@/state/message-history";
++import { api } from "@/state/api";
++import { MESSAGE_PAGE_SIZE } from "@/state/message-history";
+ import { optimisticMessageId } from "@/state/optimistic-send";
+ import { visibleMessages } from "@/state/snapshot-navigation";
++import type { Message } from "@/state/store";
+ import { formatTranscriptMarkdown, type ExportTranscriptOptions } from "./export-transcript";
+ import { t } from "./i18n";
+ 
++export const DEFAULT_EXPORT_MAX_PAGES = 5;
++
+ interface ConversationTranscriptOptions extends ExportTranscriptOptions {
+   threadId: string;
+   hasMore?: boolean;
+   activeLeafId?: string | null;
++  maxPages?: number;
++}
++
++async function loadBoundedThread(
++  threadId: string,
++  maxPages: number,
++): Promise<{ messages: Message[]; activeLeafId: string | null; truncated: boolean }> {
++  const pageLimit = Math.max(1, maxPages);
++  const messages: Message[] = [];
++  let before: string | undefined;
++  let activeLeafId: string | null = null;
++  let truncated = false;
++  for (let pageIndex = 0; pageIndex < pageLimit; pageIndex++) {
++    const page = await api<{ messages?: Message[]; hasMore?: boolean; activeLeafId?: string | null }>(
++      `/api/threads/${threadId}/messages?limit=${MESSAGE_PAGE_SIZE}${before ? `&before=${encodeURIComponent(before)}` : ""}`,
++    );
++    const pageMessages = page.messages ?? [];
++    messages.unshift(...pageMessages);
++    if (pageIndex === 0 || page.activeLeafId !== undefined) {
++      activeLeafId = page.activeLeafId ?? activeLeafId;
++    }
++    if (!page.hasMore || pageMessages.length === 0) break;
++    if (pageIndex + 1 >= pageLimit) {
++      truncated = true;
++      break;
++    }
++    before = pageMessages[0]!.id;
++  }
++  return { messages, activeLeafId, truncated };
+ }
+ 
+-/** An export reads the whole selected branch without filling the UI's bounded message cache. */
+-export function conversationTranscript({ threadId, hasMore, activeLeafId, ...options }: ConversationTranscriptOptions): string | Promise<string> {
++/** An export reads the selected branch up to a bounded page cap without filling the UI's message cache. */
++export function conversationTranscript({ threadId, hasMore, activeLeafId, maxPages = DEFAULT_EXPORT_MAX_PAGES, ...options }: ConversationTranscriptOptions): string | Promise<string> {
+   if (!hasMore) return formatTranscriptMarkdown(options);
+-  return loadFullThread(threadId).then((thread) => {
++  const pageLimit = Math.max(1, maxPages);
++  return loadBoundedThread(threadId, pageLimit).then((thread) => {
+     // Keep the clicked rows, including streamed text, while filling their earlier history.
+     // A server-confirmed send replaces only its actual optimistic identity.
+     const confirmed = new Map<string, string>();
+@@ -49,6 +83,11 @@ export function conversationTranscript({ threadId, hasMore, activeLeafId, ...opt
+     if (leaf && !messages.some((message) => message.id === leaf)) {
+       throw new Error(t("chat.export.branchGone"));
+     }
+-    return formatTranscriptMarkdown({ ...options, messages: visibleMessages({ messages, activeLeafId: leaf }) });
++    const markdown = formatTranscriptMarkdown({ ...options, messages: visibleMessages({ messages, activeLeafId: leaf }) });
++    if (!thread.truncated) return markdown;
++    const notice = `> _Earlier history was truncated (export capped at ${pageLimit} pages / ${pageLimit * MESSAGE_PAGE_SIZE} messages)._`;
++    return markdown.includes("---\n")
++      ? markdown.replace("---\n", `---\n\n${notice}\n`)
++      : `${notice}\n\n${markdown}`;
+   });
+ }
 diff --git a/src/lib/event-view-scope.test.ts b/src/lib/event-view-scope.test.ts
 new file mode 100644
 index 0000000..83277d1
@@ -9113,13 +10368,14 @@ index f11bcf0..426db47 100644
    };
 diff --git a/src/lib/transcript-quotient.test.ts b/src/lib/transcript-quotient.test.ts
 new file mode 100644
-index 0000000..4589855
+index 0000000..acb8e9c
 --- /dev/null
 +++ b/src/lib/transcript-quotient.test.ts
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,299 @@
 +import { describe, expect, it } from "vitest";
 +
 +import type { Message } from "@/state/store";
++import { setLocale } from "@/lib/i18n";
 +import {
 +  TRANSCRIPT_WINDOW_MAX,
 +  TRANSCRIPT_WINDOW_SIZE,
@@ -9135,6 +10391,7 @@ index 0000000..4589855
 +  chatBlockRests,
 +  flattenChatQuotientMessages,
 +  flattenRoomQuotientMessages,
++  roomBlocksWithLiveTail,
 +} from "./transcript-quotient";
 +
 +let seq = 0;
@@ -9266,14 +10523,162 @@ index 0000000..4589855
 +    const predicate = chatBlockRests((m) => m.id === "card-1");
 +    expect(blocks.map(predicate)).toEqual([false, true]);
 +  });
++
++  it("marks kind==='compaction' blocks with isCompaction=true in direct, room, and live-tail helpers", () => {
++    const comp: Message = { id: "comp-1", at: 5_000, role: "bot", kind: "compaction" };
++    const direct = buildChatQuotient([userMsg("uc-1", 1_000), comp, botText("bc-1", undefined, false, 6_000)]);
++    expect(direct.map((b) => Boolean(b.isCompaction))).toEqual([false, true, false]);
++    expect(direct[0]!.isCompaction).toBeUndefined();
++    expect(direct[1]!.isCompaction).toBe(true);
++
++    const room = buildRoomQuotient([userMsg("rc-1", 1_000), comp], true, () => true);
++    expect(room.map((b) => Boolean(b.isCompaction))).toEqual([false, true]);
++    expect(room[1]!.isCompaction).toBe(true);
++
++    const withTail = roomBlocksWithLiveTail(room.slice(0, 1), [comp]);
++    expect(withTail[1]!.isCompaction).toBe(true);
++  });
++
++  it("incremental buildChatQuotient tail cache matches full recomputation 100% across runs, settled turns, interleaved turns, compaction, and filtered views", () => {
++    // Helper creating a fresh clone with distinct object references so cache misses and runs full recomputation.
++    const cloneAll = (list: readonly Message[]): Message[] => list.map((m) => ({ ...m, ...(m.tool ? { tool: { ...m.tool } } : {}) }));
++    const compMsg = (id: string, at: number): Message => ({ id, at, role: "bot", kind: "compaction" });
++    const reactionMsg = (id: string, at: number): Message => ({ id, at, role: "user", kind: "text", text: "👍", reaction: "👍" });
++
++    const stream: Message[] = [
++      userMsg("inc-u1", 1_000),
++      toolMsg("inc-t1-1", "inc-turn-1", 2_000),
++      toolMsg("inc-t1-2", "inc-turn-1", 3_000),
++      botText("inc-a1", "inc-turn-1", true, 5_000),
++      userMsg("inc-u2", 10_000),
++      toolMsg("inc-r2-1", undefined, 11_000),
++      toolMsg("inc-r2-2", undefined, 12_000),
++      toolMsg("inc-r2-3", undefined, 13_000),
++      botText("inc-b2", undefined, false, 14_000),
++      compMsg("inc-comp", 15_000),
++      userMsg("inc-u3", 20_000),
++      toolMsg("inc-t3-1", "inc-turn-3a", 21_000),
++      toolMsg("inc-t3-2", "inc-turn-3b", 22_000),
++      botText("inc-a3a", "inc-turn-3a", true, 25_000),
++      userMsg("inc-u4", 30_000),
++      reactionMsg("inc-rx", 31_000),
++      // Interleaved late terminal settling turn-3b across inc-u4!
++      botText("inc-a3b", "inc-turn-3b", true, 35_000),
++      toolMsg("inc-t4-1", "inc-turn-4", 36_000),
++      toolMsg("inc-t4-2", "inc-turn-4", 37_000),
++      botText("inc-a4", "inc-turn-4", true, 42_000),
++    ];
++
++    let acc: Message[] = [];
++    let prevBlocks = buildChatQuotient(acc, acc);
++    for (let i = 0; i < stream.length; i += 1) {
++      acc = [...acc, stream[i]!];
++      const incremental = buildChatQuotient(acc, acc);
++      const freshFull = buildChatQuotient(cloneAll(acc), cloneAll(acc));
++      expect(incremental).toEqual(freshFull);
++      // Once we pass the first user barrier (inc-u2 at index 4), prefix blocks from turn 1 must be reused by reference.
++      if (i >= 6 && prevBlocks.length >= 3) {
++        expect(incremental[0]).toBe(prevBlocks[0]);
++        expect(incremental[1]).toBe(prevBlocks[1]);
++        expect(incremental[2]).toBe(prevBlocks[2]);
++      }
++      prevBlocks = incremental;
++    }
++
++    // Filtered chatMessages (hiding activity) appended alongside fullTranscript must also match fresh full computation.
++    let fullAcc: Message[] = [];
++    for (let i = 0; i < stream.length; i += 1) {
++      fullAcc = [...fullAcc, stream[i]!];
++      const filteredAcc = fullAcc.filter((m) => m.kind !== "activity");
++      const incremental = buildChatQuotient(filteredAcc, fullAcc);
++      const clonedFull = cloneAll(fullAcc);
++      const clonedFiltered = clonedFull.filter((m) => m.kind !== "activity");
++      expect(incremental).toEqual(buildChatQuotient(clonedFiltered, clonedFull));
++    }
++  });
++
++  it("incremental buildRoomQuotient tail cache matches full recomputation 100% and reuses stable prefix blocks", () => {
++    const cloneAll = (list: readonly Message[]): Message[] => list.map((m) => ({ ...m, ...(m.tool ? { tool: { ...m.tool } } : {}) }));
++    const visible = (message: Message, showTools: boolean) => showTools || message.kind !== "activity";
++    const stream: Message[] = [
++      userMsg("rm-u1", 1_000),
++      botText("rm-n1", "rm-t1", false, 2_000),
++      botText("rm-n2", "rm-t1", false, 3_000),
++      toolMsg("rm-tool-1", undefined, 4_000),
++      toolMsg("rm-tool-2", undefined, 5_000),
++      botText("rm-final-1", "rm-t1", true, 8_000),
++      userMsg("rm-u2", 10_000),
++      botText("rm-n3", "rm-t2", false, 11_000),
++      toolMsg("rm-tool-3", undefined, 12_000),
++      toolMsg("rm-tool-4", undefined, 13_000),
++      botText("rm-final-2", "rm-t2", true, 17_000),
++      { id: "rm-comp", at: 18_000, role: "bot", kind: "compaction" },
++      userMsg("rm-u3", 20_000),
++      botText("rm-final-3", undefined, false, 21_000),
++    ];
++
++    let acc: Message[] = [];
++    let prevBlocks = buildRoomQuotient(acc, true, visible, acc);
++    for (let i = 0; i < stream.length; i += 1) {
++      acc = [...acc, stream[i]!];
++      const incTrue = buildRoomQuotient(acc, true, visible, acc);
++      const freshTrue = buildRoomQuotient(cloneAll(acc), true, visible, cloneAll(acc));
++      expect(incTrue).toEqual(freshTrue);
++
++      const incFalse = buildRoomQuotient(acc, false, visible, acc);
++      const freshFalse = buildRoomQuotient(cloneAll(acc), false, visible, cloneAll(acc));
++      expect(incFalse).toEqual(freshFalse);
++
++      if (i >= 7 && prevBlocks.length >= 3) {
++        expect(incTrue[0]).toBe(prevBlocks[0]);
++        expect(incTrue[1]).toBe(prevBlocks[1]);
++        expect(incTrue[2]).toBe(prevBlocks[2]);
++      }
++      prevBlocks = incTrue;
++    }
++  });
++
++  it("invalidates cache cleanly on middle patch, prepend, and locale switch", () => {
++    const base: Message[] = [
++      userMsg("inv-u1", 1_000),
++      toolMsg("inv-t1", "inv-turn-1", 2_000),
++      botText("inv-a1", "inv-turn-1", true, 4_000),
++      userMsg("inv-u2", 10_000),
++    ];
++    const first = buildChatQuotient(base, base);
++    expect(buildChatQuotient(base, base)).toBe(first);
++
++    // Middle patch (new message object at index 2) must recompute.
++    const patched = [...base.slice(0, 2), { ...base[2]!, text: "updated" }, base[3]!];
++    const afterPatch = buildChatQuotient(patched, patched);
++    expect(afterPatch).not.toBe(first);
++    expect(afterPatch[2]!.item.kind === "message" ? afterPatch[2]!.item.message.text : "").toBe("updated");
++
++    // Prepend must recompute cleanly.
++    const prepended = [userMsg("inv-u0", 500), ...base];
++    const afterPrepend = buildChatQuotient(prepended, prepended);
++    expect(afterPrepend[0]!.id).toBe("inv-u0");
++
++    // Locale switch must not serve stale workedLabel from previous locale.
++    try {
++      setLocale("en");
++      const inEn = buildChatQuotient(base, base);
++      setLocale("zh-CN");
++      const inZh = buildChatQuotient(base, base);
++      expect(inZh).not.toBe(inEn);
++    } finally {
++      setLocale("en");
++    }
++  });
 +});
 diff --git a/src/lib/transcript-quotient.ts b/src/lib/transcript-quotient.ts
 new file mode 100644
-index 0000000..c700018
+index 0000000..b1346bd
 --- /dev/null
 +++ b/src/lib/transcript-quotient.ts
-@@ -0,0 +1,241 @@
+@@ -0,0 +1,612 @@
 +import type { Message } from "@/state/store";
++import { activeLocale } from "@/lib/i18n";
 +import {
 +  groupActivityRuns,
 +  groupTranscript,
@@ -9305,6 +10710,8 @@ index 0000000..c700018
 +  anchorId: string;
 +  /** Every raw message id belonging to this block in chronological order (for O(1) focus/restore/selection lookup). */
 +  memberIds: readonly string[];
++  /** True when this block represents a context compaction boundary (`message.kind === "compaction"`). */
++  isCompaction?: boolean;
 +}
 +
 +export interface ChatQuotientBlock extends QuotientViewportBlock {
@@ -9317,37 +10724,326 @@ index 0000000..c700018
 +  turnFold?: TurnFold;
 +}
 +
++const MAX_SLOTS_PER_HEAD = 4;
++
++interface BaseQuotientCacheEntry<B extends QuotientViewportBlock> {
++  locale: string;
++  sub: readonly Message[];
++  full: readonly Message[];
++  blocks: B[];
++  /** First index in `full` where each `turnId` appears (enables O(1) turn-boundary pull-back). */
++  turnFirstIndex: Map<string, number>;
++  /** All message ids present in `full` and `sub` (prevents duplicate-id collision on incremental append). */
++  idSet: Set<string>;
++  /** Maps a singleton block's raw `Message` object reference to its index in `blocks`. */
++  singletonBlockIndex: Map<Message, number>;
++  /** For each index `i` in `full`, its index in `sub` (or `-1` if absent), or `null` if `sub` is not a monotonic subsequence of `full`. */
++  fullToSub: number[] | null;
++}
++
++type ChatQuotientCacheEntry = BaseQuotientCacheEntry<ChatQuotientBlock>;
++
++interface RoomQuotientCacheEntry extends BaseQuotientCacheEntry<RoomQuotientBlock> {
++  showToolCalls: boolean;
++  isRoomActivityVisible: (message: Message, showToolCalls: boolean) => boolean;
++}
++
++const chatQuotientCache = new WeakMap<Message, ChatQuotientCacheEntry[]>();
++const roomQuotientCache = new WeakMap<Message, RoomQuotientCacheEntry[]>();
++
++function isStrictReferencePrefix(prev: readonly Message[], next: readonly Message[]): boolean {
++  if (prev.length > next.length) return false;
++  for (let i = 0; i < prev.length; i += 1) {
++    if (prev[i] !== next[i]) return false;
++  }
++  return true;
++}
++
++function mapSubsequence(sub: readonly Message[], full: readonly Message[]): number[] | null {
++  if (sub === full) return full.map((_, idx) => idx);
++  const fullToSub = Array.from({ length: full.length }, () => -1);
++  let j = 0;
++  for (let i = 0; i < full.length && j < sub.length; i += 1) {
++    if (full[i] === sub[j]) {
++      fullToSub[i] = j;
++      j += 1;
++    }
++  }
++  return j === sub.length ? fullToSub : null;
++}
++
++function extendSubsequence(
++  prevFullToSub: number[] | null,
++  prevSubLen: number,
++  prevFullLen: number,
++  sub: readonly Message[],
++  full: readonly Message[],
++): number[] | null {
++  if (!prevFullToSub) return null;
++  if (sub === full) {
++    const out = prevFullToSub.slice();
++    for (let i = prevFullLen; i < full.length; i += 1) out.push(i);
++    return out;
++  }
++  const appended: number[] = Array.from({ length: full.length - prevFullLen }, () => -1);
++  let j = prevSubLen;
++  for (let i = prevFullLen; i < full.length && j < sub.length; i += 1) {
++    if (full[i] === sub[j]) {
++      appended[i - prevFullLen] = j;
++      j += 1;
++    }
++  }
++  if (j !== sub.length) return null;
++  const out = prevFullToSub.slice();
++  for (let k = 0; k < appended.length; k += 1) out.push(appended[k]!);
++  return out;
++}
++
++function isCleanBarrierMessage(message: Message, requireUser: boolean): boolean {
++  if (message.reaction || message.turnId || message.kind === "activity") return false;
++  return requireUser ? message.role === "user" : true;
++}
++
++function isPlainSingletonBlock(block: ChatQuotientBlock | RoomQuotientBlock, message: Message): boolean {
++  if (block.item.kind !== "message" || block.item.message !== message) return false;
++  if ("turnFold" in block && block.turnFold) return false;
++  return true;
++}
++
++function findIncrementalCut<B extends ChatQuotientBlock | RoomQuotientBlock>(
++  entry: BaseQuotientCacheEntry<B>,
++  sub: readonly Message[],
++  full: readonly Message[],
++): { cutFullIdx: number; cutSubIdx: number; cutBlockIdx: number; nextFullToSub: number[] } | null {
++  const prevSubLen = entry.sub.length;
++  const prevFullLen = entry.full.length;
++  if (prevFullLen === 0 || prevSubLen === 0 || entry.blocks.length === 0) return null;
++
++  const nextFullToSub = extendSubsequence(entry.fullToSub, prevSubLen, prevFullLen, sub, full);
++  if (!nextFullToSub) return null;
++
++  // Guard against degenerate duplicate message ids across prefix and appended tail.
++  for (let i = prevFullLen; i < full.length; i += 1) {
++    if (entry.idSet.has(full[i]!.id)) return null;
++  }
++  if (sub !== full) {
++    for (let j = prevSubLen; j < sub.length; j += 1) {
++      if (entry.idSet.has(sub[j]!.id)) return null;
++    }
++  }
++
++  let earliestNeededFullIdx = prevFullLen - 1;
++  let suffixHasTurnId = false;
++  for (let i = prevFullLen; i < full.length; i += 1) {
++    const turnId = full[i]!.turnId;
++    if (turnId) {
++      suffixHasTurnId = true;
++      const firstIdx = entry.turnFirstIndex.get(turnId);
++      if (firstIdx !== undefined && firstIdx < earliestNeededFullIdx) {
++        earliestNeededFullIdx = firstIdx;
++      }
++    }
++  }
++
++  for (let i = prevFullLen - 1; i >= 0; i -= 1) {
++    const msg = full[i]!;
++    if (msg.turnId) {
++      suffixHasTurnId = true;
++      const firstIdx = entry.turnFirstIndex.get(msg.turnId);
++      if (firstIdx !== undefined && firstIdx < earliestNeededFullIdx) {
++        earliestNeededFullIdx = firstIdx;
++      }
++    }
++    if (i > earliestNeededFullIdx) continue;
++    if (!isCleanBarrierMessage(msg, suffixHasTurnId)) continue;
++    const cutSubIdx = nextFullToSub[i]!;
++    if (cutSubIdx < 0) continue;
++    const cutBlockIdx = entry.singletonBlockIndex.get(msg);
++    if (cutBlockIdx === undefined || cutBlockIdx <= 0) continue;
++    const candidateBlock = entry.blocks[cutBlockIdx];
++    if (!candidateBlock || !isPlainSingletonBlock(candidateBlock, msg)) continue;
++    return { cutFullIdx: i, cutSubIdx, cutBlockIdx, nextFullToSub };
++  }
++  return null;
++}
++
++function buildCacheMetadata<B extends ChatQuotientBlock | RoomQuotientBlock>(
++  sub: readonly Message[],
++  full: readonly Message[],
++  blocks: B[],
++): Pick<BaseQuotientCacheEntry<B>, "turnFirstIndex" | "idSet" | "singletonBlockIndex" | "fullToSub"> {
++  const turnFirstIndex = new Map<string, number>();
++  const idSet = new Set<string>();
++  for (let i = 0; i < full.length; i += 1) {
++    const msg = full[i]!;
++    idSet.add(msg.id);
++    if (msg.turnId && !turnFirstIndex.has(msg.turnId)) {
++      turnFirstIndex.set(msg.turnId, i);
++    }
++  }
++  if (sub !== full) {
++    for (let j = 0; j < sub.length; j += 1) {
++      idSet.add(sub[j]!.id);
++    }
++  }
++  const singletonBlockIndex = new Map<Message, number>();
++  for (let idx = 0; idx < blocks.length; idx += 1) {
++    const block = blocks[idx]!;
++    if (block.item.kind === "message" && !("turnFold" in block && block.turnFold)) {
++      singletonBlockIndex.set(block.item.message, idx);
++    }
++  }
++  return {
++    turnFirstIndex,
++    idSet,
++    singletonBlockIndex,
++    fullToSub: mapSubsequence(sub, full),
++  };
++}
++
++function updateCacheEntryInPlace<B extends ChatQuotientBlock | RoomQuotientBlock>(
++  entry: BaseQuotientCacheEntry<B>,
++  sub: readonly Message[],
++  full: readonly Message[],
++  nextBlocks: B[],
++  cutBlockIdx: number,
++  nextFullToSub: number[],
++): void {
++  const prevFullLen = entry.full.length;
++  const prevSubLen = entry.sub.length;
++  for (let i = prevFullLen; i < full.length; i += 1) {
++    const msg = full[i]!;
++    entry.idSet.add(msg.id);
++    if (msg.turnId && !entry.turnFirstIndex.has(msg.turnId)) {
++      entry.turnFirstIndex.set(msg.turnId, i);
++    }
++  }
++  if (sub !== full) {
++    for (let j = prevSubLen; j < sub.length; j += 1) {
++      entry.idSet.add(sub[j]!.id);
++    }
++  }
++  for (let idx = cutBlockIdx; idx < entry.blocks.length; idx += 1) {
++    const oldBlock = entry.blocks[idx]!;
++    if (oldBlock.item.kind === "message" && !("turnFold" in oldBlock && oldBlock.turnFold)) {
++      entry.singletonBlockIndex.delete(oldBlock.item.message);
++    }
++  }
++  for (let idx = cutBlockIdx; idx < nextBlocks.length; idx += 1) {
++    const newBlock = nextBlocks[idx]!;
++    if (newBlock.item.kind === "message" && !("turnFold" in newBlock && newBlock.turnFold)) {
++      entry.singletonBlockIndex.set(newBlock.item.message, idx);
++    }
++  }
++  entry.sub = sub;
++  entry.full = full;
++  entry.blocks = nextBlocks;
++  entry.fullToSub = nextFullToSub;
++}
++
++function storeSlot<E>(cache: WeakMap<Message, E[]>, head: Message, entry: E): void {
++  const slots = cache.get(head);
++  if (!slots) {
++    cache.set(head, [entry]);
++    return;
++  }
++  if (slots.length >= MAX_SLOTS_PER_HEAD) slots.shift();
++  slots.push(entry);
++}
++
++function toChatBlock(item: TranscriptItem): ChatQuotientBlock {
++  if (item.kind === "message") {
++    return {
++      id: item.message.id,
++      role: item.message.role,
++      anchorId: item.message.id,
++      memberIds: [item.message.id],
++      ...(item.message.kind === "compaction" ? { isCompaction: true } : {}),
++      item,
++    };
++  }
++  const first = item.messages[0]!;
++  return {
++    id: item.id,
++    role: first.role,
++    anchorId: first.id,
++    memberIds: item.messages.map((step) => step.id),
++    item,
++  };
++}
++
++function buildChatQuotientUncached(
++  chatMessages: readonly Message[],
++  fullTranscript: readonly Message[],
++): ChatQuotientBlock[] {
++  const items = groupTranscript(chatMessages as Message[], fullTranscript);
++  return items.map(toChatBlock);
++}
++
 +export function buildChatQuotient(
 +  chatMessages: readonly Message[],
 +  fullTranscript: readonly Message[] = chatMessages,
 +): ChatQuotientBlock[] {
-+  const items = groupTranscript(chatMessages as Message[], fullTranscript);
-+  return items.map((item) => {
-+    if (item.kind === "message") {
-+      return {
-+        id: item.message.id,
-+        role: item.message.role,
-+        anchorId: item.message.id,
-+        memberIds: [item.message.id],
-+        item,
-+      };
++  if (chatMessages.length === 0) return [];
++  const head = fullTranscript[0];
++  if (!head) return buildChatQuotientUncached(chatMessages, fullTranscript);
++
++  const locale = activeLocale();
++  const slots = chatQuotientCache.get(head);
++  if (slots) {
++    // 1. O(1) exact array-reference hit
++    for (let idx = slots.length - 1; idx >= 0; idx -= 1) {
++      const slot = slots[idx]!;
++      if (slot.locale === locale && slot.sub === chatMessages && slot.full === fullTranscript) {
++        return slot.blocks;
++      }
 +    }
-+    const first = item.messages[0]!;
-+    return {
-+      id: item.id,
-+      role: first.role,
-+      anchorId: first.id,
-+      memberIds: item.messages.map((step) => step.id),
-+      item,
-+    };
++    // 2. Strict-reference prefix hit (0..k messages appended at the tail)
++    let best: ChatQuotientCacheEntry | null = null;
++    for (let idx = slots.length - 1; idx >= 0; idx -= 1) {
++      const slot = slots[idx]!;
++      if (slot.locale !== locale) continue;
++      if (slot.sub.length > chatMessages.length || slot.full.length > fullTranscript.length) continue;
++      if (best && slot.full.length <= best.full.length) continue;
++      if (isStrictReferencePrefix(slot.full, fullTranscript) && isStrictReferencePrefix(slot.sub, chatMessages)) {
++        best = slot;
++      }
++    }
++    if (best) {
++      if (best.sub.length === chatMessages.length && best.full.length === fullTranscript.length) {
++        best.sub = chatMessages;
++        best.full = fullTranscript;
++        return best.blocks;
++      }
++      const cut = findIncrementalCut(best, chatMessages, fullTranscript);
++      if (cut) {
++        const suffixSub = chatMessages.slice(cut.cutSubIdx);
++        const suffixFull = chatMessages === fullTranscript ? suffixSub : fullTranscript.slice(cut.cutFullIdx);
++        const suffixBlocks = buildChatQuotientUncached(suffixSub, suffixFull);
++        const nextBlocks = [...best.blocks.slice(0, cut.cutBlockIdx), ...suffixBlocks];
++        updateCacheEntryInPlace(best, chatMessages, fullTranscript, nextBlocks, cut.cutBlockIdx, cut.nextFullToSub);
++        return nextBlocks;
++      }
++    }
++  }
++
++  const blocks = buildChatQuotientUncached(chatMessages, fullTranscript);
++  const meta = buildCacheMetadata(chatMessages, fullTranscript, blocks);
++  storeSlot(chatQuotientCache, head, {
++    locale,
++    sub: chatMessages,
++    full: fullTranscript,
++    blocks,
++    ...meta,
 +  });
++  return blocks;
 +}
 +
-+export function buildRoomQuotient(
++function buildRoomQuotientUncached(
 +  roomMessages: readonly Message[],
 +  showToolCalls: boolean,
 +  isRoomActivityVisible: (message: Message, showToolCalls: boolean) => boolean,
-+  fullTranscript: readonly Message[] = roomMessages,
++  fullTranscript: readonly Message[],
 +): RoomQuotientBlock[] {
 +  const folds = roomTurnFolds(fullTranscript);
 +  const visible = roomMessages.filter(
@@ -9365,6 +11061,7 @@ index 0000000..c700018
 +        item,
 +      };
 +    }
++    const isCompaction = item.message.kind === "compaction";
 +    const fold = folds.byTerminalId.get(item.message.id);
 +    if (fold) {
 +      return {
@@ -9372,6 +11069,7 @@ index 0000000..c700018
 +        role: item.message.role,
 +        anchorId: fold.messages[0]?.id ?? item.message.id,
 +        memberIds: [...fold.messages.map((note) => note.id), item.message.id],
++        ...(isCompaction ? { isCompaction: true } : {}),
 +        item,
 +        turnFold: fold,
 +      };
@@ -9381,9 +11079,85 @@ index 0000000..c700018
 +      role: item.message.role,
 +      anchorId: item.message.id,
 +      memberIds: [item.message.id],
++      ...(isCompaction ? { isCompaction: true } : {}),
 +      item,
 +    };
 +  });
++}
++
++export function buildRoomQuotient(
++  roomMessages: readonly Message[],
++  showToolCalls: boolean,
++  isRoomActivityVisible: (message: Message, showToolCalls: boolean) => boolean,
++  fullTranscript: readonly Message[] = roomMessages,
++): RoomQuotientBlock[] {
++  if (roomMessages.length === 0) return [];
++  const head = fullTranscript[0];
++  if (!head) return buildRoomQuotientUncached(roomMessages, showToolCalls, isRoomActivityVisible, fullTranscript);
++
++  const locale = activeLocale();
++  const slots = roomQuotientCache.get(head);
++  if (slots) {
++    // 1. O(1) exact array-reference hit
++    for (let idx = slots.length - 1; idx >= 0; idx -= 1) {
++      const slot = slots[idx]!;
++      if (
++        slot.locale === locale &&
++        slot.showToolCalls === showToolCalls &&
++        slot.isRoomActivityVisible === isRoomActivityVisible &&
++        slot.sub === roomMessages &&
++        slot.full === fullTranscript
++      ) {
++        return slot.blocks;
++      }
++    }
++    // 2. Strict-reference prefix hit (0..k messages appended at the tail)
++    let best: RoomQuotientCacheEntry | null = null;
++    for (let idx = slots.length - 1; idx >= 0; idx -= 1) {
++      const slot = slots[idx]!;
++      if (
++        slot.locale !== locale ||
++        slot.showToolCalls !== showToolCalls ||
++        slot.isRoomActivityVisible !== isRoomActivityVisible
++      ) {
++        continue;
++      }
++      if (slot.sub.length > roomMessages.length || slot.full.length > fullTranscript.length) continue;
++      if (best && slot.full.length <= best.full.length) continue;
++      if (isStrictReferencePrefix(slot.full, fullTranscript) && isStrictReferencePrefix(slot.sub, roomMessages)) {
++        best = slot;
++      }
++    }
++    if (best) {
++      if (best.sub.length === roomMessages.length && best.full.length === fullTranscript.length) {
++        best.sub = roomMessages;
++        best.full = fullTranscript;
++        return best.blocks;
++      }
++      const cut = findIncrementalCut(best, roomMessages, fullTranscript);
++      if (cut) {
++        const suffixSub = roomMessages.slice(cut.cutSubIdx);
++        const suffixFull = roomMessages === fullTranscript ? suffixSub : fullTranscript.slice(cut.cutFullIdx);
++        const suffixBlocks = buildRoomQuotientUncached(suffixSub, showToolCalls, isRoomActivityVisible, suffixFull);
++        const nextBlocks = [...best.blocks.slice(0, cut.cutBlockIdx), ...suffixBlocks];
++        updateCacheEntryInPlace(best, roomMessages, fullTranscript, nextBlocks, cut.cutBlockIdx, cut.nextFullToSub);
++        return nextBlocks;
++      }
++    }
++  }
++
++  const blocks = buildRoomQuotientUncached(roomMessages, showToolCalls, isRoomActivityVisible, fullTranscript);
++  const meta = buildCacheMetadata(roomMessages, fullTranscript, blocks);
++  storeSlot(roomQuotientCache, head, {
++    locale,
++    showToolCalls,
++    isRoomActivityVisible,
++    sub: roomMessages,
++    full: fullTranscript,
++    blocks,
++    ...meta,
++  });
++  return blocks;
 +}
 +
 +export function chatBlockRests(predicate: (message: Message) => boolean): (block: ChatQuotientBlock) => boolean {
@@ -9444,6 +11218,7 @@ index 0000000..c700018
 +      role: message.role,
 +      anchorId: message.id,
 +      memberIds: [message.id],
++      ...(message.kind === "compaction" ? { isCompaction: true } : {}),
 +      item: { kind: "message", message },
 +    });
 +  }
@@ -11703,21 +13478,30 @@ index 0000000..53fb6a6
 +  globalNonce = 0;
 +}
 diff --git a/src/state/message-history.test.ts b/src/state/message-history.test.ts
-index 4d8dc28..6d19a69 100644
+index 4d8dc28..c070e42 100644
 --- a/src/state/message-history.test.ts
 +++ b/src/state/message-history.test.ts
-@@ -1,6 +1,7 @@
+@@ -1,6 +1,16 @@
 -import { describe, expect, it } from "vitest";
 -import { HELD_AFTER_LEAVING, HELD_FOR_PLACE, trimmedHeld } from "./message-history";
 -import { initialState, reducer, type Bot, type Group, type Message } from "./store";
 +import { describe, expect, it, vi } from "vitest";
++import { forgetTranscriptPositions, rememberTranscriptPosition } from "@/lib/transcript-follow";
 +import { api } from "./api";
-+import { HELD_AFTER_LEAVING, HELD_FOR_PLACE, loadOlderPage, olderLoadKey, trimmedHeld } from "./message-history";
++import {
++  HELD_AFTER_LEAVING,
++  HELD_FOR_PLACE,
++  SHOWN_THREAD_MAX_ROWS,
++  loadOlderPage,
++  olderLoadKey,
++  trimShownThreadAtBottom,
++  trimmedHeld,
++} from "./message-history";
 +import { initialState, reducer, type Action, type Bot, type Group, type Message } from "./store";
  
  const message = (index: number) => ({ id: `m${index}`, at: index, role: "user", kind: "text", text: `m${index}` }) as never as Message;
  const thread = (count: number) => Array.from({ length: count }, (_, index) => message(index));
-@@ -54,4 +55,76 @@ describe("letting go of paged rows when a conversation is left", () => {
+@@ -54,4 +64,153 @@ describe("letting go of paged rows when a conversation is left", () => {
      expect(ids(fresh.bots[0]!)[0]).toBe("m2600");
      expect(fresh.bots[0]!.messages).toHaveLength(400);
    });
@@ -11793,9 +13577,86 @@ index 4d8dc28..6d19a69 100644
 +      void api;
 +    }
 +  });
++});
++
++describe("active on-screen thread sliding high-water cap (W2-B)", () => {
++  it("exports SHOWN_THREAD_MAX_ROWS = 600 and leaves threads untouched when not reading bottom or at/under cap", () => {
++    expect(SHOWN_THREAD_MAX_ROWS).toBe(600);
++    const over = bot({ messages: thread(SHOWN_THREAD_MAX_ROWS + 50), hasMore: false });
++    expect(trimShownThreadAtBottom(over, false)).toBe(over);
++
++    const exact = bot({ messages: thread(SHOWN_THREAD_MAX_ROWS), hasMore: false });
++    expect(trimShownThreadAtBottom(exact, true)).toBe(exact);
++  });
++
++  it("releases excess head rows into [HELD_AFTER_LEAVING, SHOWN_THREAD_MAX_ROWS] and marks hasMore=true when reading at bottom", () => {
++    const over = bot({ messages: thread(1_500), hasMore: false, activeLeafId: "m1499" });
++    const trimmed = trimShownThreadAtBottom(over, true);
++    expect(trimmed.messages.length).toBeGreaterThanOrEqual(HELD_AFTER_LEAVING);
++    expect(trimmed.messages.length).toBeLessThanOrEqual(SHOWN_THREAD_MAX_ROWS);
++    expect(ids(trimmed).at(-1)).toBe("m1499");
++    expect(trimmed.hasMore).toBe(true);
++  });
++
++  it("never cuts off activeLeafId or pinnedMessageId when trimming an active thread at bottom", () => {
++    const pinnedEarly = bot({ messages: thread(1_000), pinnedMessageId: "m50", activeLeafId: "m999", hasMore: false });
++    const trimmedPinned = trimShownThreadAtBottom(pinnedEarly, true);
++    expect(ids(trimmedPinned)[0]).toBe("m50");
++    expect(trimmedPinned.messages.some((m) => m.id === "m50")).toBe(true);
++    expect(trimmedPinned.hasMore).toBe(true);
++
++    const leafAtHead = bot({ messages: thread(1_000), activeLeafId: "m0", hasMore: false });
++    expect(trimShownThreadAtBottom(leafAtHead, true)).toBe(leafAtHead);
++
++    const leafMid = bot({ messages: thread(1_000), activeLeafId: "m120", hasMore: false });
++    const trimmedLeaf = trimShownThreadAtBottom(leafMid, true);
++    expect(ids(trimmedLeaf)[0]).toBe("m120");
++    expect(trimmedLeaf.hasMore).toBe(true);
++  });
++
++  it("trims an active on-screen thread on messageAdded only when remembered position confirms atEnd=true", () => {
++    try {
++      const activeBot = bot({
++        messages: thread(SHOWN_THREAD_MAX_ROWS),
++        hasMore: false,
++        activeLeafId: `m${SHOWN_THREAD_MAX_ROWS - 1}`,
++      });
++      const shown = { ...initialState, bots: [activeBot, other], selectedId: activeBot.id, activeView: "chat" as const };
++      const incoming = message(SHOWN_THREAD_MAX_ROWS);
++
++      // Scrolled up reading history -> must NOT trim.
++      rememberTranscriptPosition(`${activeBot.id}:${activeBot.threadId}`, { atEnd: false, rowId: "m100", offsetWithinRow: 0 });
++      const whileReadingUp = reducer(shown, { type: "messageAdded", threadId: activeBot.threadId, message: incoming });
++      expect(whileReadingUp.bots[0]!.messages).toHaveLength(SHOWN_THREAD_MAX_ROWS + 1);
++
++      // Confirmed at bottom -> trims head safely and sets hasMore=true.
++      rememberTranscriptPosition(`${activeBot.id}:${activeBot.threadId}`, { atEnd: true });
++      const whileAtBottom = reducer(shown, { type: "messageAdded", threadId: activeBot.threadId, message: incoming });
++      expect(whileAtBottom.bots[0]!.messages.length).toBeGreaterThanOrEqual(HELD_AFTER_LEAVING);
++      expect(whileAtBottom.bots[0]!.messages.length).toBeLessThanOrEqual(SHOWN_THREAD_MAX_ROWS);
++      expect(whileAtBottom.bots[0]!.messages.at(-1)?.id).toBe(`m${SHOWN_THREAD_MAX_ROWS}`);
++      expect(whileAtBottom.bots[0]!.hasMore).toBe(true);
++
++      // Same for an active room thread at bottom.
++      const activeRoom = {
++        id: "room-1",
++        threadId: "room-thread",
++        messages: thread(SHOWN_THREAD_MAX_ROWS),
++        hasMore: false,
++      } as never as Group;
++      rememberTranscriptPosition(`${activeRoom.id}:${activeRoom.threadId}`, { atEnd: true });
++      const shownRoom = { ...initialState, groups: [activeRoom], bots: [other], selectedId: activeRoom.id, activeView: "chat" as const };
++      const roomAfter = reducer(shownRoom, { type: "messageAdded", threadId: activeRoom.threadId, message: incoming });
++      expect(roomAfter.groups[0]!.messages.length).toBeGreaterThanOrEqual(HELD_AFTER_LEAVING);
++      expect(roomAfter.groups[0]!.messages.length).toBeLessThanOrEqual(SHOWN_THREAD_MAX_ROWS);
++      expect(roomAfter.groups[0]!.hasMore).toBe(true);
++    } finally {
++      forgetTranscriptPositions();
++    }
++  });
  });
 diff --git a/src/state/message-history.ts b/src/state/message-history.ts
-index fffb356..12771bb 100644
+index fffb356..b54080e 100644
 --- a/src/state/message-history.ts
 +++ b/src/state/message-history.ts
 @@ -6,13 +6,35 @@ import { visibleMessages } from "./snapshot-navigation";
@@ -11835,7 +13696,7 @@ index fffb356..12771bb 100644
    if ((state.transcriptGeneration[action.threadId] ?? 0) !== action.generation) return { ...state, loadingOlder };
    const prepend = <T extends HeldOwner>(owner: T): T => {
      // A page asked for before rows that have since been let go would leave a gap: the reader pages again instead.
-@@ -27,9 +49,21 @@ export function reduceOlderMessages(state: AppState, action: OlderMessages): App
+@@ -27,14 +49,29 @@ export function reduceOlderMessages(state: AppState, action: OlderMessages): App
    };
    const bots = state.bots.map((bot) => (bot.threadId === action.threadId ? prepend(bot) : bot));
    const groups = state.groups.map((group) => (group.threadId === action.threadId ? prepend(group) : group));
@@ -11858,7 +13719,39 @@ index fffb356..12771bb 100644
  }
  
  /** Rows a conversation keeps once the reader has left it, and the most it keeps to put a reader's place back. */
-@@ -55,10 +89,15 @@ export function trimmedHeld<T extends HeldOwner>(owner: T, keepFromId?: string):
+ export const HELD_AFTER_LEAVING = MESSAGE_PAGE_SIZE;
+ export const HELD_FOR_PLACE = 3 * MESSAGE_PAGE_SIZE;
++/** High-water mark for an active on-screen thread while the reader is at the bottom. */
++export const SHOWN_THREAD_MAX_ROWS = 600;
++const SHOWN_THREAD_KEEP_ROWS = Math.max(HELD_AFTER_LEAVING, SHOWN_THREAD_MAX_ROWS - HELD_AFTER_LEAVING);
+ 
+ /** The newest rows of `owner`, from `keepFromId` when that is close enough to the end, never cutting off its pinned
+  * message or the leaf of the branch it shows. */
+@@ -51,14 +88,39 @@ export function trimmedHeld<T extends HeldOwner>(owner: T, keepFromId?: string):
+   return from > 0 ? { ...owner, messages: owner.messages.slice(from), hasMore: true } : owner;
+ }
+ 
++/**
++ * Slides the head of an active on-screen thread once it exceeds `SHOWN_THREAD_MAX_ROWS` while the reader is at the
++ * bottom, freeing old head rows down to `SHOWN_THREAD_KEEP_ROWS` (`HELD_AFTER_LEAVING`..`SHOWN_THREAD_MAX_ROWS`) and
++ * marking `hasMore: true`. Never trims when not reading at the bottom, and never cuts off `activeLeafId` or
++ * `pinnedMessageId`.
++ */
++export function trimShownThreadAtBottom<
++  T extends Pick<HeldOwner, "messages" | "hasMore" | "activeLeafId" | "pinnedMessageId">,
++>(owner: T, readingBottom: boolean): T {
++  const total = owner.messages.length;
++  if (!readingBottom || total <= SHOWN_THREAD_MAX_ROWS) return owner;
++  let from = total - SHOWN_THREAD_KEEP_ROWS;
++  for (const id of [owner.activeLeafId, owner.pinnedMessageId]) {
++    if (!id) continue;
++    const at = owner.messages.findIndex((message) => message.id === id);
++    if (at >= 0 && at < from) from = at;
++  }
++  return from > 0 ? { ...owner, messages: owner.messages.slice(from), hasMore: true } : owner;
++}
++
+ /** The selected room or bot, or the first bot when the selection names neither: what the chat and its panels show. */
  export const selectedOwner = (state: Pick<AppState, "bots" | "groups" | "selectedId">) =>
    state.groups.find((group) => group.id === state.selectedId) ?? state.bots.find((bot) => bot.id === state.selectedId) ?? state.bots[0];
  
@@ -11878,7 +13771,43 @@ index fffb356..12771bb 100644
  
  export function reduceTrimHeldMessages(state: AppState, { threadId, keepFromId }: TrimHeldMessages): AppState {
    if (shownThread(state, threadId)) return state;
-@@ -110,26 +149,49 @@ export function olderThanHeld(state: AppState, action: Action): boolean {
+@@ -77,13 +139,31 @@ export function reduceTrimHeldMessages(state: AppState, { threadId, keepFromId }
+ /** The most rows a conversation nobody has on screen gathers from live frames before it is trimmed again. */
+ export const HELD_IN_BACKGROUND = HELD_FOR_PLACE + HELD_AFTER_LEAVING;
+ 
+-/** After a row lands in a conversation nobody has on screen: past `HELD_IN_BACKGROUND` rows it is trimmed as when the
+- * reader left it, keeping the row the reader was at; when its pinned message or branch lies further back than that
+- * keeps, it holds what a fresh snapshot would, its newest page. */
++/** After a row lands in a conversation:
++ * - For an active on-screen thread whose reader is confirmed at the bottom (`place?.atEnd === true`), enforce the
++ *   sliding high-water cap (`SHOWN_THREAD_MAX_ROWS`) via `trimShownThreadAtBottom`.
++ * - For a background thread nobody has on screen, past `HELD_IN_BACKGROUND` rows trim as when the reader left it,
++ *   keeping the row the reader was at (or falling back to the newest page when a pin/branch lies further back). */
+ export function capHeldInBackground(state: AppState, action: Action): AppState {
+   if (action.type !== "messageAdded") return state;
+   const owner = [...state.bots, ...state.groups].find((candidate) => candidate.threadId === action.threadId);
+-  if (!owner || owner.messages.length <= HELD_IN_BACKGROUND || shownThread(state, action.threadId)) return state;
++  if (!owner) return state;
++  if (shownThread(state, action.threadId)) {
++    if (owner.messages.length <= SHOWN_THREAD_MAX_ROWS) return state;
++    const place = readTranscriptPosition(`${owner.id}:${owner.threadId}`);
++    if (place?.atEnd !== true) return state;
++    let changed = false;
++    const trimShown = <T extends HeldOwner>(candidate: T): T => {
++      if (candidate.threadId !== action.threadId) return candidate;
++      const next = trimShownThreadAtBottom(candidate, true);
++      changed ||= next !== candidate;
++      return next;
++    };
++    const bots = state.bots.map(trimShown);
++    const groups = state.groups.map(trimShown);
++    return changed ? { ...state, bots, groups } : state;
++  }
++  if (owner.messages.length <= HELD_IN_BACKGROUND) return state;
+   const place = readTranscriptPosition(`${owner.id}:${owner.threadId}`);
+   const trimmed = reduceTrimHeldMessages(state, { type: "trimHeldMessages", threadId: action.threadId, keepFromId: place?.atEnd ? undefined : place?.rowId });
+   const page = <T extends HeldOwner>(held: T): T => held.threadId === action.threadId && held.messages.length > HELD_IN_BACKGROUND
+@@ -110,26 +190,49 @@ export function olderThanHeld(state: AppState, action: Action): boolean {
  
  export function loadOlderPage(action: LoadOlderMessages, current: AppState, inFlight: Set<string>,
    dispatch: (action: Action) => void, showError: (error: unknown) => void): void {

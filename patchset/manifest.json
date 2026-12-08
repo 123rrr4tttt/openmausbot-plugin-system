@@ -6,7 +6,7 @@
   "maintainedBy": "拓维 (OpenMausBot 拓展开发专员 · 后勤部门)",
   "ledger": "../PATCHSET_LEDGER.md",
   "intentsRegistry": "patch-intents.json",
-  "updatedAt": "2026-12-07T09:00:06.333Z",
+  "updatedAt": "2026-12-08T10:50:43.000Z",
   "desktopActiveCdhash": "fa07c35e7ff4a7b57b3df5225360e3e97508568e",
   "releasePromotion": {
     "sopDoc": "docs/RELEASE_PROMOTION_SOP.md",
@@ -144,10 +144,10 @@
         "patches/0001-ui-theme-typography-and-katex.patch"
       ],
       "sha256": {
-        "patches/0001-ui-theme-typography-and-katex.patch": "909c6bbd0f87f54c2726f124b3d5a1eea482c86cd40dafbc3b31226abac398aa"
+        "patches/0001-ui-theme-typography-and-katex.patch": "d22c81fa25584736d62587419b52c9febdfd7ecd99f7900259bc9945e2a964c6"
       },
       "fileCount": 13,
-      "bytes": 145253,
+      "bytes": 145463,
       "coversLinearPatches": [
         "PATCH-001",
         "PATCH-032",
@@ -157,7 +157,8 @@
         "PATCH-054",
         "PATCH-055",
         "PATCH-057",
-        "PATCH-059"
+        "PATCH-059",
+        "PATCH-062"
       ],
       "dependsOn": []
     },
@@ -217,10 +218,10 @@
         "patches/0003-split-tabs-and-navigation.patch"
       ],
       "sha256": {
-        "patches/0003-split-tabs-and-navigation.patch": "0c40a26b75789dbd2b26804e24b1c286c1de2dd4aded1e649b2bc4d7cd6b7133"
+        "patches/0003-split-tabs-and-navigation.patch": "dda39bb17026bb05140c0ffa32d0ae57b96c4df7c63d1a496fcb73bacbf9e516"
       },
       "fileCount": 78,
-      "bytes": 521082,
+      "bytes": 523108,
       "coversLinearPatches": [
         "PATCH-011",
         "PATCH-013",
@@ -238,7 +239,8 @@
         "PATCH-053",
         "PATCH-054",
         "PATCH-055",
-        "PATCH-059"
+        "PATCH-059",
+        "PATCH-062"
       ],
       "dependsOn": [
         "TOPIC-02"
@@ -257,10 +259,10 @@
         "patches/0004-conversation-kernel-and-quotient-viewport.patch"
       ],
       "sha256": {
-        "patches/0004-conversation-kernel-and-quotient-viewport.patch": "1cadd07afb457cb8dda9f4dc7f1165d9c86705633422b95503b8cf12cbb40f87"
+        "patches/0004-conversation-kernel-and-quotient-viewport.patch": "79f43d5e9b19630acadd252a7740bff34a2cdb79467dd355f3f44397c9b20067"
       },
-      "fileCount": 102,
-      "bytes": 740449,
+      "fileCount": 111,
+      "bytes": 828976,
       "coversLinearPatches": [
         "PATCH-009",
         "PATCH-012",
@@ -281,7 +283,8 @@
         "PATCH-054",
         "PATCH-055",
         "PATCH-056",
-        "PATCH-059"
+        "PATCH-059",
+        "PATCH-062"
       ],
       "dependsOn": [
         "TOPIC-03"
@@ -509,8 +512,8 @@
       ]
     }
   ],
-  "patchLevel": 61,
+  "patchLevel": 62,
   "patchsetLayout": "orthogonal-topics-v1",
   "linearArchiveDir": "archive/linear-0001-0044",
-  "verifiedTreeSha": "05314eb50e6962a67921947c7fd509bc1779c00a"
+  "verifiedTreeSha": "d5e3e444ead0bd05db80b499d949bcda6958aef7"
 }

@@ -1132,3 +1132,13 @@
   7. **T7（Koda · 持久化异步合并与 SQLite 只读 Worker）**：放开 `groups.json` `"later"` 合并窗口与浅层快照替代全量 `structuredClone`；移除 `writeFollowups()` 动态 `PRAGMA synchronous = FULL` 锁表抖动，新增 `message-read-worker.ts` 异步只读查询通道。
   8. **T8（Koda · Electron 冷启动并行化与异步验签）**：`desktop-server-entry.mjs` 35+ 脚本 `Promise.all` 并发异步 Fail-Closed 验签；`updater.mjs` 移除同步 `execFileSync("codesign")` 改为异步缓存并保留 `PATCH-044` 守卫；`main.mjs` 并发化缓存清理、凭据加固与云/组织入口恢复。
 - **备份与文档**：修改前 `060` 补丁集完整备份留存于 `patch-061-backup-060/`；系统性调查与重构方案见 [openmausbot-systematic-refactor-plan.md](file:///Users/wangyiliang/.openmausbot/task-workspaces/536d3607-1320-48ee-8b94-92bd0b69a61b/b4e16215-57b3-46a2-b750-661ee6b24f56/openmausbot-systematic-refactor-plan.md)。
+
+### PATCH-062（2026-12-08 · `v0.1.181-hotupdate-062` · Wave 2：长上下文压缩边界屏障、服务端按需瘦身、活跃线程高水位裁剪、商空间增量缓存与视口防移位修复）
+- **归属正交专题**：`TOPIC-01`（`src/styles.css` 根视口 `overflow: clip` 防移位）、`TOPIC-03`（`src/App.tsx` 外层 `overflow-hidden` 与根滚动归零守卫）、`TOPIC-04`（W2-A..D 长上下文服务端瘦身、压缩屏障、高水位裁剪、商空间增量缓存与有界交接/导出）。12 份正交专题共 404 个文件严格零交集，纯净 `4556df2` 重放树哈希 `d5e3e444ead0bd05db80b499d949bcda6958aef7` 逐字节一致。
+- **4 路并行改造 + 视口修复 + 合契独立门禁（PASS）**：
+  1. **W2-A（Koda · 服务端消息页瘦身与 `/tool` 完整详情）**：`server/host/message-pages.ts` 收紧 `TOOL_OUTPUT_PREVIEW = 600`、新增 `TOOL_INPUT_PREVIEW = 512` 与 `TOOL_COMM_OUTPUT_PREVIEW = 2_000` 并标记 `clipped: true`，保留 `relay` 完整语义，消除 `limit=undefined` 无界裸吐；`server/routes/threads.ts` 的 `GET /api/threads/:threadId/messages/:messageId/tool` 返回 `{ output, input }` 保持向后兼容。实机 `messages.db` Top 4 超长线程最新 200 行单页负载较旧版压降 **21.7%–43.2%**（较原始压降 **42.3%–67.6%**）。
+  2. **W2-B（枢接 · 压缩屏障、打开态高水位裁剪与商空间尾部增量缓存）**：`src/hooks/use-transcript-viewport.ts` 触达 `isCompaction` 停止自动 `loadOlderMessages` 并提供 `loadBeforeCompaction()`（切线程自动重置）；`src/state/message-history.ts` 新增 `SHOWN_THREAD_MAX_ROWS = 600` 底部滞回裁剪至 400（保护 `activeLeafId`/`pinnedMessageId` 与视口零跳动）；`src/lib/transcript-quotient.ts` 引入首消息引用 `WeakMap` 尾部增量缓存（与全量等价）。
+  3. **W2-C（绘境 · 按需工具详情与压缩前显式按钮）**：`src/components/ToolActivity.tsx` 仅在展开 `clipped` 步骤时请求完整 `{ output, input }`；`ChatView.tsx` 与 `GroupView.tsx` 在 `stoppedAtCompaction` 时渲染 `data-testid="load-before-compaction"` 按钮。
+  4. **W2-D（绘境 · 淘汰无界 `loadFullThread()`）**：`src/components/HandoffExchange.tsx` 改为尾部有界加载（120）+ 按需前置翻页；`src/lib/conversation-transcript.ts` 导出上限 5 页（1000 条）并在顶部标注截断提示。
+  5. **前端整页上移修复（拓维）**：`src/styles.css` 锁定 `html, body, #root` 为 `overflow: hidden; overflow: clip; overscroll-behavior: none;`，`src/App.tsx` 外层容器锁定 `overflow-hidden` 并绑定根视口 `scroll` 归零守卫，杜绝 `scrollIntoView()`/`focus()` 引发整页上移与底部空白。
+- **备份**：修改前 `061` 补丁集完整备份留存于 `patch-062-backup-061/`。

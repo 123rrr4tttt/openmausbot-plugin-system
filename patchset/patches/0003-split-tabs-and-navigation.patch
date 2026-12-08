@@ -558,7 +558,7 @@ index 0000000..5ed8fe2
 +  process.exit(1);
 +}
 diff --git a/src/App.tsx b/src/App.tsx
-index bd8a45f..146fb9d 100644
+index bd8a45f..9ca3274 100644
 --- a/src/App.tsx
 +++ b/src/App.tsx
 @@ -1,6 +1,18 @@
@@ -942,7 +942,25 @@ index bd8a45f..146fb9d 100644
    const openCalendarRoom = useCallback((id: string) => {
      dispatch({ type: "select", id });
    }, [dispatch]);
-@@ -385,6 +541,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+@@ -380,11 +536,25 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+     });
+   }, [dispatch]);
+ 
++  useEffect(() => {
++    const resetRootScroll = () => {
++      if (window.scrollX !== 0 || window.scrollY !== 0) window.scrollTo(0, 0);
++      if (document.documentElement.scrollTop !== 0) document.documentElement.scrollTop = 0;
++      if (document.documentElement.scrollLeft !== 0) document.documentElement.scrollLeft = 0;
++      if (document.body.scrollTop !== 0) document.body.scrollTop = 0;
++      if (document.body.scrollLeft !== 0) document.body.scrollLeft = 0;
++    };
++    resetRootScroll();
++    window.addEventListener("scroll", resetRootScroll, { passive: true });
++    return () => window.removeEventListener("scroll", resetRootScroll);
++  }, []);
++
+   const framed = windowFramed(capabilities);
+   // The sidebar is on screen, so its update button is too. In Simple that button is the one; the top bar leaves its own out.
    const sidebarShown = !calendarFocus && (sidebarInline || drawerOpen);
    const strips = <>
      <UpdateBanner sidebarIndicator={framed || sidebarShown} />
@@ -950,15 +968,32 @@ index bd8a45f..146fb9d 100644
      <CloudAsleepStrip />
      <LiveConnectionStrip connected={state.connected} hydrated={state.hydrated === true} />
      <CloudSendStrip cloudHome={state.config?.cloudHome === true} />
-@@ -394,6 +551,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+@@ -393,12 +563,13 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+     <CliLoginCard />
    </>;
    return (
-     <div data-look="app" className={cn("flex h-full flex-col", framed && "bg-frame")} onClickCapture={drawerOpen ? noteDrawerAction : undefined} onKeyDownCapture={drawerOpen ? noteDrawerAction : undefined}>
+-    <div data-look="app" className={cn("flex h-full flex-col", framed && "bg-frame")} onClickCapture={drawerOpen ? noteDrawerAction : undefined} onKeyDownCapture={drawerOpen ? noteDrawerAction : undefined}>
++    <div data-look="app" className={cn("flex h-full flex-col overflow-hidden", framed && "bg-frame")} onClickCapture={drawerOpen ? noteDrawerAction : undefined} onKeyDownCapture={drawerOpen ? noteDrawerAction : undefined}>
 +      <AiSwitchKeeperHost />
        <WindowFrameBar notifications={notificationTray} sidebarUpdate={!advanced && sidebarShown} />
        <BotLimitPopup />
        <ConversationShareDialogs />
-@@ -465,7 +623,14 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+       {!framed && strips}
+-      <div className="relative flex min-h-0 flex-1 overflow-x-clip">
++      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+       {!calendarFocus && <button
+         type="button"
+         ref={menuButtonRef}
+@@ -425,7 +596,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+       <div data-window-card={framed ? "" : undefined}
+         data-look={framed ? "window" : undefined} className={framed ? "relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-t-[12px] rounded-bl-[12px] bg-app" : "contents"}>
+       {framed && strips}
+-      <div className={framed ? "relative flex min-h-0 flex-1 overflow-x-clip" : "contents"}>
++      <div className={framed ? "relative flex min-h-0 flex-1 overflow-hidden" : "contents"}>
+       {!calendarFocus && <Sidebar
+         collapseToIcons={collapseSidebar}
+         besidePanel={sidebarBesidePanel}
+@@ -465,7 +636,14 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
          <CloudEngineSignIn />
        ) : chiefStep ? (
          <EmptyChatShell />
@@ -974,7 +1009,7 @@ index bd8a45f..146fb9d 100644
          <RoomFeedView key={group.id} group={group} />
        ) : group ? (
          <GroupView key={group.id} group={group} />
-@@ -487,30 +652,38 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+@@ -487,30 +665,38 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
          </main>
        )}
        {/* Sibling panels need distinct keys: two keyed `bot.id` collide in React's keyed reconciliation. */}
