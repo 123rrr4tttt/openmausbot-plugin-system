@@ -6,7 +6,7 @@
   "maintainedBy": "拓维 (OpenMausBot 拓展开发专员 · 后勤部门)",
   "ledger": "../PATCHSET_LEDGER.md",
   "intentsRegistry": "patch-intents.json",
-  "updatedAt": "2026-12-08T10:50:43.000Z",
+  "updatedAt": "2026-12-09T10:15:22.339498+00:00",
   "desktopActiveCdhash": "fa07c35e7ff4a7b57b3df5225360e3e97508568e",
   "releasePromotion": {
     "sopDoc": "docs/RELEASE_PROMOTION_SOP.md",
@@ -15,8 +15,8 @@
     "hotUpdateBuilderScript": "scripts/build-local-update.sh",
     "hotUpdateApplierScript": "scripts/apply-local-update.py",
     "latestHotUpdate": {
-      "releaseId": "v0.1.181-hotupdate-060",
-      "patchLevel": 60,
+      "releaseId": "v0.1.181-hotupdate-063",
+      "patchLevel": 63,
       "patches": [
         "TOPIC-01",
         "TOPIC-02",
@@ -31,15 +31,16 @@
         "TOPIC-11",
         "TOPIC-12"
       ],
-      "uiIndexSha256": "7ea8021c463b0e7273d3fd2b7953e43e2ec85c5069bfb5011119e1d518553ad9",
-      "serverEntrySha256": "ded2890b1eba7aec7dc16bdd7e04066455a4cd0b31cd8146100c6c52646d7a18",
-      "builtAt": "2026-12-07T06:38:30.068Z",
-      "dir": "updates/v0.1.181-hotupdate-060",
+      "uiIndexSha256": "f638455357bcee0a549c315ff3d13c69633ff0da546969571453b32af3f4e13c",
+      "serverEntrySha256": "ba6c7b085257fb925ddeefd39ccf95016c51bf5cf9da1edf4c12f9aacca1b85e",
+      "builtAt": "2026-12-09T10:19:27.083Z",
+      "dir": "updates/v0.1.181-hotupdate-063",
       "serverFileCount": 35,
-      "installCommand": "updates/v0.1.181-hotupdate-060/安装热更新.command",
-      "drainReloadCommand": "updates/v0.1.181-hotupdate-060/安全排空并重载热更新.command",
-      "rollbackCommand": "updates/v0.1.181-hotupdate-060/回退上一更新.command",
-      "clearCommand": "updates/v0.1.181-hotupdate-060/清除热更新回内置版.command"
+      "installCommand": "updates/v0.1.181-hotupdate-063/安装热更新.command",
+      "drainReloadCommand": "updates/v0.1.181-hotupdate-063/安全排空并重载热更新.command",
+      "rollbackCommand": "updates/v0.1.181-hotupdate-063/回退上一更新.command",
+      "clearCommand": "updates/v0.1.181-hotupdate-063/清除热更新回内置版.command",
+      "sourceCommit": "6489ba5"
     },
     "latestCandidate": {
       "releaseId": "v0.1.181-patchset-001-032",
@@ -118,8 +119,8 @@
     "seeder": "../openmausbot-sandbox/填充测试数据.command",
     "resetter": "../openmausbot-sandbox/重置隔离测试数据.command",
     "readme": "../openmausbot-sandbox/README.md",
-    "sandboxCommit": "c6f7ef2",
-    "patchLevel": 46
+    "sandboxCommit": "6489ba5",
+    "patchLevel": 63
   },
   "desktopBackup": {
     "officialVersion": "0.1.181",
@@ -139,7 +140,7 @@
       "status": "applied",
       "installedOnDesktop": false,
       "baseCommit": "4556df2",
-      "sandboxCommit": "c6f7ef2",
+      "sandboxCommit": "6489ba5",
       "files": [
         "patches/0001-ui-theme-typography-and-katex.patch"
       ],
@@ -170,7 +171,7 @@
       "status": "applied",
       "installedOnDesktop": false,
       "baseCommit": "4556df2",
-      "sandboxCommit": "c6f7ef2",
+      "sandboxCommit": "6489ba5",
       "files": [
         "patches/0002-workspace-explorer-and-file-panes.patch"
       ],
@@ -213,15 +214,15 @@
       "status": "applied",
       "installedOnDesktop": false,
       "baseCommit": "4556df2",
-      "sandboxCommit": "c6f7ef2",
+      "sandboxCommit": "6489ba5",
       "files": [
         "patches/0003-split-tabs-and-navigation.patch"
       ],
       "sha256": {
-        "patches/0003-split-tabs-and-navigation.patch": "dda39bb17026bb05140c0ffa32d0ae57b96c4df7c63d1a496fcb73bacbf9e516"
+        "patches/0003-split-tabs-and-navigation.patch": "0e469ccdab1e1f0159b043917be8cd3aa3db90b6d75cf09c5e8dd15c74d69eb3"
       },
-      "fileCount": 78,
-      "bytes": 523108,
+      "fileCount": 83,
+      "bytes": 541830,
       "coversLinearPatches": [
         "PATCH-011",
         "PATCH-013",
@@ -240,7 +241,8 @@
         "PATCH-054",
         "PATCH-055",
         "PATCH-059",
-        "PATCH-062"
+        "PATCH-062",
+        "PATCH-063"
       ],
       "dependsOn": [
         "TOPIC-02"
@@ -254,7 +256,7 @@
       "status": "applied",
       "installedOnDesktop": false,
       "baseCommit": "4556df2",
-      "sandboxCommit": "c6f7ef2",
+      "sandboxCommit": "6489ba5",
       "files": [
         "patches/0004-conversation-kernel-and-quotient-viewport.patch"
       ],
@@ -298,7 +300,7 @@
       "status": "applied",
       "installedOnDesktop": false,
       "baseCommit": "4556df2",
-      "sandboxCommit": "c6f7ef2",
+      "sandboxCommit": "6489ba5",
       "files": [
         "patches/0005-agent-runtime-resilience-and-tool-budget.patch"
       ],
@@ -327,7 +329,7 @@
       "status": "applied",
       "installedOnDesktop": false,
       "baseCommit": "4556df2",
-      "sandboxCommit": "c6f7ef2",
+      "sandboxCommit": "6489ba5",
       "files": [
         "patches/0006-local-hotupdate-drain-and-integrity.patch"
       ],
@@ -353,21 +355,22 @@
       "status": "applied",
       "installedOnDesktop": false,
       "baseCommit": "4556df2",
-      "sandboxCommit": "c6f7ef2",
+      "sandboxCommit": "6489ba5",
       "files": [
         "patches/0007-prompt-prefix-split-and-session-pool.patch"
       ],
       "sha256": {
-        "patches/0007-prompt-prefix-split-and-session-pool.patch": "c51d0a9dac70eab6e99ce0856eba8e5fd0f21220ea11792b2d244ca4c720d8ff"
+        "patches/0007-prompt-prefix-split-and-session-pool.patch": "410f829f0632c05dedd4f7ea8f456681b2fe61c25d602a3132dd802db1ac395c"
       },
-      "fileCount": 43,
-      "bytes": 430237,
+      "fileCount": 54,
+      "bytes": 494560,
       "coversLinearPatches": [
         "PATCH-038",
         "PATCH-042",
         "PATCH-044",
         "PATCH-045",
-        "PATCH-046"
+        "PATCH-046",
+        "PATCH-063"
       ],
       "dependsOn": [
         "TOPIC-06"
@@ -382,7 +385,7 @@
       "status": "applied",
       "installedOnDesktop": false,
       "baseCommit": "4556df2",
-      "sandboxCommit": "c6f7ef2",
+      "sandboxCommit": "6489ba5",
       "files": [
         "patches/0008-shadow-checkpoints-shared-pool.patch"
       ],
@@ -407,7 +410,7 @@
       "status": "applied",
       "installedOnDesktop": false,
       "baseCommit": "4556df2",
-      "sandboxCommit": "c6f7ef2",
+      "sandboxCommit": "6489ba5",
       "files": [
         "patches/0009-context-domain-sheaf-and-scoped-recall.patch"
       ],
@@ -433,19 +436,20 @@
       "status": "applied",
       "installedOnDesktop": false,
       "baseCommit": "4556df2",
-      "sandboxCommit": "c6f7ef2",
+      "sandboxCommit": "6489ba5",
       "files": [
         "patches/0010-memory-hierarchy-and-singleton-governance.patch"
       ],
       "sha256": {
-        "patches/0010-memory-hierarchy-and-singleton-governance.patch": "63788e4336cebc67f0369829da562afcf1d71eba5668d04c37a5a42465f780ef"
+        "patches/0010-memory-hierarchy-and-singleton-governance.patch": "8d11a0ba71b986f8c1fb8bf03fc1f0d09e7a570bc3a39c702a10e670bf7c53cc"
       },
       "fileCount": 10,
-      "bytes": 107207,
+      "bytes": 107727,
       "coversLinearPatches": [
         "PATCH-042",
         "PATCH-043",
-        "PATCH-044"
+        "PATCH-044",
+        "PATCH-063"
       ],
       "dependsOn": [
         "TOPIC-09"
@@ -459,15 +463,15 @@
       "status": "applied",
       "installedOnDesktop": false,
       "baseCommit": "4556df2",
-      "sandboxCommit": "c6f7ef2",
+      "sandboxCommit": "6489ba5",
       "files": [
         "patches/0011-desktop-packaging-and-wiring-integration.patch"
       ],
       "sha256": {
-        "patches/0011-desktop-packaging-and-wiring-integration.patch": "64b3779716dc156390c213c91aa5ab823b8e84f6890a50254f66cb65f3d631e4"
+        "patches/0011-desktop-packaging-and-wiring-integration.patch": "099b178d43865691693660c15b3203d24e834a62056bd3e69483c04c7024d60a"
       },
       "fileCount": 13,
-      "bytes": 176488,
+      "bytes": 178553,
       "coversLinearPatches": [
         "PATCH-001",
         "PATCH-008",
@@ -481,7 +485,8 @@
         "PATCH-046",
         "PATCH-048",
         "PATCH-054",
-        "PATCH-056"
+        "PATCH-056",
+        "PATCH-063"
       ],
       "dependsOn": [
         "TOPIC-10"
@@ -495,7 +500,7 @@
       "status": "applied",
       "installedOnDesktop": false,
       "baseCommit": "4556df2",
-      "sandboxCommit": "c6f7ef2",
+      "sandboxCommit": "6489ba5",
       "files": [
         "patches/0012-realtime-model-cooldown-sync.patch"
       ],

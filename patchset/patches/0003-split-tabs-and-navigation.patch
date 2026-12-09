@@ -558,7 +558,7 @@ index 0000000..5ed8fe2
 +  process.exit(1);
 +}
 diff --git a/src/App.tsx b/src/App.tsx
-index bd8a45f..9ca3274 100644
+index bd8a45f..c18b0d2 100644
 --- a/src/App.tsx
 +++ b/src/App.tsx
 @@ -1,6 +1,18 @@
@@ -973,23 +973,26 @@ index bd8a45f..9ca3274 100644
    </>;
    return (
 -    <div data-look="app" className={cn("flex h-full flex-col", framed && "bg-frame")} onClickCapture={drawerOpen ? noteDrawerAction : undefined} onKeyDownCapture={drawerOpen ? noteDrawerAction : undefined}>
-+    <div data-look="app" className={cn("flex h-full flex-col overflow-hidden", framed && "bg-frame")} onClickCapture={drawerOpen ? noteDrawerAction : undefined} onKeyDownCapture={drawerOpen ? noteDrawerAction : undefined}>
++    <div data-look="app" className={cn("flex h-full flex-col overflow-clip", framed && "bg-frame")} onClickCapture={drawerOpen ? noteDrawerAction : undefined} onKeyDownCapture={drawerOpen ? noteDrawerAction : undefined}>
 +      <AiSwitchKeeperHost />
        <WindowFrameBar notifications={notificationTray} sidebarUpdate={!advanced && sidebarShown} />
        <BotLimitPopup />
        <ConversationShareDialogs />
        {!framed && strips}
 -      <div className="relative flex min-h-0 flex-1 overflow-x-clip">
-+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
++      <div className="relative flex min-h-0 flex-1 overflow-clip">
        {!calendarFocus && <button
          type="button"
          ref={menuButtonRef}
-@@ -425,7 +596,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+@@ -423,9 +594,9 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+           the window's rail: its top corners and its bottom-left corner are round, and it runs to the window's right and
+           bottom edges. */}
        <div data-window-card={framed ? "" : undefined}
-         data-look={framed ? "window" : undefined} className={framed ? "relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-t-[12px] rounded-bl-[12px] bg-app" : "contents"}>
+-        data-look={framed ? "window" : undefined} className={framed ? "relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-t-[12px] rounded-bl-[12px] bg-app" : "contents"}>
++        data-look={framed ? "window" : undefined} className={framed ? "relative flex min-w-0 flex-1 flex-col overflow-clip rounded-t-[12px] rounded-bl-[12px] bg-app" : "contents"}>
        {framed && strips}
 -      <div className={framed ? "relative flex min-h-0 flex-1 overflow-x-clip" : "contents"}>
-+      <div className={framed ? "relative flex min-h-0 flex-1 overflow-hidden" : "contents"}>
++      <div className={framed ? "relative flex min-h-0 flex-1 overflow-clip" : "contents"}>
        {!calendarFocus && <Sidebar
          collapseToIcons={collapseSidebar}
          besidePanel={sidebarBesidePanel}
@@ -1085,6 +1088,133 @@ index d94d1de..dac00ae 100644
    useEffect(() => () => { void bridge?.addCancel().catch(() => {}); }, [bridge]);
    const send = () => {
      if (busy || !bridge) return;
+diff --git a/src/components/App.window-card-clip.test.ts b/src/components/App.window-card-clip.test.ts
+new file mode 100644
+index 0000000..293f768
+--- /dev/null
++++ b/src/components/App.window-card-clip.test.ts
+@@ -0,0 +1,121 @@
++// @vitest-environment happy-dom
++import { readFileSync } from "node:fs";
++import { resolve } from "node:path";
++import { act, createElement, useRef } from "react";
++import { createRoot, type Root } from "react-dom/client";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++
++const focusFixture = vi.hoisted(() => ({
++  focusMessage: null as null | { threadId: string; messageId: string; matchText?: string; nonce: number; consumed: boolean },
++  dispatch: vi.fn(),
++}));
++
++vi.mock("@/state/store-select", () => ({
++  useStoreDispatch: () => focusFixture.dispatch,
++  useStoreSelector: (select: (state: { focusMessage: typeof focusFixture.focusMessage }) => unknown) =>
++    select({ focusMessage: focusFixture.focusMessage }),
++}));
++
++vi.mock("@/state/store", () => ({
++  api: vi.fn(),
++  MESSAGE_PAGE_SIZE: 50,
++}));
++
++import { useFocusMessage } from "@/lib/focus-message";
++
++(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
++
++function FocusHarness({ threadId }: { threadId: string }) {
++  const scrollerRef = useRef<HTMLDivElement>(null);
++  useFocusMessage(threadId, true, scrollerRef);
++  return createElement(
++    "div",
++    { "data-window-card": "", className: "relative flex min-w-0 flex-1 flex-col overflow-clip" },
++    createElement(
++      "div",
++      { ref: scrollerRef, className: "glass-scroller h-full overflow-y-auto" },
++      createElement(
++        "div",
++        { className: "glass-scroller-content relative" },
++        createElement(
++          "div",
++          { "data-mid": "msg-bottom" },
++          createElement("div", { "data-chat-bubble": "" }, "Bottom message"),
++        ),
++      ),
++    ),
++  );
++}
++
++describe("window card non-scrollable clipping & scoped message focus", () => {
++  let root: Root | null = null;
++
++  beforeEach(() => {
++    focusFixture.dispatch.mockClear();
++    focusFixture.focusMessage = null;
++  });
++
++  afterEach(() => {
++    act(() => root?.unmount());
++    root = null;
++    document.body.innerHTML = "";
++    vi.restoreAllMocks();
++  });
++
++  it("uses overflow-clip (never programmatic-scroll overflow-hidden or bare overflow-x-clip) on the app shell and [data-window-card]", () => {
++    const appSource = readFileSync(resolve(import.meta.dirname, "../App.tsx"), "utf8");
++    const rootShell = appSource.match(/<div data-look="app" className=\{cn\("([^"]+)"/)?.[1] ?? "";
++    expect(rootShell.split(/\s+/)).toContain("overflow-clip");
++
++    const windowCard = appSource.match(/data-window-card=\{framed \? "" : undefined\}[\s\S]*?className=\{framed \? "([^"]+)"/)?.[1] ?? "";
++    expect(windowCard.split(/\s+/)).toContain("overflow-clip");
++    expect(windowCard.split(/\s+/)).not.toContain("overflow-hidden");
++
++    expect(appSource).not.toContain('className="relative flex min-h-0 flex-1 overflow-x-clip"');
++    expect(appSource).not.toContain('framed ? "relative flex min-h-0 flex-1 overflow-x-clip"');
++  });
++
++  it("keeps [data-scroll-fade-frame], InboxPanel, SidebarSectionHeader, and RoomFeedView positioned/clipped so .sr-only nodes never leak vertically", () => {
++    const inboxSource = readFileSync(resolve(import.meta.dirname, "./inbox/InboxPanel.tsx"), "utf8");
++    expect(inboxSource).toContain('className="relative flex min-h-0 flex-1 flex-col overflow-clip"');
++    expect(inboxSource).toContain('className="relative min-h-0 flex-1 overflow-y-auto"');
++
++    const sectionSource = readFileSync(resolve(import.meta.dirname, "./SidebarSectionHeader.tsx"), "utf8");
++    expect(sectionSource).toContain("group/section relative flex");
++    expect(sectionSource).toContain("relative flex items-center gap-1 rounded-md");
++
++    const feedSource = readFileSync(resolve(import.meta.dirname, "./room-feed/RoomFeedView.tsx"), "utf8");
++    expect(feedSource).toContain("glass-scroller-content chat-column relative flex");
++  });
++
++  it("scrolls only the enclosing .glass-scroller on focusMessage without invoking Element.scrollIntoView on ancestors", () => {
++    const scrollIntoViewSpy = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
++    const host = document.body.appendChild(document.createElement("div"));
++    root = createRoot(host);
++    act(() => root!.render(createElement(FocusHarness, { threadId: "t-1" })));
++
++    const scroller = host.querySelector<HTMLElement>(".glass-scroller")!;
++    const bubble = host.querySelector<HTMLElement>("[data-chat-bubble]")!;
++    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 600 });
++    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 1400 });
++    scroller.scrollTop = 200;
++    const scrollToSpy = vi.fn(({ top }: { top?: number }) => {
++      if (typeof top === "number") scroller.scrollTop = top;
++    });
++    scroller.scrollTo = scrollToSpy as unknown as typeof scroller.scrollTo;
++    vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue({
++      x: 0, y: 28, left: 0, right: 800, top: 28, bottom: 628, width: 800, height: 600, toJSON: () => ({}),
++    });
++    vi.spyOn(bubble, "getBoundingClientRect").mockReturnValue({
++      x: 20, y: 540, left: 20, right: 780, top: 540, bottom: 600, width: 760, height: 60, toJSON: () => ({}),
++    });
++
++    focusFixture.focusMessage = { threadId: "t-1", messageId: "msg-bottom", nonce: 1, consumed: false };
++    act(() => root!.render(createElement(FocusHarness, { threadId: "t-1" })));
++
++    expect(scrollIntoViewSpy).not.toHaveBeenCalled();
++    expect(scrollToSpy).toHaveBeenCalledOnce();
++    expect(scroller.scrollTop).toBe(442);
++    expect(focusFixture.dispatch).toHaveBeenCalledWith({ type: "focusMessageConsumed", nonce: 1 });
++  });
++});
 diff --git a/src/components/AppGrantPrompt.tsx b/src/components/AppGrantPrompt.tsx
 index 5f37536..4d6859a 100644
 --- a/src/components/AppGrantPrompt.tsx
@@ -1636,8 +1766,39 @@ index 8e25883..88a07c0 100644
            <button type="button" aria-label={fork ? t("chat.closeForkPanel") : t("room.thread.close")} title={fork ? t("chat.closeForkPanel") : t("room.thread.close")}
              className="ui-icon-button shrink-0" onClick={close}><X size={16} aria-hidden="true" /></button>
          </header>
+diff --git a/src/components/GlassScrollFrame.test.ts b/src/components/GlassScrollFrame.test.ts
+index f523445..ae29a19 100644
+--- a/src/components/GlassScrollFrame.test.ts
++++ b/src/components/GlassScrollFrame.test.ts
+@@ -121,6 +121,9 @@ describe("the scroll fade", () => {
+     expect(band("top").match(/scroll-fade=(\w+)/g)).toEqual(["scroll-fade=start", "scroll-fade=both"]);
+     expect(band("bottom")).toContain("bottom-0 [mask-image:linear-gradient(to_top,black,transparent)]");
+     expect(band("bottom").match(/scroll-fade=(\w+)/g)).toEqual(["scroll-fade=end", "scroll-fade=both"]);
++    // Positioned containing block inside the fade scroller keeps .sr-only / absolute row children from escaping past the footer.
++    expect(html).toMatch(/data-scroll-fade-frame="" class="[^"]*\brelative\b[^"]*\boverflow-clip\b/);
++    expect(html).toContain('<div class="relative h-full overflow-y-auto"><div class="relative">rows</div></div>');
+   });
+ 
+   it("keeps the floating glass bars when the frame does not fade", () => {
+diff --git a/src/components/GlassScrollFrame.tsx b/src/components/GlassScrollFrame.tsx
+index 12c3a65..d84dc86 100644
+--- a/src/components/GlassScrollFrame.tsx
++++ b/src/components/GlassScrollFrame.tsx
+@@ -116,9 +116,9 @@ export function GlassScroller({ className, children, ...rest }: HTMLAttributes<H
+     );
+   }
+   return (
+-    <div ref={frame} data-scroll-fade-frame="" className="group/fade relative min-h-0 flex-1">
+-      <div ref={list} className={cn("h-full overflow-y-auto", className)} {...rest}>
+-        <div>{children}</div>
++    <div ref={frame} data-scroll-fade-frame="" className="group/fade relative min-h-0 flex-1 overflow-clip">
++      <div ref={list} className={cn("relative h-full overflow-y-auto", className)} {...rest}>
++        <div className="relative">{children}</div>
+       </div>
+       <div aria-hidden="true" data-scroll-fade-edge="top"
+         className={cn(FADE_BAND, "top-0 [mask-image:linear-gradient(to_bottom,black,transparent)] group-data-[scroll-fade=start]/fade:opacity-100 group-data-[scroll-fade=both]/fade:opacity-100")} />
 diff --git a/src/components/HeaderThreadTabs.dom.test.ts b/src/components/HeaderThreadTabs.dom.test.ts
-index 5dc8d5d..ed5684e 100644
+index 5dc8d5d..d32688e 100644
 --- a/src/components/HeaderThreadTabs.dom.test.ts
 +++ b/src/components/HeaderThreadTabs.dom.test.ts
 @@ -7,43 +7,146 @@ import { newChatThreadId } from "@/state/new-chat";
@@ -1822,7 +1983,7 @@ index 5dc8d5d..ed5684e 100644
      expect(sent()).toEqual([{ type: "toggleSettings", open: true }]);
    });
  
-@@ -110,4 +213,104 @@ describe("thread tab strip", () => {
+@@ -110,4 +213,137 @@ describe("thread tab strip", () => {
      act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
      expect(sent()).toEqual([{ type: "renameTask", botId: "kiwi", threadId: "notes", title: "Call with Dana" }]);
    });
@@ -1926,9 +2087,42 @@ index 5dc8d5d..ed5684e 100644
 +    act(() => document.querySelector<HTMLButtonElement>('[data-tab-menu-action="split-left"]')!.click());
 +    expect(sent().at(-1)).toEqual({ type: "switchTask", botId: "otto", threadId: "proof" });
 +  });
++
++  it("scrolls only the horizontal tab strip without invoking Element.scrollIntoView on vertical ancestors", () => {
++    const scrollIntoViewSpy = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
++    try {
++      const k = kiwi(FIVE, "main");
++      store.state = { bots: [k], newChat: null, settingsOpen: false, computerOpen: false, inspectorOpen: false, forkPanel: null };
++      render(k);
++
++      const strip = document.querySelector<HTMLElement>('[role="tablist"]')!;
++      const scrollToSpy = vi.fn(({ left }: { left?: number }) => {
++        if (typeof left === "number") strip.scrollLeft = left;
++      });
++      strip.scrollTo = scrollToSpy as unknown as typeof strip.scrollTo;
++      Object.defineProperty(strip, "clientWidth", { configurable: true, value: 200 });
++      Object.defineProperty(strip, "scrollWidth", { configurable: true, value: 600 });
++      vi.spyOn(strip, "getBoundingClientRect").mockReturnValue({
++        x: 100, y: 28, left: 100, right: 300, top: 28, bottom: 64, width: 200, height: 36, toJSON: () => ({}),
++      });
++      const targetTab = tab("Berlin trip");
++      vi.spyOn(targetTab, "getBoundingClientRect").mockReturnValue({
++        x: 340, y: 28, left: 340, right: 450, top: 28, bottom: 64, width: 110, height: 36, toJSON: () => ({}),
++      });
++
++      scrollIntoViewSpy.mockClear();
++      render(kiwi(FIVE, "trip"));
++
++      expect(scrollIntoViewSpy).not.toHaveBeenCalled();
++      expect(scrollToSpy).toHaveBeenCalledOnce();
++      expect(strip.scrollLeft).toBe(150);
++    } finally {
++      scrollIntoViewSpy.mockRestore();
++    }
++  });
  });
 diff --git a/src/components/HeaderThreadTabs.tsx b/src/components/HeaderThreadTabs.tsx
-index 8e27fa1..fc88747 100644
+index 8e27fa1..cf6db78 100644
 --- a/src/components/HeaderThreadTabs.tsx
 +++ b/src/components/HeaderThreadTabs.tsx
 @@ -1,40 +1,137 @@
@@ -2087,7 +2281,7 @@ index 8e27fa1..fc88747 100644
  }
  
  /** The mask that fades a sideways-scrolling row's edges where more of it is hidden, none when it all fits. */
-@@ -48,158 +145,1003 @@ export function edgeFade(element: HTMLElement, fade = FADE): string | undefined
+@@ -48,158 +145,1019 @@ export function edgeFade(element: HTMLElement, fade = FADE): string | undefined
    return `linear-gradient(to right, ${left}, ${right})`;
  }
  
@@ -2278,14 +2472,31 @@ index 8e27fa1..fc88747 100644
      return () => observer.disconnect();
 -  }, [measure]);
 +  }, [scheduleMeasure]);
-   useEffect(() => {
--    const element = scroller.current?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(active)}"]`);
-+    const element = scroller.current?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(selectedTabKey)}"]`);
-     element?.scrollIntoView?.({ block: "nearest", inline: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
--  }, [active]);
++  useEffect(() => {
++    const strip = scroller.current;
++    const element = strip?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(selectedTabKey)}"]`);
++    if (!strip || !element) return;
++    const stripRect = strip.getBoundingClientRect();
++    const tabRect = element.getBoundingClientRect();
++    if (stripRect.width <= 0 || tabRect.width <= 0) return;
++    let nextLeft = strip.scrollLeft;
++    if (tabRect.left < stripRect.left) {
++      nextLeft += tabRect.left - stripRect.left;
++    } else if (tabRect.right > stripRect.right) {
++      nextLeft += tabRect.right - stripRect.right;
++    }
++    nextLeft = Math.max(0, Math.min(nextLeft, Math.max(0, strip.scrollWidth - strip.clientWidth)));
++    if (Math.abs(nextLeft - strip.scrollLeft) > 0.5) {
++      const behavior = reducedMotion() ? "auto" : "smooth";
++      if (typeof strip.scrollTo === "function") strip.scrollTo({ left: nextLeft, behavior });
++      else strip.scrollLeft = nextLeft;
++    }
 +  }, [selectedTabKey]);
 +
-+  useEffect(() => {
+   useEffect(() => {
+-    const element = scroller.current?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(active)}"]`);
+-    element?.scrollIntoView?.({ block: "nearest", inline: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+-  }, [active]);
 +    if (!contextMenu) return;
 +    requestAnimationFrame(() => {
 +      menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not([disabled])')?.focus();
@@ -2353,7 +2564,9 @@ index 8e27fa1..fc88747 100644
 +      return next;
 +    });
 +  };
-+
+ 
+-  const open = (tab: ThreadTab) => {
+-    if (tab.threadId !== active) dispatch({ type: "switchTask", botId: bot.id, threadId: tab.threadId });
 +  const openProfile = (entry: HeaderTabGroup, trigger?: HTMLElement | null) => {
 +    if (entry.kind === "group") {
 +      if (isRightPane) {
@@ -2391,7 +2604,11 @@ index 8e27fa1..fc88747 100644
 +    }
 +    dispatch({ type: "select", id: entry.bot.id });
 +    dispatch({ type: "toggleSettings", open: true });
-+  };
+   };
+-  const close = (tab: ThreadTab) => {
+-    if (!tab.closable) return;
+-    if (tab.draft) {
+-      if (behindDraft) dispatch({ type: "switchTask", botId: bot.id, threadId: behindDraft });
 +
 +  const openInLeftPane = (entry: HeaderTabGroup, tab: FlatGroupTab) => {
 +    const kind = entryKindOf(entry);
@@ -2416,8 +2633,11 @@ index 8e27fa1..fc88747 100644
 +        return;
 +      }
 +      dispatch({ type: "switchGroupTask", groupId: entry.group.id, threadId: tab.threadId, target: "primary" });
-+      return;
-+    }
+       return;
+     }
+-    if (tab.threadId === active) {
+-      const next = neighbourOf(tabs, tab.threadId);
+-      if (next) dispatch({ type: "switchTask", botId: bot.id, threadId: next });
 +    const isGroupCurrentlyPrimary = leftPane
 +      ? (leftPane.kind === "bot" && leftPane.ownerId === entry.bot.id)
 +      : (!isRightPane && entry.hasSelectedTab);
@@ -2427,9 +2647,7 @@ index 8e27fa1..fc88747 100644
 +    }
 +    dispatch({ type: "switchTask", botId: entry.bot.id, threadId: tab.threadId });
 +  };
- 
--  const open = (tab: ThreadTab) => {
--    if (tab.threadId !== active) dispatch({ type: "switchTask", botId: bot.id, threadId: tab.threadId });
++
 +  const openInRightPane = (entry: HeaderTabGroup, tab: FlatGroupTab) => {
 +    if (tab.draft) return;
 +    const kind = entryKindOf(entry);
@@ -2439,22 +2657,15 @@ index 8e27fa1..fc88747 100644
 +      return;
 +    }
 +    dispatch({ type: "openForkPanel", kind, ownerId: id, threadId: tab.threadId });
-   };
--  const close = (tab: ThreadTab) => {
--    if (!tab.closable) return;
--    if (tab.draft) {
--      if (behindDraft) dispatch({ type: "switchTask", botId: bot.id, threadId: behindDraft });
++  };
 +
 +  // Strict per-pane selection: clicking a tab in the left bar ALWAYS switches the left pane;
 +  // clicking a tab in the right side bar ALWAYS switches the right side pane.
 +  const selectTab = (entry: HeaderTabGroup, tab: FlatGroupTab) => {
 +    if (isRightPane) {
 +      openInRightPane(entry, tab);
-       return;
-     }
--    if (tab.threadId === active) {
--      const next = neighbourOf(tabs, tab.threadId);
--      if (next) dispatch({ type: "switchTask", botId: bot.id, threadId: next });
++      return;
++    }
 +    openInLeftPane(entry, tab);
 +  };
 +
@@ -2464,9 +2675,7 @@ index 8e27fa1..fc88747 100644
 +    if (isRightPane) {
 +      openInLeftPane(entry, tab);
 +      return;
-     }
--    dispatch({ type: "updateTask", botId: bot.id, threadId: tab.threadId, patch: { archivedAt: Date.now() } });
--    setToast({ text: t("sidebar.threads.hidden"), undo: () => dispatch({ type: "updateTask", botId: bot.id, threadId: tab.threadId, patch: { archivedAt: null } }) });
++    }
 +    const kind = entryKindOf(entry);
 +    const id = entryIdOf(entry);
 +    const isOpenRight = Boolean(splitPane && splitPane.kind === kind && splitPane.ownerId === id && splitPane.threadId === tab.threadId);
@@ -2475,17 +2684,15 @@ index 8e27fa1..fc88747 100644
 +      return;
 +    }
 +    dispatch({ type: "openForkPanel", kind, ownerId: id, threadId: tab.threadId });
-   };
--  const focusTab = (threadId: string) =>
--    requestAnimationFrame(() => scroller.current?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(threadId)}"]`)?.focus());
--  const startRename = (tab: ThreadTab) => {
--    if (!tab.renamable || !canWrite) return;
++  };
 +
 +  const toggleSplitView = () => {
 +    if (splitPane) {
 +      dispatch({ type: "closeForkPanel" });
 +      return;
-+    }
+     }
+-    dispatch({ type: "updateTask", botId: bot.id, threadId: tab.threadId, patch: { archivedAt: Date.now() } });
+-    setToast({ text: t("sidebar.threads.hidden"), undo: () => dispatch({ type: "updateTask", botId: bot.id, threadId: tab.threadId, patch: { archivedAt: null } }) });
 +    if (!splitCandidate) return;
 +    dispatch({
 +      type: "openForkPanel",
@@ -2493,7 +2700,11 @@ index 8e27fa1..fc88747 100644
 +      ownerId: splitCandidate.botId,
 +      threadId: splitCandidate.threadId,
 +    });
-+  };
+   };
+-  const focusTab = (threadId: string) =>
+-    requestAnimationFrame(() => scroller.current?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(threadId)}"]`)?.focus());
+-  const startRename = (tab: ThreadTab) => {
+-    if (!tab.renamable || !canWrite) return;
 +
 +  const dispatchLeftTarget = (target: PaneTarget) => {
 +    if (target.kind === "group") {
@@ -2681,10 +2892,13 @@ index 8e27fa1..fc88747 100644
 +    if (event.deltaY === 0) return;
 +    event.preventDefault();
 +    el.scrollLeft += event.deltaY;
-+  };
+   };
+-  const onAuxClick = (event: ReactMouseEvent, tab: ThreadTab) => {
+-    if (event.button !== 1 || !canWrite) return;
 +
 +  const openTabContextMenu = (event: ReactMouseEvent<HTMLDivElement>, group: HeaderTabGroup, tab: FlatGroupTab) => {
-+    event.preventDefault();
+     event.preventDefault();
+-    close(tab);
 +    event.stopPropagation();
 +    menuReturnFocusRef.current = event.currentTarget;
 +    const menuWidth = 196;
@@ -2692,14 +2906,11 @@ index 8e27fa1..fc88747 100644
 +    const x = Math.max(8, Math.min(event.clientX, (typeof window !== "undefined" ? window.innerWidth : 1024) - menuWidth - 8));
 +    const y = Math.max(8, Math.min(event.clientY, (typeof window !== "undefined" ? window.innerHeight : 768) - menuHeight - 8));
 +    setContextMenu({ x, y, group, tab });
-   };
--  const onAuxClick = (event: ReactMouseEvent, tab: ThreadTab) => {
--    if (event.button !== 1 || !canWrite) return;
++  };
 +
 +  const onAuxClick = (event: ReactMouseEvent, group: HeaderTabGroup, tab: FlatGroupTab) => {
 +    if (event.button !== 1 || !entryCanWrite(group)) return;
-     event.preventDefault();
--    close(tab);
++    event.preventDefault();
 +    closeTab(group, tab);
    };
  
@@ -3687,7 +3898,7 @@ index ee5fb45..8a3e427 100644
  
    it("registers zero 30s relative-clock intervals and skips crossBotAttentionThreads when Sidebar has no pinned threads and attention panel is unpinned", async () => {
 diff --git a/src/components/Sidebar.tsx b/src/components/Sidebar.tsx
-index 09ec786..e4ce645 100644
+index 09ec786..c364b32 100644
 --- a/src/components/Sidebar.tsx
 +++ b/src/components/Sidebar.tsx
 @@ -2,7 +2,7 @@ import { OrganizationIdentity } from "./OrganizationIdentity";
@@ -3720,6 +3931,15 @@ index 09ec786..e4ce645 100644
    const [renaming, setRenaming] = useState(false);
    const [describing, setDescribing] = useState(false);
    const [draft, setDraft] = useState(group?.name ?? "");
+@@ -545,7 +545,7 @@ export function BotThreadList({ bot, selected, drafting, query, pendingQueued, r
+     } finally { setMarkingRead(false); }
+   };
+   return (
+-    <div hidden={hidden} className="mb-2 space-y-0.5" role="group" aria-label={t("task.namedList", { name: bot.name })}
++    <div hidden={hidden} className="relative mb-2 space-y-0.5" role="group" aria-label={t("task.namedList", { name: bot.name })}
+       onDragOver={(event) => { if (event.dataTransfer.types.includes(FOLDER_DRAG_TYPE)) event.stopPropagation(); }}
+       onDrop={(event) => { if (event.dataTransfer.types.includes(FOLDER_DRAG_TYPE)) { event.preventDefault(); event.stopPropagation(); resetFolderDrag(); } }}>
+       {!hidden && <>
 @@ -695,6 +695,37 @@ export function useVisibleMessages(bot: Bot): Message[] {
    return useMemo(() => visibleMessages({ messages, activeLeafId }), [messages, activeLeafId]);
  }
@@ -4587,6 +4807,28 @@ index 5ed565f..e5e6cea 100644
      // Every Sign out asks first: "Sign out of MausBot?" and what keeps running.
      signOut: accounts.view?.active ? null
        : !desktop && session?.kind === "session" ? () => setSigningOut("browser")
+diff --git a/src/components/SidebarSectionHeader.tsx b/src/components/SidebarSectionHeader.tsx
+index eb2b276..61ecd7b 100644
+--- a/src/components/SidebarSectionHeader.tsx
++++ b/src/components/SidebarSectionHeader.tsx
+@@ -95,7 +95,7 @@ export function SidebarSectionHeader({
+         draggable={reorderable || undefined}
+         onDragStart={reorderable ? onDragStart : undefined}
+         onDragEnd={reorderable ? onDragEnd : undefined}
+-        className={cn("group/section flex h-[30px] items-center gap-1.5 rounded-[6px] px-2 pb-1.5 pt-2 hover:bg-raised/50", reorderable && "cursor-grab", dragging && "opacity-40", naming && "py-0.5", dropMark)}
++        className={cn("group/section relative flex h-[30px] items-center gap-1.5 rounded-[6px] px-2 pb-1.5 pt-2 hover:bg-raised/50", reorderable && "cursor-grab", dragging && "opacity-40", naming && "py-0.5", dropMark)}
+       >
+         {naming ? <SectionNameField {...naming} /> : onToggle ? (
+           <button
+@@ -139,7 +139,7 @@ export function SidebarSectionHeader({
+   }
+ 
+   return (
+-    <div className={cn("flex items-center gap-1 rounded-md px-2 pb-1", dropMark)} data-section={name} data-section-drop={dropInto ? "" : undefined} tabIndex={onContextMenu ? -1 : undefined} onContextMenu={naming ? undefined : onContextMenu}>
++    <div className={cn("relative flex items-center gap-1 rounded-md px-2 pb-1", dropMark)} data-section={name} data-section-drop={dropInto ? "" : undefined} tabIndex={onContextMenu ? -1 : undefined} onContextMenu={naming ? undefined : onContextMenu}>
+       {naming ? <SectionNameField {...naming} /> : onToggle ? (
+         <button
+           type="button"
 diff --git a/src/components/SidebarTeamMenu.tsx b/src/components/SidebarTeamMenu.tsx
 index 521f17f..0160bb7 100644
 --- a/src/components/SidebarTeamMenu.tsx
@@ -4647,18 +4889,39 @@ index 521f17f..0160bb7 100644
      setSaving(true);
      try {
 diff --git a/src/components/SidebarThreadRow.tsx b/src/components/SidebarThreadRow.tsx
-index 5cf7fab..f8250d9 100644
+index 5cf7fab..41acbc4 100644
 --- a/src/components/SidebarThreadRow.tsx
 +++ b/src/components/SidebarThreadRow.tsx
-@@ -5,6 +5,7 @@ import type { Action, AppState, BotProject, Task } from "@/state/store";
+@@ -5,6 +5,8 @@ import type { Action, AppState, BotProject, Task } from "@/state/store";
  import { api } from "@/state/store";
  import type { RoutineRun } from "@/lib/routines";
  import { cn } from "@/lib/cn";
++import { scrollParent } from "@/lib/scroll-within";
 +import { subscribeActivity, subscribePolling } from "@/lib/runtime-scheduler";
  import { MENU_SHEET } from "./menu-recipe";
  import { useHeldMenuMotion } from "./MenuMotion";
  import { intlLocale, t } from "@/lib/i18n";
-@@ -194,7 +195,7 @@ export function useRevealedThreadRow(reveal: AppState["revealThread"], currentTh
+@@ -187,14 +189,26 @@ export function useRevealedThreadRow(reveal: AppState["revealThread"], currentTh
+   useEffect(() => {
+     if (!reveal || reveal.threadId !== currentThreadId) return;
+     const row = document.querySelector<HTMLElement>(`[data-sidebar-thread-row="${CSS.escape(reveal.threadId)}"]`);
+-    row?.scrollIntoView({ block: "nearest" });
++    if (!row) return;
++    const scroller = scrollParent(row);
++    if (scroller) {
++      const rowRect = row.getBoundingClientRect();
++      const scrollerRect = scroller.getBoundingClientRect();
++      if (rowRect.top < scrollerRect.top) {
++        scroller.scrollTop = Math.max(0, scroller.scrollTop + rowRect.top - scrollerRect.top);
++      } else if (rowRect.bottom > scrollerRect.bottom) {
++        scroller.scrollTop = Math.min(scroller.scrollHeight - scroller.clientHeight, scroller.scrollTop + rowRect.bottom - scrollerRect.bottom);
++      }
++      return;
++    }
++    row.scrollIntoView({ block: "nearest" });
+   }, [reveal, currentThreadId]);
+ }
+ 
  type RelativeClock = {
    win: Window & typeof globalThis;
    doc: Document;
@@ -4667,7 +4930,7 @@ index 5cf7fab..f8250d9 100644
    sync: () => void;
    listeners: Set<(now: number) => void>;
  };
-@@ -214,16 +215,27 @@ export function useRelativeNow(): number {
+@@ -214,16 +228,27 @@ export function useRelativeNow(): number {
          const next = Date.now();
          for (const notify of listeners) notify(next);
        };
@@ -6012,7 +6275,7 @@ index bf2df1b..90d6db0 100644
      shown(inboxView([approvalRow, { ...reportRow, tab: "done" }]));
      openInbox();
 diff --git a/src/components/inbox/InboxPanel.tsx b/src/components/inbox/InboxPanel.tsx
-index 7490221..f596424 100644
+index 7490221..42b52c7 100644
 --- a/src/components/inbox/InboxPanel.tsx
 +++ b/src/components/inbox/InboxPanel.tsx
 @@ -5,12 +5,12 @@ import type { InboxRow } from "../../../shared/inbox";
@@ -6067,6 +6330,30 @@ index 7490221..f596424 100644
    const body = (
      <>
        <div className="flex h-[50px] shrink-0 items-start gap-2.5 px-[13px] pt-[13px]">
+@@ -107,12 +114,12 @@ export const InboxPanel = memo(function InboxPanel() {
+           <X size={16} aria-hidden="true" />
+         </button>
+       </div>
+-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
++      <div className="relative flex min-h-0 flex-1 flex-col overflow-clip">
+         {reading && view ? (
+           <InboxReading view={view} row={reading} now={now} position={at >= 0 ? { index: at, count: rows.length } : null} onStep={step} />
+         ) : (
+           <>
+-            <div className="min-h-0 flex-1 overflow-y-auto">
++            <div className="relative min-h-0 flex-1 overflow-y-auto">
+               {/* The conversations each bot and room pinned, at the top of the list. */}
+               {!query.trim() && <PinnedThreads rows={pinnedRows} now={now} current={openThread} onOpen={jump} onUnpin={(row) => dispatch(attentionUnpinAction(row))} />}
+               {listed.length > 0 && <label className="mx-[13px] my-2.5 flex h-8 items-center gap-2 rounded-lg bg-ink/[0.045] px-2.5 ring-[0.5px] ring-ink/[0.12] focus-within:ring-ink/30">
+@@ -166,7 +173,7 @@ export const InboxPanel = memo(function InboxPanel() {
+   }
+   return (
+     <aside aria-label={t("inbox.panel.title")} data-inbox-panel="side" data-look="inbox" data-wide={panel.wide ? "" : undefined} onKeyDown={onKeyDown}
+-      className={cn("animate-panel-in motion-reduce:animate-none flex h-full max-w-full shrink-0 flex-col max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30",
++      className={cn("animate-panel-in motion-reduce:animate-none flex h-full max-w-full shrink-0 flex-col overflow-clip max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30",
+         simple ? "border-l-[0.5px] border-ink/[0.06] bg-app" : "border-l border-hairline/40 bg-panel",
+         panel.wide ? "w-[min(640px,60vw)]" : simple ? "w-[320px]" : "w-[380px]")}>
+       {body}
 diff --git a/src/components/inbox/use-inbox-actions.ts b/src/components/inbox/use-inbox-actions.ts
 index fdd205d..7b67fdb 100644
 --- a/src/components/inbox/use-inbox-actions.ts
@@ -6896,7 +7183,7 @@ index 0000000..1837b77
 +  });
 +});
 diff --git a/src/components/room-feed/RoomFeedView.tsx b/src/components/room-feed/RoomFeedView.tsx
-index 927a6f5..1f0d33a 100644
+index 927a6f5..135577b 100644
 --- a/src/components/room-feed/RoomFeedView.tsx
 +++ b/src/components/room-feed/RoomFeedView.tsx
 @@ -1,14 +1,19 @@
@@ -7044,6 +7331,15 @@ index 927a6f5..1f0d33a 100644
            {folderOpen && <div className="w-full px-5"><div className="mb-1"><RoomWorkingFolder group={group} /></div></div>}
          </GlassBar>
          <div ref={scrollRef} data-feed-fade="" className="glass-scroller h-full overflow-x-hidden overflow-y-auto px-4 [overflow-anchor:none]"
+@@ -138,7 +201,7 @@ export function RoomFeedView({ group }: { group: Group }) {
+             const el = event.currentTarget, foot = el.scrollHeight - el.scrollTop - el.clientHeight < FOOT_PX;
+             if (foot || Date.now() - scrolledAt.current < INTENT_MS) atFoot.current = foot;
+           }}>
+-          <div ref={contentRef} className="glass-scroller-content chat-column flex min-h-full w-full flex-col justify-end" style={{ paddingBottom: composerDock.pad }}>
++          <div ref={contentRef} className="glass-scroller-content chat-column relative flex min-h-full w-full flex-col justify-end" style={{ paddingBottom: composerDock.pad }}>
+             {hasArchived && rows !== null && <button type="button" data-feed-archived-toggle="" aria-pressed={showArchived} onClick={() => setShowArchived((shown) => !shown)}
+               className="mt-2 inline-flex h-7 items-center self-center rounded-md px-2 text-[13px] font-medium leading-4 text-ink-secondary hover:text-ink">
+               {showArchived ? t("room.feed.hideArchived") : t("room.feed.showArchived")}
 @@ -166,6 +229,6 @@ export function RoomFeedView({ group }: { group: Group }) {
            <FeedComposer group={group} members={members} onPending={waiting} onStarted={started} />
          </div>
@@ -8179,6 +8475,37 @@ index 0da105f..960ed65 100644
  export function prependComposerDraft(id: string, text: string): void {
    const store = getStore();
    const current = getDraft(store, id);
+diff --git a/src/lib/focus-message.ts b/src/lib/focus-message.ts
+index 545e27a..c22bf38 100644
+--- a/src/lib/focus-message.ts
++++ b/src/lib/focus-message.ts
+@@ -122,7 +122,25 @@ export function useFocusMessage(threadId: string, ready: boolean, rootRef?: RefO
+         return;
+       }
+       const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+-      target.scrollIntoView({ block: "center", behavior: reducedMotion ? "auto" : "smooth" });
++      const messageScroller = target.closest?.<HTMLElement>(".glass-scroller, .overflow-y-auto");
++      if (messageScroller) {
++        const box = target.getBoundingClientRect();
++        const viewport = messageScroller.getBoundingClientRect();
++        const nextTop = Math.max(
++          0,
++          Math.min(
++            messageScroller.scrollHeight - messageScroller.clientHeight,
++            messageScroller.scrollTop + box.top + box.height / 2 - viewport.top - viewport.height / 2,
++          ),
++        );
++        if (typeof messageScroller.scrollTo === "function") {
++          messageScroller.scrollTo({ top: nextTop, behavior: reducedMotion ? "auto" : "smooth" });
++        } else {
++          messageScroller.scrollTop = nextTop;
++        }
++      } else {
++        target.scrollIntoView({ block: "center", behavior: reducedMotion ? "auto" : "smooth" });
++      }
+       target.classList.add(...FLASH_CLASSES);
+       // A reply split into bubbles and table cards has several text roots; a quoted reply's text is not the message's.
+       const found = target.querySelectorAll<HTMLElement>(".chat-md, .chat-text");
 diff --git a/src/lib/last-conversation.ts b/src/lib/last-conversation.ts
 index 0686fd9..0c993cf 100644
 --- a/src/lib/last-conversation.ts

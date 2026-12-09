@@ -6,7 +6,7 @@
 > - **机器可读清单**：[openmausbot-patches/manifest.json](openmausbot-patches/manifest.json)
 > - **维护规范与脚本目录**：[openmausbot-patches/README.md](openmausbot-patches/README.md) · [RELEASE_PROMOTION_SOP.md](openmausbot-patches/docs/RELEASE_PROMOTION_SOP.md) · [apply-patches.sh](openmausbot-patches/scripts/apply-patches.sh) · [build-release-candidate.sh](openmausbot-patches/scripts/build-release-candidate.sh) · [promote-desktop.py](openmausbot-patches/scripts/promote-desktop.py) · [build-local-update.sh](openmausbot-patches/scripts/build-local-update.sh) · [apply-local-update.py](openmausbot-patches/scripts/apply-local-update.py) · [auto-update-watcher.py](openmausbot-patches/scripts/auto-update-watcher.py) · [rebuild-sandbox.sh](openmausbot-patches/scripts/rebuild-sandbox.sh) · [seed-sandbox-data.mjs](openmausbot-patches/scripts/seed-sandbox-data.mjs)
 > - **当前本机正式版（`/Applications/OpenMausBot.app`）已装补丁**：`PATCH-001`–`032`（`CDHash=fa07c35e7ff4a7b57b3df5225360e3e97508568e`，由 `auto-update-watcher.py` 于 2026-11-29 04:28 闲时自动原子实装）
-> - **最新免重签本地热更新包（不触动 `.app`、不重签）**：`openmausbot-patches/updates/v0.1.181-hotupdate-056/`（`patchLevel=56`，由 11 份正交专题补丁 `TOPIC-01`–`TOPIC-11` 从纯净基线 `4556df2` 零死重构建，涵盖原 `PATCH-001`–`056` 全部有效变更，含 35 文件瘦身服务端包与全量 `serverFilesSha256` 校验）
+> - **最新免重签本地热更新包（不触动 `.app`、不重签）**：`openmausbot-patches/updates/v0.1.181-hotupdate-063/`（`patchLevel=63`，由 12 份正交专题补丁 `TOPIC-01`–`TOPIC-12` 从纯净基线 `4556df2` 零死重构建，涵盖 `PATCH-001`–`063` 全部有效变更，含 35 文件瘦身服务端包与全量 `serverFilesSha256` 校验）
 > - **最新深度签名桌面候选 `.app`（含 `PATCH-031` 拍平多窗口 Electron 壳 + `PATCH-001`–`032` 全量能力）**：`openmausbot-patches/releases/v0.1.181-patchset-001-032/`（已由监控脚本自动装机）
 > - **长期隔离测试版沙盒（免重构热更新模式，可与正式版并行运行）**：[openmausbot-sandbox/README.md](openmausbot-sandbox/README.md) · 源码目录 `openmausbot-sandbox/sandbox-src/`（当前 `HEAD=1c0d133`，已加载 `PATCH-001`–`047` / `TOPIC-01`–`11`，Vite HMR `15199` + 直跑 TS 后端 `18799`）
 > - **官方 `0.1.181` 备份位置（已迁移固化并严格验签，`TeamIdentifier=993D98NH4J`，`CDHash=d2021f8eb8c39b431474308477bd054a8348821e`）**：`openmausbot-patches/official/OpenMausBot-0.1.181-official.app`
@@ -1142,3 +1142,21 @@
   4. **W2-D（绘境 · 淘汰无界 `loadFullThread()`）**：`src/components/HandoffExchange.tsx` 改为尾部有界加载（120）+ 按需前置翻页；`src/lib/conversation-transcript.ts` 导出上限 5 页（1000 条）并在顶部标注截断提示。
   5. **前端整页上移修复（拓维）**：`src/styles.css` 锁定 `html, body, #root` 为 `overflow: hidden; overflow: clip; overscroll-behavior: none;`，`src/App.tsx` 外层容器锁定 `overflow-hidden` 并绑定根视口 `scroll` 归零守卫，杜绝 `scrollIntoView()`/`focus()` 引发整页上移与底部空白。
 - **备份**：修改前 `061` 补丁集完整备份留存于 `patch-062-backup-061/`。
+
+---
+
+### PATCH-063（2026-12-09 · `v0.1.181-hotupdate-063` · 双端正交补丁集全量合流：主窗口卡片 `overflow-clip` 四层防裁切 + 宿主技能默认全关白名单 / `section-templates.json` 动态模板 / 自动提炼强制 `staged.json` 与零专名纯净门禁）
+- **归属正交专题**：在远端 `v0.1.181-hotupdate-062`（`TOPIC-01`..`TOPIC-12` 共 404 文件，树哈希 `d5e3e444ead0bd05db80b499d949bcda6958aef7`）基础上，无损三方合入本机分支自 `PATCH-056` 以来的全部 3 项提交（原本地分支提交 `93f3702`、`91afedb`、`441e2e0`），增量落入 `TOPIC-03`（83 文件，`SHA-256 = 0e469ccdab1e1f01...`）、`TOPIC-07`（54 文件，`SHA-256 = 410f829f0632c05d...`）、`TOPIC-10`（10 文件，`SHA-256 = 8d11a0ba71b986f8...`）与 `TOPIC-11`（13 文件，`SHA-256 = 099b178d43865691...`），其余 8 份专题补丁（`TOPIC-01`、`02`、`04`、`05`、`06`、`08`、`09`、`12`）与远端 `062` 保持逐字节一致。12 份正交专题补丁总计 **420 个文件严格两两零交集**，纯净基线 `4556df2` 重放树哈希与合并提交 `6489ba5`（Tree SHA `971ca7b8f7b61f3018d759d700a92dffa2ccec2d`）逐字节一致。
+- **合入的三大核心能力与双端融合细节**：
+  1. **主窗口四栏防上移裁切四层闭环（`TOPIC-03`，与远端 `PATCH-062` 根视口守卫融合）**：
+     - 保留远端 `PATCH-062` 在 `src/styles.css`（`html, body, #root` `overflow: clip`）与 `src/App.tsx` 的 `resetRootScroll` 根视口归零守卫，同时将 `src/App.tsx` 中 `[data-look="app"]`、`[data-window-card]` 及内外两层弹性行由仍具编程滚动能力的 `overflow-hidden` 升级为 `overflow-clip`，从 CSS 引擎层彻底锁死 `[data-window-card].scrollTop = 0` 且完整保留 `12px` 三圆角裁剪。
+     - 为 `GlassScrollFrame.tsx`（`fade=true`）、`SidebarSectionHeader.tsx`、`Sidebar.tsx`（`BotThreadList`）、`inbox/InboxPanel.tsx` 与 `room-feed/RoomFeedView.tsx` 补齐内层 `relative` / `overflow-clip` 包含块，防止折叠分组或列表内 `.sr-only`（`position: absolute; top: auto`）穿透底栏撑高祖先 `scrollHeight`。
+     - 将 `HeaderThreadTabs.tsx`（仅更新横向 `scrollLeft`，无损融合 `PATCH-061` T4 共享标签投影）、`lib/focus-message.ts`（仅滚动外围 `.glass-scroller`）与 `SidebarThreadRow.tsx`（经 `scrollParent` 局部揭示）收敛为容器内局部滚动，并附 `App.window-card-clip.test.ts` 回归套件。
+  2. **新建/无状态 Bot 导入技能默认全关白名单与 `skill-state/section-templates.json` 动态数据驱动（`TOPIC-07`）**：
+     - `server/imported-skills.ts` 扩展可选 `allow?: string[]`：存量 `imported-skills.json`（无 `allow` 字段）100% 保持原语义；新建或无状态 Bot 默认退化为 `{ off: [], on: {}, listed: [], allow: [] }`（Fail-Closed 默认 0 项，同步封堵引擎原生目录直读旁路）。
+     - 运行时通过 `readFileNoFollow`（禁符号链接、上限 `256 KB`）+ Zod Schema + `Object.hasOwn` 按需读取 `DATA_DIR/skill-state/section-templates.json` 动态解析部门与岗位初始白名单，覆盖 `routes/bots-create.ts`、`new-bot-defaults.ts`、`team-setup-requests.ts` 与 `host/skills-library.ts`，宿主源码零团队/部门/岗位字面量硬编码。
+  3. **自动技能提炼前置静态门禁、强制 `staged.json` 待审与记忆 L0 门禁通用化（`TOPIC-07` + `TOPIC-10` + `TOPIC-11`）**：
+     - `shared/skill-md.ts`、`server/skills.ts`、`server/skill-review.ts` 新增 `validateAutoLearnedSkillFiles`（`SKILL.md <= 2,560B` UTF-8 字节上限 + `SKILL.md` 及 `references/*.md` 禁 `/Users/<username>/` 硬编码绝对路径）；`server/index.ts`（`TOPIC-11`，与 `PATCH-061` T6 实体增量广播无损合流）切断 `createSkillReview.apply` 后台静默直写分支，强制所有 `learn:automatic review` 产出一律写入 `staged.json` 待审队列。
+     - `server/memory-promotion.ts`（`TOPIC-10`）移除 `LOCAL_ROLE_OR_PROJECT_RE` / `GLOBAL_L0_SIGNAL_RE` 中具体专名硬编码，收敛为纯通用单角色/单仓库结构信号加 `deriveScopeFromDomain` 动态支撑域拦截。
+  4. **构建流水线跨机兼容合并**：`scripts/build-local-update.sh` 融合远端环境变量净化、`--testTimeout=60000`、失败包自动清理与本机 `~/.local/node-v24/bin` 自动挂载及新增单测注册。
+- **净室门禁与构建指纹**：`v0.1.181-hotupdate-063`（`builtAt = 2026-12-09T10:19:27.083Z`，`uiIndexSha256 = f638455357bcee0a549c315ff3d13c69633ff0da546969571453b32af3f4e13c`，`serverEntrySha256 = ba6c7b085257fb925ddeefd39ccf95016c51bf5cf9da1edf4c12f9aacca1b85e`，35 份服务端脚本 SHA-256 全量封存；`check-store-usage.mjs` 178/178 且 54 核心入口 0 泄漏，`oxlint` 392 文件 0 警，`typecheck` 0 错，`i18n:check` 16 语言，打包冒烟 9/9 通过）。

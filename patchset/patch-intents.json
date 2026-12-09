@@ -90,13 +90,13 @@
       "title": "顶部标签页、分组栏、右侧分屏面板与房间解耦导航",
       "category": "navigation",
       "lastLiveRelease": "v0.1.181-hotupdate-037",
-      "stagedInRelease": null,
+      "stagedInRelease": "v0.1.181-hotupdate-063",
       "designIntents": [
         {
           "id": "T03-TABS-SPLIT-NAV",
-          "patch": "PATCH-011..037",
-          "title": "顶部标签页分组、显式分屏与房间解耦稳定无卡顿",
-          "intent": "生效后无标签页卡死、误弹分屏或房间/单聊串页反馈。",
+          "patch": "PATCH-011..037 / PATCH-057",
+          "title": "顶部标签页分组、显式分屏与主窗口四栏容器零越界裁切",
+          "intent": "生效后无标签页卡死、误弹分屏、房间/单聊串页，且主窗口 [data-window-card] 与四栏顶栏永不因内部 .sr-only 或 scrollIntoView 发生整栏上移裁切或底部留白。",
           "check": "no_tabs_split_regression",
           "blocking": true
         }
@@ -182,7 +182,7 @@
       "title": "前缀缓存 18 锚点切分、L3 离轮清零、技能语境化与温热引擎池限流",
       "category": "performance",
       "lastLiveRelease": "v0.1.181-hotupdate-046",
-      "stagedInRelease": "v0.1.181-hotupdate-047",
+      "stagedInRelease": "v0.1.181-hotupdate-063",
       "designIntents": [
         {
           "id": "T07-ACP-POOL-CAP",
@@ -199,6 +199,22 @@
           "intent": "无 leaves 旧格式与孤儿回执持续收敛清理。",
           "check": "prompt_split_hygiene",
           "blocking": false
+        },
+        {
+          "id": "T07-IMPORTED-SKILLS-ALLOWLIST",
+          "patch": "PATCH-058 / PATCH-059",
+          "title": "新建与无状态 Bot 导入技能默认全关白名单及 section-templates.json 动态模板",
+          "intent": "存量 imported-skills.json 100% 向后兼容；宿主源码零部门/项目硬编码，运行时按需从 skill-state/section-templates.json 读取模板，缺失或未配置时严格 Fail-Closed 默认 0 项（allow: []）。",
+          "check": "skill_portability_and_allowlist",
+          "blocking": true
+        },
+        {
+          "id": "T07-AUTO-REVIEW-PREFLIGHT",
+          "patch": "PATCH-058",
+          "title": "自动技能提炼 <= 2,560 B 与禁 /Users/<username>/ 确定性前置门禁",
+          "intent": "自动提炼拒绝 SKILL.md > 2,560 B（UTF-8 字节）及包含 /Users/<username>/ 硬编码绝对路径的产出，引导改用 ~/ 与 context_scope。",
+          "check": "skill_portability_and_allowlist",
+          "blocking": true
         }
       ]
     },
@@ -241,7 +257,7 @@
       "title": "L2→L1→L0 几何记忆升格、模型语义整理、全局 L0 门禁与团队记忆跨 key 取代",
       "category": "memory-governance",
       "lastLiveRelease": "v0.1.181-hotupdate-043",
-      "stagedInRelease": "v0.1.181-hotupdate-045",
+      "stagedInRelease": "v0.1.181-hotupdate-063",
       "designIntents": [
         {
           "id": "T10-MEMORY-HYGIENE",
@@ -253,9 +269,9 @@
         },
         {
           "id": "T10-GLOBAL-L0-GATE",
-          "patch": "PATCH-044",
-          "title": "全局 About me L0 门禁（<= 8 行跨部门通用约束）",
-          "intent": "单 Bot 局部偏好不得回流全局 profile.aboutMe。",
+          "patch": "PATCH-044 / PATCH-059",
+          "title": "全局 About me L0 门禁（纯通用结构信号 + 动态支撑域阻断）",
+          "intent": "单 Bot 局部偏好不得回流全局 profile.aboutMe，且宿主正则零具体项目名/团队词硬编码。",
           "check": "global_aboutme_clean",
           "blocking": true
         }
@@ -266,7 +282,7 @@
       "title": "Electron 桌面壳集成、Ad-hoc 官方自动更新守卫与服务端总接线",
       "category": "desktop-integration",
       "lastLiveRelease": "v0.1.181-hotupdate-046",
-      "stagedInRelease": "v0.1.181-hotupdate-056",
+      "stagedInRelease": "v0.1.181-hotupdate-063",
       "designIntents": [
         {
           "id": "T11-UPDATER-GUARD",
@@ -274,6 +290,14 @@
           "title": "Ad-hoc 签名下官方自动更新守卫（生效后 updater.log 零新增报错）",
           "intent": "官方自动更新检查在无开发者签名包下静默跳过，不再产生 updater.log 报错。",
           "check": "updater_zero_post_errors",
+          "blocking": true
+        },
+        {
+          "id": "T11-SKILL-REVIEW-STAGED-ONLY",
+          "patch": "PATCH-058",
+          "title": "自动技能提炼强制仅写入 staged.json 待审队列（切断后台静默直写）",
+          "intent": "createSkillReview.apply 彻底移除 applyOwnStagedSkill 与 applyReviewUpdate 直写分支，所有 learn:automatic review 产出一律仅落入 staged.json 待审队列。",
+          "check": "skill_review_staged_only",
           "blocking": true
         }
       ]
@@ -585,6 +609,31 @@
           "title": "热更完整性与空闲排空平滑切换",
           "intent": "manifest 11 专题 SHA-256 与 35 份服务端脚本校验全通过，由空闲监控在全线程空闲时自动排空重载生效，零打断活跃回合。",
           "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        }
+      ]
+    },
+    "v0.1.181-hotupdate-063": {
+      "previousReleaseId": "v0.1.181-hotupdate-062",
+      "deltaPatches": [
+        "PATCH-063"
+      ],
+      "summary": "双端正交补丁集无损合流发布（远端 PATCH-057..062 含 TOPIC-12 实时冷却同步 + Wave 1 全栈系统重构 + Wave 2 长上下文压缩屏障，合入本机主窗口 [data-window-card] overflow-clip 四层防裁切与局部滚动收敛、新建/无状态 Bot 导入技能默认全关白名单与 section-templates.json 动态模板、自动技能提炼 <=2,560B / 禁硬编码路径前置门禁与 staged.json 强制待审及记忆 L0 正则去专名通用化）。12 份专题共 420 文件零交集。",
+      "designIntents": [
+        {
+          "id": "INTENT-063-WINDOW-CARD-AND-SCOPED-SCROLL",
+          "patch": "PATCH-063",
+          "title": "主窗口卡片 overflow-clip 非滚动裁剪与局部滚动收敛",
+          "intent": "融合远端根视口守卫与本地 [data-window-card] overflow-clip、滚动视口内层 relative 包含块及 HeaderThreadTabs/focusMessage/SidebarThreadRow 局部滚动，四栏顶栏与底边零错位裁切。",
+          "check": "no_ui_viewport_regression",
+          "blocking": true
+        },
+        {
+          "id": "INTENT-063-SKILL-ALLOWLIST-AND-STAGED-PURITY",
+          "patch": "PATCH-063",
+          "title": "新建/无状态 Bot 默认全关白名单、section-templates.json 动态读取、自动提炼强制 staged.json 与零专名纯净度",
+          "intent": "存量 imported-skills.json 100% 兼容；运行时按需读取 skill-state/section-templates.json（缺失或异常 Fail-Closed 为 allow: []）；自动技能提炼强校验 <=2,560B 与禁 /Users/<user>/ 并仅落入 staged.json；宿主源码与编译包零具体项目/部门专名硬编码。",
+          "check": "skill_portability_and_allowlist",
           "blocking": true
         }
       ]

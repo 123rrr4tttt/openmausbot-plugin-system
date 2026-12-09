@@ -247,10 +247,10 @@ index 527a18a..faae166 100644
    return { text: lines.filter((_, index) => !drop.has(index)).join("\n"), byTopic };
 diff --git a/server/memory-promotion.test.ts b/server/memory-promotion.test.ts
 new file mode 100644
-index 0000000..d960a51
+index 0000000..5d6c8e3
 --- /dev/null
 +++ b/server/memory-promotion.test.ts
-@@ -0,0 +1,342 @@
+@@ -0,0 +1,353 @@
 +import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 +import { tmpdir } from "node:os";
 +import { join } from "node:path";
@@ -283,14 +283,14 @@ index 0000000..d960a51
 +  it("derives clean scope tokens from ContextDomain and strips generic stopwords from aliases", () => {
 +    const domain: ContextDomain = {
 +      groupId: "g-1",
-+      projectRoot: "/Users/tester/projects/openmausbot-plugins",
++      projectRoot: "/Users/alice/projects/widget-platform",
 +      botProjectKey: "b1:core-arch",
 +      lineageRoots: new Set(["fork:t1"]),
-+      effectiveCwd: "/Users/tester/projects/openmausbot-plugins",
-+      roomName: "OpenMausBot Core",
-+      threadTitle: "Patchset",
++      effectiveCwd: "/Users/alice/projects/widget-platform",
++      roomName: "Platform Core",
++      threadTitle: "Release",
 +    };
-+    expect(deriveScopeFromDomain(domain)).toEqual(["openmausbot-plugins", "OpenMausBot Core", "core-arch"]);
++    expect(deriveScopeFromDomain(domain)).toEqual(["widget-platform", "Platform Core", "core-arch"]);
 +    expect(sanitizeTopicAliases(["context", "语境", "层", "故障", "hotupdate", "AI", "sandbox-src", "hotupdate"])).toEqual([
 +      "hotupdate",
 +      "AI",
@@ -299,15 +299,26 @@ index 0000000..d960a51
 +  });
 +
 +  it("detects minute-by-minute telemetry and one-shot round status while preserving durable operational baselines", () => {
-+    expect(isEphemeralTelemetryLine("19:34，砺石和 Sage 的模型请求仍然开着，截至 19:35 共有 61 条调用被标为 502。")).toBe(true);
-+    expect(isEphemeralTelemetryLine("本轮验契已经结束。")).toBe(true);
++    expect(isEphemeralTelemetryLine("19:34，Builder 和 Sage 的模型请求仍然开着，截至 19:35 共有 61 条调用被标为 502。")).toBe(true);
++    expect(isEphemeralTelemetryLine("本轮回查任务已经结束。")).toBe(true);
 +    expect(isEphemeralTelemetryLine("排障基线：Gemini 长等待触发 unexpected EOF 时优先核查代理出站超时。")).toBe(false);
 +    expect(isEphemeralTelemetryLine("The person lives in Pune and prefers concise answers.")).toBe(false);
 +  });
 +
 +  it("gates single-role/single-project preferences out of global L0 About me while allowing true global invariants", () => {
-+    expect(evaluateGlobalAboutMeGate("王亦梁希望数学讲解保持深层比喻，每次只推进一条核心概念（「一条一条来」）。").allowGlobal).toBe(false);
++    expect(evaluateGlobalAboutMeGate("Alex 希望讲解保持深层比喻，每次只推进一条核心概念（「一条一条来」）。").allowGlobal).toBe(false);
 +    expect(evaluateGlobalAboutMeGate("The person prefers lecture-note excerpts when studying topology.", { layer: "bot" }).allowGlobal).toBe(false);
++    expect(evaluateGlobalAboutMeGate("Keep builds reproducible in widget-platform.", {
++      domain: {
++        groupId: null,
++        projectRoot: "/Users/alice/projects/widget-platform",
++        botProjectKey: null,
++        lineageRoots: new Set(),
++        effectiveCwd: "/Users/alice/projects/widget-platform",
++        roomName: null,
++        threadTitle: null,
++      },
++    }).allowGlobal).toBe(false);
 +    expect(evaluateGlobalAboutMeGate("The person lives in Pune.").allowGlobal).toBe(true);
 +    expect(evaluateGlobalAboutMeGate("The person is vegetarian.").allowGlobal).toBe(true);
 +    expect(evaluateGlobalAboutMeGate("所有部门深度交流统一采用文档方式。").allowGlobal).toBe(true);
@@ -333,27 +344,27 @@ index 0000000..d960a51
 +  it("auto-binds domain scope on captured topics, sinks ephemeral telemetry to daily log, and keeps local role prefs out of global About me", async () => {
 +    const aboutMeSaved: string[] = [];
 +    const ombDomain: ContextDomain = {
-+      groupId: "g-omb",
-+      projectRoot: "/projects/openmausbot-plugins",
++      groupId: "g-platform",
++      projectRoot: "/projects/widget-platform",
 +      botProjectKey: null,
 +      lineageRoots: new Set(["fork:t1"]),
-+      effectiveCwd: "/projects/openmausbot-plugins",
-+      roomName: "OpenMausBot Core",
++      effectiveCwd: "/projects/widget-platform",
++      roomName: "Platform Core",
 +      threadTitle: "Context Sheaf",
 +    };
 +
 +    const upkeep = createMemoryUpkeep({
-+      bots: () => [{ id: BOT_ID, name: "拓维" }],
-+      bot: () => ({ id: BOT_ID, name: "拓维" }),
++      bots: () => [{ id: BOT_ID, name: "Atlas" }],
++      bot: () => ({ id: BOT_ID, name: "Atlas" }),
 +      engine: () => ({
 +        generateText: async (prompt) => {
 +          if (prompt.includes("CAPTURE")) {
 +            return JSON.stringify([
 +              {
-+                text: "王亦梁希望数学讲解保持深层比喻，每次只推进一条核心概念（「一条一条来」）。",
++                text: "Alex 希望讲解保持深层比喻，每次只推进一条核心概念（「一条一条来」）。",
 +                kind: "preference",
 +                layer: "bot",
-+                evidence: "数学讲解保持深层比喻，每次只推进一条核心概念",
++                evidence: "讲解保持深层比喻，每次只推进一条核心概念",
 +                aboutUser: true,
 +                noted: true,
 +                confidence: 0.95,
@@ -413,7 +424,7 @@ index 0000000..d960a51
 +    // Captured topic auto-bound deterministic domain scope + model scope and stripped generic "context" alias
 +    const topicText = readMemoryTopic(BOT_ID, "hotupdates.md") ?? "";
 +    const header = parseTopicHeader(topicText);
-+    expect(header.scope).toEqual(["openmausbot-plugins", "OpenMausBot Core", "patchset"]);
++    expect(header.scope).toEqual(["widget-platform", "Platform Core", "patchset"]);
 +    expect(header.aliases).toEqual(["hotupdate", "patchset"]);
 +  });
 +
@@ -427,12 +438,12 @@ index 0000000..d960a51
 +    writeFileSync(join(threadsDir, "t-b.md"), "- 2026-11-29 · Confirmed: topicPassages and memoryPassages FTS must share one scope guard in context sheaf.\n");
 +
 +    const sharedDomain: ContextDomain = {
-+      groupId: "g-omb",
-+      projectRoot: "/projects/openmausbot-plugins",
++      groupId: "g-platform",
++      projectRoot: "/projects/widget-platform",
 +      botProjectKey: null,
 +      lineageRoots: new Set(["fork:t-a"]),
-+      effectiveCwd: "/projects/openmausbot-plugins",
-+      roomName: "OpenMausBot Core",
++      effectiveCwd: "/projects/widget-platform",
++      roomName: "Platform Core",
 +      threadTitle: "Sheaf",
 +    };
 +
@@ -446,8 +457,8 @@ index 0000000..d960a51
 +
 +    let modelCalls = 0;
 +    const upkeep = createMemoryUpkeep({
-+      bots: () => [{ id: BOT_ID, name: "拓维" }],
-+      bot: () => ({ id: BOT_ID, name: "拓维" }),
++      bots: () => [{ id: BOT_ID, name: "Atlas" }],
++      bot: () => ({ id: BOT_ID, name: "Atlas" }),
 +      engine: () => ({
 +        generateText: async (prompt) => {
 +          modelCalls += 1;
@@ -467,7 +478,7 @@ index 0000000..d960a51
 +              {
 +                action: "assign_scope",
 +                topic: "legacy.md",
-+                scope: ["openmausbot-plugins"],
++                scope: ["widget-platform"],
 +                aliases: ["kernel", "architecture"],
 +              },
 +            ],
@@ -489,12 +500,12 @@ index 0000000..d960a51
 +
 +    const promotedTopic = readMemoryTopic(BOT_ID, "context-sheaf.md") ?? "";
 +    const promotedHeader = parseTopicHeader(promotedTopic);
-+    expect(promotedHeader.scope).toEqual(["openmausbot-plugins", "OpenMausBot Core", "context-sheaf"]);
++    expect(promotedHeader.scope).toEqual(["widget-platform", "Platform Core", "context-sheaf"]);
 +    expect(promotedHeader.aliases).toEqual(["topicScopeAllows", "recall-gate"]);
 +    expect(promotedTopic).toContain("Both topicPassages and memoryPassages FTS must enforce");
 +
 +    const scopedLegacy = readMemoryTopic(BOT_ID, "legacy.md") ?? "";
-+    expect(parseTopicHeader(scopedLegacy).scope).toEqual(["openmausbot-plugins"]);
++    expect(parseTopicHeader(scopedLegacy).scope).toEqual(["widget-platform"]);
 +    expect(parseTopicHeader(scopedLegacy).aliases).toEqual(["kernel", "architecture"]);
 +    expect(scopedLegacy).toContain("- Immutable body line.");
 +
@@ -595,7 +606,7 @@ index 0000000..d960a51
 +});
 diff --git a/server/memory-promotion.ts b/server/memory-promotion.ts
 new file mode 100644
-index 0000000..2fcdd72
+index 0000000..5d61161
 --- /dev/null
 +++ b/server/memory-promotion.ts
 @@ -0,0 +1,481 @@
@@ -712,10 +723,10 @@ index 0000000..2fcdd72
 +}
 +
 +const GLOBAL_L0_SIGNAL_RE =
-+  /(?:\b(?:all assistants|every bot|across (?:all )?projects|global(?:ly)?|my name|live in|lives in|based in|timezone|time zone|diet|vegetarian|vegan|allerg(?:y|ic)|language|pronouns|reply in|speak in|concise answers|short answers)\b|所有助手|所有部门|跨部门|跨项目|全局|通用目录|统一采用文档方式|优先交给|居住|时区|过敏|饮食)/i;
++  /(?:\b(?:all assistants|every bot|across (?:all )?projects|global(?:ly)?|my name|live in|lives in|based in|timezone|time zone|diet|vegetarian|vegan|allerg(?:y|ic)|language|pronouns|reply in|speak in|concise answers|short answers)\b|所有助手|所有部门|跨部门|跨项目|全局|全部助手|居住|时区|过敏|饮食|语言偏好)/i;
 +
 +const LOCAL_ROLE_OR_PROJECT_RE =
-+  /(?:\b(?:lecture[- ]note|tutoring|metaphor|formula|latex|katex|patch-\d+|sandbox-src|hotupdate|lean\s*4?|topos|fibration|sheaf)\b|讲义|伴读|比喻|公式|定理|引理|单条回复|一条一条来|概念工作台|信息处理核|度量阶级学|科学布尔什维|补丁台账|热更新|沙箱|巡检水位)/i;
++  /(?:\b(?:this (?:bot|repo|repository|project|workspace|room|channel|thread)|only in this|single[- ](?:role|project|repo)|lecture[- ]note|tutoring|study[- ]session|step[- ]by[- ]step|one[- ]at[- ]a[- ]time|code[- ]review|pull[- ]request|commit[- ]message|metaphor|analogy|formula|diagram)\b|仅限?(?:本|当前|该)(?:项目|仓库|目录|房间|对话|助手|角色)|单一(?:项目|角色)|讲义|伴读|比喻|类比|公式|定理|引理|推导|单条回复|一条一条来|一步一步|代码审查|提交信息)/i;
 +
 +export interface GlobalAboutMeGateResult {
 +  allowGlobal: boolean;

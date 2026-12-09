@@ -69,6 +69,22 @@ cleanup() {
 }
 trap cleanup EXIT
 
+NODE_MAJOR="$(node -p 'Number(process.versions.node.split(".")[0])' 2>/dev/null || echo 0)"
+if [[ "$NODE_MAJOR" -lt 24 && -x "$HOME/.local/node-v24/bin/node" ]]; then
+  export PATH="$HOME/.local/node-v24/bin:$PATH"
+  NODE_MAJOR="$(node -p 'Number(process.versions.node.split(".")[0])' 2>/dev/null || echo 0)"
+fi
+ELECTRON_NODE_BIN="$SANDBOX_SRC/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"
+if [[ "$NODE_MAJOR" -lt 24 && -x "$ELECTRON_NODE_BIN" ]]; then
+  mkdir -p "$TMP_BUILD/.node24-bin"
+  cat > "$TMP_BUILD/.node24-bin/node" <<SHIM
+#!/usr/bin/env bash
+ELECTRON_RUN_AS_NODE=1 exec "$ELECTRON_NODE_BIN" "\$@"
+SHIM
+  chmod +x "$TMP_BUILD/.node24-bin/node"
+  export PATH="$TMP_BUILD/.node24-bin:$PATH"
+fi
+
 echo "============================================================"
 echo "OpenMausBot Local Hot-Update Builder (Zero Re-Sign)"
 echo "  Release ID    : $RELEASE_ID"
@@ -199,6 +215,12 @@ echo "==> [4/5] Running verification gate + Vite/Server build..."
     server/room-queue.test.ts
     server/drivers/prompt-split-leaves.test.ts
     server/skill-contextualization.test.ts
+    src/components/App.window-card-clip.test.ts
+    server/imported-skills.test.ts
+    server/routes/bots-create.test.ts
+    server/new-bot-defaults.test.ts
+    server/skill-review.test.ts
+    server/skills.test.ts
     server/checkpoints-pool.test.ts
     server/side-jobs-guard.test.ts
     src/state/live-reply-cjk.test.ts
