@@ -1,3 +1,29 @@
+diff --git a/scripts/control-omb.ts b/scripts/control-omb.ts
+index 0596e6e..29b9502 100644
+--- a/scripts/control-omb.ts
++++ b/scripts/control-omb.ts
+@@ -132,7 +132,7 @@ export interface VerificationServer {
+  * on PATH, and nothing else from the parent shell or this machine's CLIs. */
+ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, dataDir: string, port: number): NodeJS.ProcessEnv {
+   const childEnv: NodeJS.ProcessEnv = {};
+-  const platformKeys = new Set(["SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "LANG", "LC_ALL", "TZ"]);
++  const platformKeys = new Set(["SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "LANG", "LC_ALL", "TZ", "ELECTRON_RUN_AS_NODE"]);
+   for (const [key, value] of Object.entries(parentEnv)) {
+     const normalized = key.toUpperCase();
+     if (value && platformKeys.has(normalized)) childEnv[normalized] = value;
+@@ -157,8 +157,10 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
+     FAKE_CLAUDE_MODE: parentEnv.FAKE_CLAUDE_MODE || "happy",
+     FAKE_CLAUDE_DUMP: join(dataDir, "fake-claude-dump.json"),
+     // POSIX resolves the fake CLI's `#!/usr/bin/env node` shebang through PATH;
+-    // Windows resolves it through spawnCli without a shell.
+-    PATH: dirname(process.execPath),
++    // Windows resolves it through spawnCli without a shell. When Electron acts as Node 24 via a node24 shim dir, keep that shim dir on PATH.
++    PATH: parentEnv.ELECTRON_RUN_AS_NODE && parentEnv.PATH
++      ? [dirname(process.execPath), ...parentEnv.PATH.split(delimiter).filter((dir) => dir.includes("node24"))].join(delimiter)
++      : dirname(process.execPath),
+     // Without it the server also scans /opt/homebrew/bin, /usr/local/bin and the
+     // login shell's PATH, finding a developer's own engine CLIs that CI lacks.
+     OMB_TEST_SEALED_PATH: "1",
 diff --git a/server/admission.ts b/server/admission.ts
 index 15a25a1..545ea82 100644
 --- a/server/admission.ts
@@ -226,16 +252,206 @@ index 0000000..cc115e7
 +export function compactAdvertisedSchema(schema: Json): Json {
 +  return compact(schema, false) as Json;
 +}
+diff --git a/server/app-settings/registry.ts b/server/app-settings/registry.ts
+index 59bd6f0..36a538f 100644
+--- a/server/app-settings/registry.ts
++++ b/server/app-settings/registry.ts
+@@ -216,8 +216,8 @@ export function createSettingsRegistry(deps: RegistryDeps): SettingEntry[] {
+       },
+     }),
+     writable({
+-      id: "threads.maxConcurrentPerBot", label: "Threads per bot", help: "How many conversations one bot may work on at once.", where: "parallel",
+-      synonyms: ["concurrent", "parallel", "limit", "limits", "thread limit"], value: z.number().int().min(1).max(MAX_CONCURRENT_BOT_THREADS), allowed: `1 to ${MAX_CONCURRENT_BOT_THREADS}`,
++      id: "threads.maxConcurrentPerBot", label: "Threads per bot", help: "How many conversations one bot may work on at once (0 removes the limit).", where: "parallel",
++      synonyms: ["concurrent", "parallel", "limit", "limits", "thread limit"], value: z.number().int().min(0).max(MAX_CONCURRENT_BOT_THREADS), allowed: `0 (no limit), or 1 to ${MAX_CONCURRENT_BOT_THREADS}`,
+       current: () => cfg().threads?.maxConcurrentPerBot ?? defaultBotThreads(), write: config((maxConcurrentPerBot: number) => ({ threads: { maxConcurrentPerBot } })),
+     }),
+     writable({
+diff --git a/server/bot-attachment.test.ts b/server/bot-attachment.test.ts
+index 5822350..e322969 100644
+--- a/server/bot-attachment.test.ts
++++ b/server/bot-attachment.test.ts
+@@ -23,7 +23,7 @@ vi.mock("node:fs/promises", async (original) => {
+ // attachments.ts reads DATA_DIR at import time.
+ const DATA_ROOT = mkdtempSync(join(tmpdir(), "omb-bot-attachment-"));
+ process.env.OMB_DATA_DIR = join(DATA_ROOT, "data");
+-const { attachForTurn, contentUploadId, deliveredCopy, guestWorkspaceToHost, saveBotAttachment } = await import("./bot-attachment.ts");
++const { attachForTurn, authorizedSavedFileRoots, contentUploadId, deliveredCopy, guestWorkspaceToHost, saveBotAttachment } = await import("./bot-attachment.ts");
+ const { ATTACHMENTS_DIR, ATTACHMENTS_MAX_BYTES, FILE_MAX_BYTES, PREVIEW_MAX_BYTES, __resetAttachmentAccountingForTests } = await import("./attachments.ts");
+ 
+ const WORK = join(DATA_ROOT, "work");
+@@ -561,3 +561,132 @@ describe("saveBotAttachment for a file attached to the conversation", () => {
+     await expect(saveBotAttachment({ path: other, roots: [WORK], attached: () => [] })).rejects.toMatchObject({ status: 403 });
+   });
+ });
++
++describe("saveBotAttachment with allowUnderRefused under a hidden .openmausbot DATA_DIR", () => {
++  const HIDDEN_DATA = join(DATA_ROOT, ".openmausbot");
++  const botId = "gewu";
++  const threadId = "thread-cur";
++  const requesterBotId = "tuowei";
++  const requesterThreadId = "req-thread-1";
++
++  beforeAll(() => {
++    mkdirSync(join(HIDDEN_DATA, "task-workspaces", botId, "thread-report"), { recursive: true });
++    mkdirSync(join(HIDDEN_DATA, "task-workspaces", botId, threadId, "inbox", "tuowei", "a1"), { recursive: true });
++    mkdirSync(join(HIDDEN_DATA, "workspaces", botId, "reports"), { recursive: true });
++    mkdirSync(join(HIDDEN_DATA, "task-workspaces", requesterBotId, requesterThreadId), { recursive: true });
++    mkdirSync(join(HIDDEN_DATA, "task-workspaces", requesterBotId, "other-thread"), { recursive: true });
++    mkdirSync(join(HIDDEN_DATA, "task-workspaces", "otto", "thread-x"), { recursive: true });
++    mkdirSync(join(HIDDEN_DATA, "workspaces", "otto"), { recursive: true });
++    mkdirSync(join(HIDDEN_DATA, "logs"), { recursive: true });
++    mkdirSync(join(HIDDEN_DATA, "events"), { recursive: true });
++    mkdirSync(join(HIDDEN_DATA, "checkpoints"), { recursive: true });
++    mkdirSync(join(HIDDEN_DATA, "providers"), { recursive: true });
++    mkdirSync(join(HIDDEN_DATA, "local-updates"), { recursive: true });
++  });
++
++  const allowUnderRefused = () => authorizedSavedFileRoots({
++    dataDir: HIDDEN_DATA,
++    botId,
++    threadId,
++    requester: { botId: requesterBotId, threadId: requesterThreadId },
++  });
++
++  it("attaches authorized task-workspaces, workspaces, inbox, and active requester task deliverables saved this turn", async () => {
++    const since = Date.now() - 5_000;
++    const files = [
++      join(HIDDEN_DATA, "task-workspaces", botId, "thread-report", "geo-report.md"),
++      join(HIDDEN_DATA, "workspaces", botId, "reports", "summary.md"),
++      join(HIDDEN_DATA, "task-workspaces", botId, threadId, "inbox", "tuowei", "a1", "brief.md"),
++      join(HIDDEN_DATA, "task-workspaces", requesterBotId, requesterThreadId, "final-deliverable.md"),
++    ];
++    for (const file of files) {
++      writeFileSync(file, `# ok ${file}\n`);
++      const saved = await saveBotAttachment({
++        path: file,
++        roots: [WORK],
++        savedThisTurn: { since, refuse: [HIDDEN_DATA], allowUnderRefused: allowUnderRefused() },
++      });
++      expect(saved.attachment).toMatchObject({ kind: "file", source: realpathSync.native(file) });
++      expect(readFileSync(saved.attachment.path, "utf8")).toBe(`# ok ${file}\n`);
++    }
++  });
++
++  it("strictly refuses hidden files, credentials/state/db files, unauthorized bot/requester dirs, DATA_DIR internals, and VM turns", async () => {
++    const since = Date.now() - 5_000;
++    const ownDir = join(HIDDEN_DATA, "task-workspaces", botId, "thread-report");
++    const savedThisTurn = { since, refuse: [HIDDEN_DATA], allowUnderRefused: allowUnderRefused(), allowExisting: true };
++
++    const blockedFiles = [
++      join(ownDir, ".env"),
++      join(ownDir, ".env.production"),
++      join(ownDir, ".git", "config"),
++      join(ownDir, ".DS_Store"),
++      join(ownDir, "._geo-report.md"),
++      join(ownDir, ".secrets", "token.txt"),
++      join(ownDir, ".openmausbot-secrets", "secret.txt"),
++      join(ownDir, "credentials.json"),
++      join(ownDir, "config.json"),
++      join(ownDir, "bots.json"),
++      join(ownDir, "private.pem"),
++      join(ownDir, "server.key"),
++      join(ownDir, "id_rsa"),
++      join(ownDir, "id_ed25519"),
++      join(ownDir, "runtime.db"),
++      join(ownDir, "attachment-names.key"),
++      join(HIDDEN_DATA, "task-workspaces", "otto", "thread-x", "report.md"),
++      join(HIDDEN_DATA, "task-workspaces", requesterBotId, "other-thread", "private.md"),
++      join(HIDDEN_DATA, "workspaces", "otto", "MEMORY.md"),
++      join(HIDDEN_DATA, "config.json"),
++      join(HIDDEN_DATA, "logs", "server.log"),
++      join(HIDDEN_DATA, "events", "log.json"),
++      join(HIDDEN_DATA, "checkpoints", "snap.txt"),
++      join(HIDDEN_DATA, "providers", "creds.json"),
++      join(HIDDEN_DATA, "local-updates", "patch.txt"),
++    ];
++    for (const file of blockedFiles) {
++      mkdirSync(join(file, ".."), { recursive: true });
++      writeFileSync(file, "restricted");
++      await expect(saveBotAttachment({ path: file, roots: [WORK], savedThisTurn }), file)
++        .rejects.toMatchObject({ status: 403 });
++    }
++
++    // Lexical .. traversal
++    await expect(saveBotAttachment({
++      path: `${ownDir}/../../otto/thread-x/report.md`,
++      roots: [WORK],
++      savedThisTurn,
++    })).rejects.toMatchObject({ status: 403 });
++
++    // VM turns never use savedThisTurn even with allowUnderRefused
++    const validFile = join(ownDir, "vm-blocked.md");
++    writeFileSync(validFile, "# vm should not read host\n");
++    await expect(saveBotAttachment({
++      path: validFile,
++      roots: [WORK],
++      guest: { root: "/home/cua/workspace", host: VM_HOME },
++      savedThisTurn,
++    })).rejects.toMatchObject({ status: 403 });
++  });
++
++  it.skipIf(process.platform === "win32")("refuses symlink escapes inside authorized task-workspaces to DATA_DIR, other bots, and /etc", async () => {
++    const since = Date.now() - 5_000;
++    const ownDir = join(HIDDEN_DATA, "task-workspaces", botId, "thread-report");
++    const savedThisTurn = { since, refuse: [HIDDEN_DATA], allowUnderRefused: allowUnderRefused(), allowExisting: true };
++    const dataConfig = join(HIDDEN_DATA, "config.json");
++    const otherBotDoc = join(HIDDEN_DATA, "task-workspaces", "otto", "thread-x", "secret.md");
++    writeFileSync(dataConfig, '{"key":"secret"}');
++    writeFileSync(otherBotDoc, "other bot secret");
++
++    const escapes = [
++      { link: join(ownDir, "escape-config.md"), target: dataConfig },
++      { link: join(ownDir, "escape-other.md"), target: otherBotDoc },
++      ...(existsSync("/etc/hosts") ? [{ link: join(ownDir, "escape-etc.md"), target: "/etc/hosts" }] : []),
++    ];
++    for (const { link, target } of escapes) {
++      rmSync(link, { force: true });
++      symlinkSync(target, link);
++      await expect(saveBotAttachment({ path: link, roots: [WORK], savedThisTurn }), link)
++        .rejects.toMatchObject({ status: 403, code: "outside_workspace" });
++    }
++  });
++});
 diff --git a/server/bot-attachment.ts b/server/bot-attachment.ts
-index ab30df0..3fd1bf9 100644
+index ab30df0..bcef434 100644
 --- a/server/bot-attachment.ts
 +++ b/server/bot-attachment.ts
-@@ -64,7 +64,7 @@ export interface SaveBotAttachmentInput {
+@@ -16,10 +16,27 @@ import {
+   saveFile,
+   saveImage,
+ } from "./attachments.ts";
+-import { mimeFor, openFileSavedSince, openMessageFile, referencedPathIdentity, type OpenedMessageFile } from "./message-file.ts";
++import {
++  authorizedSavedFileRoots,
++  isSensitiveAttachmentFile,
++  mimeFor,
++  openFileSavedSince,
++  openMessageFile,
++  referencedPathIdentity,
++  type AuthorizedSavedFileRootsOptions,
++  type OpenedMessageFile,
++  type OpenFileSavedSinceOptions,
++} from "./message-file.ts";
+ import type { ConversationAttachment } from "./conversation-attachments.ts";
+ import type { Message } from "./store.ts";
+ 
++export {
++  authorizedSavedFileRoots,
++  isSensitiveAttachmentFile,
++  type AuthorizedSavedFileRootsOptions,
++  type OpenFileSavedSinceOptions,
++};
++
+ export type BotAttachment = NonNullable<Message["attachments"]>[number];
+ 
+ export const ATTACH_SUPPORTED_TYPES =
+@@ -64,7 +81,7 @@ export interface SaveBotAttachmentInput {
    roots: readonly string[];
    guest?: { root: string; host: string };
    /** A file this turn saved outside the roots, at a place the person named: one copied file, never a folder or a link grant. */
 -  savedThisTurn?: { since: number; refuse: readonly string[] };
-+  savedThisTurn?: { since: number; refuse: readonly string[]; allowExisting?: boolean };
++  savedThisTurn?: OpenFileSavedSinceOptions;
    /** Store the copy under a name made from its bytes, so the same file passed between bots again is kept once. */
    byContent?: boolean;
    /** The conversation's inbox of files other bots passed it: a place the bot may also send from, read without
@@ -289,6 +505,65 @@ index 92a4227..6a88a24 100644
 +    return null;
 +  }
 +}
+diff --git a/server/bot-thread-limits.ts b/server/bot-thread-limits.ts
+index 2511c81..c3840a2 100644
+--- a/server/bot-thread-limits.ts
++++ b/server/bot-thread-limits.ts
+@@ -2,8 +2,8 @@
+ import { boxMemory } from "./box-memory.ts";
+ import { engineMemory } from "./engine-memory.ts";
+ 
+-export const MAX_CONCURRENT_BOT_THREADS = 16;
+-const DEFAULT_THREADS_FLOOR = 3, BYTES_PER_DEFAULT_THREAD = 2 * 1024 ** 3;
++export const UNLIMITED_BOT_THREADS = 0;
++export const MAX_CONCURRENT_BOT_THREADS = 64;
+ 
+ /** Where the memory gate runs it decides, so only the ceiling applies; elsewhere nothing protects the machine. */
+ export interface BotThreadsHost { memoryGate: boolean; totalBytes: number; oneThreadPerBot: boolean }
+@@ -12,25 +12,34 @@ type SavedThreads = { threads?: { maxConcurrentPerBot?: number } };
+ /** The memory this server may use: its container's limit where one is set, not the machine's. */
+ export const botThreadsHost = (oneThreadPerBot = false): BotThreadsHost => ({ memoryGate: engineMemory.enabled, totalBytes: boxMemory().bytes, oneThreadPerBot });
+ 
+-export function defaultBotThreads(host: Pick<BotThreadsHost, "memoryGate" | "totalBytes"> = botThreadsHost()): number {
+-  if (host.memoryGate) return MAX_CONCURRENT_BOT_THREADS;
+-  return Math.min(MAX_CONCURRENT_BOT_THREADS, Math.max(DEFAULT_THREADS_FLOOR, Math.round(host.totalBytes / BYTES_PER_DEFAULT_THREAD)));
++export function defaultBotThreads(_host: Pick<BotThreadsHost, "memoryGate" | "totalBytes"> = botThreadsHost()): number {
++  return UNLIMITED_BOT_THREADS;
+ }
+ 
+-/** Separate work a person or a routine starts. A plan's limit outranks a saved number. */
+-export function maxConcurrentBotThreads(cfg: SavedThreads, host: BotThreadsHost = botThreadsHost()): number {
++/** Wire/stored representation: `0` means no per-bot concurrency ceiling; `1..MAX_CONCURRENT_BOT_THREADS` is an explicit cap. */
++export function configuredBotThreads(cfg: SavedThreads, host: BotThreadsHost = botThreadsHost()): number {
+   if (host.oneThreadPerBot) return 1;
+   return cfg.threads?.maxConcurrentPerBot ?? defaultBotThreads(host);
+ }
+ 
++/** Separate work a person or a routine starts. A plan's limit outranks a saved number; `0` (default) means unbounded. */
++export function maxConcurrentBotThreads(cfg: SavedThreads, host: BotThreadsHost = botThreadsHost()): number {
++  const configured = configuredBotThreads(cfg, host);
++  return configured <= UNLIMITED_BOT_THREADS ? Number.POSITIVE_INFINITY : configured;
++}
++
+ /** Work a bot's own turn started (its own thread, a hand-off). That turn may be waiting on it, so a plan's limit never holds
+  * it behind the turn that started it. */
+ export function maxConcurrentChildThreads(cfg: SavedThreads, host: BotThreadsHost = botThreadsHost()): number {
+-  return host.oneThreadPerBot ? MAX_CONCURRENT_BOT_THREADS : maxConcurrentBotThreads(cfg, host);
++  return host.oneThreadPerBot ? Number.POSITIVE_INFINITY : maxConcurrentBotThreads(cfg, host);
+ }
+ 
+ export function botThreadLimitText(cfg: SavedThreads, host: BotThreadsHost = botThreadsHost()): string {
+-  return host.oneThreadPerBot
+-    ? "Starter runs one thread at a time per bot — wait for it to finish, or move to a bigger plan to run more"
+-    : `this bot has reached its limit of ${maxConcurrentBotThreads(cfg, host)} parallel threads — wait for one to finish`;
++  if (host.oneThreadPerBot) {
++    return "Starter runs one thread at a time per bot — wait for it to finish, or move to a bigger plan to run more";
++  }
++  const limit = maxConcurrentBotThreads(cfg, host);
++  return Number.isFinite(limit)
++    ? `this bot has reached its limit of ${limit} parallel threads — wait for one to finish`
++    : "no parallel thread limit";
+ }
 diff --git a/server/browser-engine.ts b/server/browser-engine.ts
 index be955aa..c00c978 100644
 --- a/server/browser-engine.ts
@@ -626,6 +901,74 @@ index 4b4310f..5d54a3d 100644
    if (connectorServiceSlugsCache?.identity === identity) connectorServiceSlugsCache = { ...connectorServiceSlugsCache, at: -Infinity };
    if (connectorServiceSlugsRequest?.identity === identity) connectorServiceSlugsRequest = null;
  }
+diff --git a/server/config.test.ts b/server/config.test.ts
+index 12cc042..ee550f5 100644
+--- a/server/config.test.ts
++++ b/server/config.test.ts
+@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
+ import { pathToFileURL } from "node:url";
+ 
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+-import { botThreadLimitText, defaultBotThreads, maxConcurrentBotThreads, maxConcurrentChildThreads } from "./bot-thread-limits.ts";
++import { botThreadLimitText, configuredBotThreads, defaultBotThreads, maxConcurrentBotThreads, maxConcurrentChildThreads } from "./bot-thread-limits.ts";
+ import type { JsonValue } from "./schema.ts";
+ import { imageSlots } from "./image-generation.ts";
+ 
+@@ -153,24 +153,33 @@ describe("configuration boundaries", () => {
+     expect(() => parseConfigPatch({ tts: { hearLanguage: "english" } })).toThrow("hearLanguage");
+   });
+ 
+-  it("defaults to what each host holds, and a saved number wins except over a plan's limit", () => {
++  it("defaults to unlimited per-bot threads unless a saved number or plan limit applies", () => {
+     const GB = 1024 ** 3;
+     const desktop = (gb: number) => ({ memoryGate: false, totalBytes: gb * GB, oneThreadPerBot: false });
+-    for (const [gb, threads] of [[2, 3], [4, 3], [8, 4], [16, 8], [26, 13], [32, 16], [128, 16]] as const) expect(maxConcurrentBotThreads({}, desktop(gb))).toBe(threads);
+-    expect(maxConcurrentBotThreads({}, desktop(15.8)), "a 16 GB machine reports a little less").toBe(8);
+-    for (const gb of [2, 8]) expect(maxConcurrentBotThreads({}, { memoryGate: true, totalBytes: gb * GB, oneThreadPerBot: false }), "the memory gate decides").toBe(16);
++    for (const gb of [2, 4, 8, 16, 26, 32, 128] as const) {
++      expect(configuredBotThreads({}, desktop(gb))).toBe(0);
++      expect(maxConcurrentBotThreads({}, desktop(gb))).toBe(Number.POSITIVE_INFINITY);
++    }
++    for (const gb of [2, 8]) {
++      expect(maxConcurrentBotThreads({}, { memoryGate: true, totalBytes: gb * GB, oneThreadPerBot: false })).toBe(Number.POSITIVE_INFINITY);
++    }
++    expect(maxConcurrentBotThreads({ threads: { maxConcurrentPerBot: 0 } }, desktop(64))).toBe(Number.POSITIVE_INFINITY);
+     expect(maxConcurrentBotThreads({ threads: { maxConcurrentPerBot: 2 } }, desktop(64))).toBe(2);
+     expect(maxConcurrentBotThreads({ threads: { maxConcurrentPerBot: 2 } }, { memoryGate: true, totalBytes: 8 * GB, oneThreadPerBot: false })).toBe(2);
+     const starter = { memoryGate: true, totalBytes: 2 * GB, oneThreadPerBot: true };
++    expect(configuredBotThreads({}, starter)).toBe(1);
+     expect(maxConcurrentBotThreads({}, starter)).toBe(1);
+     expect(maxConcurrentBotThreads({ threads: { maxConcurrentPerBot: 8 } }, starter), "a plan's limit is not a preference").toBe(1);
+-    expect(maxConcurrentChildThreads({}, starter), "a bot's own turn is never held behind itself").toBe(16);
++    expect(maxConcurrentChildThreads({}, starter), "a bot's own turn is never held behind itself").toBe(Number.POSITIVE_INFINITY);
+     expect(maxConcurrentChildThreads({ threads: { maxConcurrentPerBot: 2 } }, desktop(64)), "only a plan's limit lets children through").toBe(2);
+     expect(botThreadLimitText({}, starter)).toContain("Starter runs one thread at a time per bot");
++    expect(botThreadLimitText({}, desktop(16))).toBe("no parallel thread limit");
+     expect(botThreadLimitText({ threads: { maxConcurrentPerBot: 5 } }, desktop(16))).toBe("this bot has reached its limit of 5 parallel threads — wait for one to finish");
+-    expect(parseStoredConfig({ threads: { maxConcurrentPerBot: 16 } })).toEqual({ threads: { maxConcurrentPerBot: 16 } });
++    expect(parseStoredConfig({ threads: { maxConcurrentPerBot: 0 } })).toEqual({ threads: { maxConcurrentPerBot: 0 } });
++    expect(parseStoredConfig({ threads: { maxConcurrentPerBot: 64 } })).toEqual({ threads: { maxConcurrentPerBot: 64 } });
++    expect(maxConcurrentBotThreads(parseConfigPatch({ threads: { maxConcurrentPerBot: 0 } }))).toBe(Number.POSITIVE_INFINITY);
+     expect(maxConcurrentBotThreads(parseConfigPatch({ threads: { maxConcurrentPerBot: 1 } }))).toBe(1);
+-    for (const value of [0, -1, 17, 1.5, "10", null]) {
++    for (const value of [-1, 65, 1.5, "10", null]) {
+       expect(() => parseConfigPatch({ threads: { maxConcurrentPerBot: value } })).toThrow("threads.maxConcurrentPerBot");
+     }
+   });
+diff --git a/server/config.ts b/server/config.ts
+index ecd80fb..1ab9e5d 100644
+--- a/server/config.ts
++++ b/server/config.ts
+@@ -267,7 +267,8 @@ const cacheKeepWarmSchema = z.object({
+   windowMinutes: z.number().int().min(15).max(MAX_WINDOW_MINUTES).optional(),
+ }).strict();
+ const threadsConfigSchema = z.object({
+-  maxConcurrentPerBot: z.number().int().min(1).max(MAX_CONCURRENT_BOT_THREADS),
++  /** `0` means no per-bot concurrency limit (unbounded); `1..MAX_CONCURRENT_BOT_THREADS` sets an explicit cap. */
++  maxConcurrentPerBot: z.number().int().min(0).max(MAX_CONCURRENT_BOT_THREADS),
+   /** Byte cap for each thread's events/ and native/ log; absent means unbounded. */
+   eventLogMaxBytes: z.number().int().min(MIN_THREAD_EVENT_LOG_BYTES).max(MAX_THREAD_EVENT_LOG_BYTES).optional(),
+   /** Days a closed or archived thread's event logs survive; absent keeps them forever. */
 diff --git a/server/connector-proxy.test.ts b/server/connector-proxy.test.ts
 index 8ca3bde..140189e 100644
 --- a/server/connector-proxy.test.ts
@@ -1770,6 +2113,232 @@ index 5dde393..54fdcfd 100644
 +    return `${preview}\n\n[Large tool result: showed ${head.length} head + ${tail.length} tail of ${redacted.length} chars. The remaining output could not be saved. The original operation was not retried. Do not repeat an action just to retrieve its output.]`;
    }
  }
+diff --git a/server/drivers/model-placeholder-eof.test.ts b/server/drivers/model-placeholder-eof.test.ts
+new file mode 100644
+index 0000000..32c477c
+--- /dev/null
++++ b/server/drivers/model-placeholder-eof.test.ts
+@@ -0,0 +1,167 @@
++import { describe, expect, it, vi } from "vitest";
++import { normalizeAntigravityTurn } from "./antigravity.ts";
++import { antigravityTurnFailure } from "./antigravity-turn-outcome.ts";
++import {
++  classifyError,
++  extractPlaceholderModelKey,
++  isPlaceholderModelError,
++  isPlaceholderModelId,
++  isRecoverableMidTurnStreamOrPlaceholderError,
++} from "./retry.ts";
++import { TurnStops } from "../turn-outcome.ts";
++
++describe("PATCH-077 P0: MODEL_PLACEHOLDER_* fallback and mid-turn stream EOF resilience", () => {
++  describe("retry.ts error classification and recovery helpers", () => {
++    it("identifies MODEL_PLACEHOLDER_* keys and errors accurately", () => {
++      expect(isPlaceholderModelId("MODEL_PLACEHOLDER_M427")).toBe(true);
++      expect(isPlaceholderModelId("model_placeholder_foo_1")).toBe(true);
++      expect(isPlaceholderModelId("gemini-4-carbon")).toBe(false);
++      expect(isPlaceholderModelId(undefined)).toBe(false);
++
++      const err = "⚠ agent executor error: generating and executing: unknown model key MODEL_PLACEHOLDER_M427: model not found";
++      expect(extractPlaceholderModelKey(err)).toBe("MODEL_PLACEHOLDER_M427");
++      expect(isPlaceholderModelError(err)).toBe(true);
++      expect(isRecoverableMidTurnStreamOrPlaceholderError(err)).toBe("placeholder_model");
++    });
++
++    it("classifies stream reading error and unexpected EOF as transient connection_reset", () => {
++      const eof1 = "API error (attempt 1): stream reading error: unexpected EOF";
++      const eof2 = 'API error (attempt 1): request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": EOF';
++      expect(classifyError({ text: eof1 })).toEqual({ transient: true, reason: "connection_reset" });
++      expect(classifyError({ text: eof2 })).toEqual({ transient: true, reason: "connection_reset" });
++      expect(isRecoverableMidTurnStreamOrPlaceholderError(eof1)).toBe("stream_eof");
++      expect(isRecoverableMidTurnStreamOrPlaceholderError(eof2)).toBe("stream_eof");
++    });
++
++    it("never classifies auth, quota, safety, interrupted, or ordinary unknown models as mid-turn recoverable", () => {
++      expect(isRecoverableMidTurnStreamOrPlaceholderError("401 unauthorized: unexpected EOF")).toBeNull();
++      expect(isRecoverableMidTurnStreamOrPlaceholderError("You've hit your weekly limit: unexpected EOF")).toBeNull();
++      expect(isRecoverableMidTurnStreamOrPlaceholderError("cancelled by user after unexpected EOF")).toBeNull();
++      expect(isRecoverableMidTurnStreamOrPlaceholderError("Invalid params: model not found: gemini-does-not-exist")).toBeNull();
++      expect(classifyError({ text: "Invalid params: model not found: gemini-does-not-exist" })).toEqual({
++        transient: false,
++        reason: "unknown_model",
++      });
++    });
++  });
++
++  describe("normalizeAntigravityTurn smooth fallback to inherit with structured warning", () => {
++    it("falls back to inherit (undefined model/variant) on MODEL_PLACEHOLDER_* and logs structured JSON warning", () => {
++      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
++      try {
++        const normalized = normalizeAntigravityTurn(
++          { threadId: "t1", text: "hi", model: "MODEL_PLACEHOLDER_M427", variant: "high" } as any,
++          ["gemini-4-carbon", "gemini-4-neon"],
++        );
++        expect(normalized.model).toBeUndefined();
++        expect(normalized.variant).toBeUndefined();
++        expect(warn).toHaveBeenCalledTimes(1);
++        const logged = JSON.parse(String(warn.mock.calls[0]?.[0]));
++        expect(logged).toMatchObject({
++          event: "model.fallback",
++          driver: "antigravityAgent",
++          reason: "placeholder_model_key",
++          rawModel: "MODEL_PLACEHOLDER_M427",
++          fallback: "inherit",
++        });
++      } finally {
++        warn.mockRestore();
++      }
++    });
++
++    it("falls back to inherit on literal 'inherit' sentinel while preserving ordinary unoffered models for explicit refusal", () => {
++      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
++      try {
++        const sentinel = normalizeAntigravityTurn(
++          { threadId: "t1", text: "hi", model: "inherit", variant: "medium" } as any,
++          ["gemini-4-carbon", "gemini-4-neon"],
++          { default: "gemini-4-carbon", options: [{ id: "gemini-4-carbon", label: "Carbon" }] },
++        );
++        expect(sentinel.model).toBeUndefined();
++        expect(sentinel.variant).toBeUndefined();
++        expect(warn).toHaveBeenCalledTimes(1);
++        const logged = JSON.parse(String(warn.mock.calls[0]?.[0]));
++        expect(logged).toMatchObject({
++          event: "model.fallback",
++          reason: "inherit_sentinel",
++          rawModel: "inherit",
++          fallback: "inherit",
++        });
++
++        const unoffered = normalizeAntigravityTurn(
++          { threadId: "t1", text: "hi", model: "gemini-3.8-pro-high" } as any,
++          ["gemini-4-carbon", "gemini-4-neon"],
++        );
++        expect(unoffered.model).toBe("gemini-3.8-pro-high");
++
++        const valid = normalizeAntigravityTurn(
++          { threadId: "t1", text: "hi", model: "gemini-4-carbon" } as any,
++          ["gemini-4-carbon", "gemini-4-neon"],
++        );
++        expect(valid.model).toBe("gemini-4-carbon");
++      } finally {
++        warn.mockRestore();
++      }
++    });
++  });
++
++  describe("antigravityTurnFailure classification for placeholder model & stream EOF", () => {
++    const enc = new TextEncoder();
++
++    it("marks MODEL_PLACEHOLDER_* session step as server failure with acpSessionBroken=true", () => {
++      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
++      try {
++        const failure = antigravityTurnFailure(
++          "Google Gemini (Antigravity)",
++          "end_turn",
++          {
++            type: 17,
++            payload: enc.encode("generating and executing: unknown model key MODEL_PLACEHOLDER_M427: model not found"),
++            reachedModel: true,
++          },
++          Date.now(),
++        );
++        expect(failure).toBeDefined();
++        expect((failure as any).acpSessionBroken).toBe(true);
++        expect((failure as any).acpSessionFailure).toBe(true);
++        expect(failure?.message).toContain("MODEL_PLACEHOLDER_M427");
++      } finally {
++        warn.mockRestore();
++      }
++    });
++
++    it("marks stream reading error: unexpected EOF step as server failure instead of refused", () => {
++      const failure = antigravityTurnFailure(
++        "Google Gemini (Antigravity)",
++        "end_turn",
++        {
++          type: 17,
++          payload: enc.encode("API error (attempt 1): stream reading error: unexpected EOF"),
++          reachedModel: true,
++        },
++        Date.now(),
++      );
++      expect(failure).toBeDefined();
++      expect((failure as any).acpSessionFailure).toBe(true);
++      expect(failure?.message).toContain("unexpected EOF");
++    });
++  });
++
++  describe("TurnStops captures non-synthetic agent executor placeholder/EOF errors", () => {
++    it("records non-synthetic ⚠ agent executor error assistant_text for mid-turn recovery", () => {
++      const stops = new TurnStops();
++      stops.note({
++        eventId: "e1",
++        provider: "antigravityAgent",
++        threadId: "th-1",
++        turnId: "turn-1",
++        createdAt: new Date().toISOString(),
++        type: "item.completed",
++        itemType: "assistant_text",
++        text: "⚠ agent executor error: generating and executing: unknown model key MODEL_PLACEHOLDER_M427: model not found",
++      } as any);
++      const stop = stops.read("th-1", "turn-1");
++      expect(stop?.error).toContain("MODEL_PLACEHOLDER_M427");
++    });
++  });
++});
+diff --git a/server/drivers/retry.ts b/server/drivers/retry.ts
+index cb80642..cf6f12d 100644
+--- a/server/drivers/retry.ts
++++ b/server/drivers/retry.ts
+@@ -39,7 +39,7 @@ const TRANSIENT_PATTERNS: Array<{ pattern: RegExp; reason: TransientReason }> =
+   { pattern: /\bworkspace routing discovery (?:failed|timed out)\b/i, reason: "server_error" },
+   {
+     pattern:
+-      /\b(?:econnreset|econnrefused|epipe|etimedout|eai_again|unexpected_eof_while_reading|connection reset|connection refused|socket hang up|network error|fetch failed)\b/i,
++      /\b(?:econnreset|econnrefused|epipe|etimedout|eai_again|unexpected_eof_while_reading|unexpected\s+eof|stream reading error|connection reset|connection refused|socket hang up|network error|fetch failed)\b|streamGenerateContent[^:\n]*:\s*eof\b/i,
+     reason: "connection_reset",
+   },
+   { pattern: /\btimeout(ed)?\b|\btimed? out\b/i, reason: "timeout" },
+@@ -57,6 +57,39 @@ export const MODEL_NO_ROUTE = /\bunsupported package for\b|\bprovider\.no-route\
+ /** The same failure in the plain words a person is shown, which stay as final as the raw ones. */
+ const MODEL_NO_ROUTE_PLAIN = /\bcan't use (?:the|this bot's) model\b/i;
+ 
++/** Upstream Antigravity CLI internal placeholder model keys (e.g. `MODEL_PLACEHOLDER_M427`). */
++const PLACEHOLDER_MODEL_KEY_RE = /\b(MODEL_PLACEHOLDER_[A-Za-z0-9_-]+)\b/i;
++const PLACEHOLDER_MODEL_ID_RE = /^MODEL_PLACEHOLDER_[A-Za-z0-9_-]+$/i;
++const STREAM_EOF_RE = /\b(?:unexpected\s+eof|unexpected_eof_while_reading|stream reading error)\b|streamGenerateContent[^:\n]*:\s*eof\b/i;
++
++export function isPlaceholderModelId(model: string | undefined): boolean {
++  return typeof model === "string" && PLACEHOLDER_MODEL_ID_RE.test(model.trim());
++}
++
++export function extractPlaceholderModelKey(text: string): string | null {
++  const match = PLACEHOLDER_MODEL_KEY_RE.exec(text);
++  return match?.[1] ?? null;
++}
++
++export function isPlaceholderModelError(text: string): boolean {
++  return extractPlaceholderModelKey(text) !== null;
++}
++
++export type MidTurnRecoveryKind = "placeholder_model" | "stream_eof";
++
++/** Identifies mid-turn executor errors that are safe to hand off for bounded idempotent continuation
++ * once real progress was already made in the turn. Never matches safety blocks, auth, quota, or user stops. */
++export function isRecoverableMidTurnStreamOrPlaceholderError(text: string): MidTurnRecoveryKind | null {
++  if (!text || isProviderSafetyBlock(text)) return null;
++  for (const { pattern, reason } of TERMINAL_PATTERNS) {
++    if (reason === "unknown_model") continue;
++    if (pattern.test(text)) return null;
++  }
++  if (isPlaceholderModelError(text)) return "placeholder_model";
++  if (STREAM_EOF_RE.test(text)) return "stream_eof";
++  return null;
++}
++
+ const TERMINAL_PATTERNS: Array<{ pattern: RegExp; reason: TerminalReason }> = [
+   {
+     pattern: /\b(?:40[13]|unauthorized|forbidden|invalid api key|missing bearer|authentication required|not logged in|logged out)\b/i,
 diff --git a/server/harness-mcp-proxy.test.ts b/server/harness-mcp-proxy.test.ts
 index d4dda53..cee7afa 100644
 --- a/server/harness-mcp-proxy.test.ts
@@ -2284,6 +2853,26 @@ index 2e788fb..49eee0c 100644
      const snippet = brief.replace(/\s+/g, " ").trim().slice(0, 48);
      const task = existing ?? store.createTask(botId, `${room.name} · ${snippet || "room job"}`, false, undefined,
        { botId: sender.id, name: sender.name, threadId: roomThreadId, kind: "work", roomLane: true, at: Date.now() },
+diff --git a/server/host/room-new-thread.ts b/server/host/room-new-thread.ts
+index 6eacce1..91daf89 100644
+--- a/server/host/room-new-thread.ts
++++ b/server/host/room-new-thread.ts
+@@ -3,7 +3,6 @@ import { fitsOnOneLine } from "../bot-profile.ts";
+ import { redactSecretsInText } from "../redact.ts";
+ import type { Store } from "../store.ts";
+ 
+-const MAX_ROOM_THREADS_PER_TURN = 4;
+ const TITLE_MAX = 80;
+ 
+ export function openRoomThread({ store, turn, room, name, savingCredential }: {
+@@ -13,7 +12,6 @@ export function openRoomThread({ store, turn, room, name, savingCredential }: {
+   name: string | undefined;
+   savingCredential: boolean;
+ }): { status: number; body: Record<string, unknown> } {
+-  if ((turn.openedRoomThreads ?? 0) >= MAX_ROOM_THREADS_PER_TURN) return { status: 429, body: { error: "you can open at most 4 room threads in one turn" } };
+   if (savingCredential) return { status: 409, body: { error: "this room is securely saving a credential — try again when it finishes" } };
+   if (name !== undefined && (name.length > TITLE_MAX || !fitsOnOneLine(name))) return { status: 400, body: { error: "a new_thread title must fit on one line, at most 80 characters" } };
+   const task = store.createGroupTask(room.id, name === undefined ? undefined : redactSecretsInText(name));
 diff --git a/server/local-computer-proxy.test.ts b/server/local-computer-proxy.test.ts
 index 8f8a87d..fbfe4ab 100644
 --- a/server/local-computer-proxy.test.ts
@@ -2734,10 +3323,26 @@ index d46d8ec..2439f3f 100644
  
  export function closeMessageDb(): void {
 diff --git a/server/message-file.test.ts b/server/message-file.test.ts
-index 6dd57fc..04c9151 100644
+index 6dd57fc..a0f74b9 100644
 --- a/server/message-file.test.ts
 +++ b/server/message-file.test.ts
-@@ -17,6 +17,7 @@ import {
+@@ -1,5 +1,5 @@
+ import { execFileSync } from "node:child_process";
+-import { closeSync, constants, mkdirSync, mkdtempSync, openSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
++import { closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import { pathToFileURL } from "node:url";
+@@ -8,6 +8,8 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
+ import {
+   MESSAGE_FILE_DOWNLOAD_MAX_BYTES,
+   MESSAGE_FILE_MAX_BYTES,
++  authorizedSavedFileRoots,
++  isSensitiveAttachmentFile,
+   messageFileDisposition,
+   messageFileDownloadName,
+   messageAttachmentName,
+@@ -17,6 +19,7 @@ import {
    listMessageFolder,
    messageFolderEntryName,
    mimeFor,
@@ -2745,7 +3350,7 @@ index 6dd57fc..04c9151 100644
    openMessageFile,
    openMessageFolderEntry,
  } from "./message-file.ts";
-@@ -479,6 +480,8 @@ describe("message-linked files", () => {
+@@ -479,6 +482,8 @@ describe("message-linked files", () => {
        ["a.bz2", "application/x-bzip2"], ["a.xz", "application/x-xz"],
        ["build.tar.gz", "application/gzip"], ["BUILD.ZIP", "application/zip"], ["Site.Tar.Gz", "application/gzip"],
        ["a.cab", "application/octet-stream"], ["a.tar.zst", "application/octet-stream"], ["zip", "application/octet-stream"],
@@ -2754,7 +3359,7 @@ index 6dd57fc..04c9151 100644
      ] as const) expect(mimeFor(name), name).toBe(mime);
      // Content never decides the type: zip bytes under a .txt name stay text, text under a .zip name stays an archive.
      writeFileSync(join(workspace, "really-zip.txt"), "PK\x03\x04");
-@@ -499,4 +502,33 @@ describe("message-linked files", () => {
+@@ -499,4 +504,341 @@ describe("message-linked files", () => {
      expect(messageFileDownloadName("setup.exe", "4e8d.pdf")).toBe("setup.pdf");
      expect(messageFileDownloadName("preview.jpg", "4e8d.png")).toBe("preview.png");
    });
@@ -2787,12 +3392,471 @@ index 6dd57fc..04c9151 100644
 +      rmSync(appDataDir, { recursive: true, force: true });
 +    }
 +  });
++});
++
++describe("authorizedSavedFileRoots and allowUnderRefused security boundary", () => {
++  it("builds deduplicated authorized roots and drops malformed or hostile IDs and inbox roots", () => {
++    const dataDir = join(suite, ".openmausbot");
++    const validInbox = join(dataDir, "task-workspaces", "bot-a", "thread-2", "inbox");
++    expect(authorizedSavedFileRoots({
++      dataDir,
++      botId: "bot-a",
++      threadId: "thread-1",
++      inboxRoots: [
++        validInbox,
++        join(dataDir, "task-workspaces", "bot-a", "thread-1", "inbox"),
++        join(dataDir, "logs"),
++        `${dataDir}/task-workspaces/bot-a/../bot-b/t1/inbox`,
++        join(dataDir, "task-workspaces", "bot-b", "t1", "inbox"),
++        join(dataDir, "task-workspaces", "bot-a", "inbox"),
++        join(dataDir, "task-workspaces", ".hidden", "t1", "inbox"),
++        "relative/inbox",
++      ],
++      requester: { botId: "chief-1", threadId: "req-9" },
++    })).toEqual([
++      join(dataDir, "task-workspaces", "bot-a"),
++      join(dataDir, "workspaces", "bot-a"),
++      join(dataDir, "task-workspaces", "bot-a", "thread-1", "inbox"),
++      validInbox,
++      join(dataDir, "task-workspaces", "chief-1", "req-9"),
++    ]);
++
++    expect(authorizedSavedFileRoots({
++      dataDir,
++      botId: "../escape",
++      threadId: "thread-1",
++      requester: { botId: "chief-1", threadId: "../bad" },
++    })).toEqual([]);
++
++    expect(authorizedSavedFileRoots({
++      dataDir,
++      botId: ".hidden",
++      requester: { botId: "chief-1", threadId: "" },
++    })).toEqual([]);
++  });
++
++  it("identifies private keys, credentials, secrets, host state, and database files without blocking normal deliverables", () => {
++    for (const blocked of [
++      "/a/.openmausbot-secrets/token.txt",
++      "/a/.env",
++      "/a/.env.production",
++      "/a/server.key",
++      "/a/cert.PEM",
++      "/a/id_rsa",
++      "/a/id_ed25519",
++      "/a/id_ed25519.pub",
++      "/a/credentials.json",
++      "/a/gcp-credentials.yaml",
++      "/a/client_secret_123.json",
++      "/a/runtime.db",
++      "/a/runtime.db-wal",
++      "/a/config.json",
++      "/a/bots.json",
++      "/a/attachment-names.key",
++      "/a/secrets.yml",
++    ]) {
++      expect(isSensitiveAttachmentFile(blocked), blocked).toBe(true);
++    }
++
++    for (const safe of [
++      "/a/geo-report.md",
++      "/a/summary.json",
++      "/a/metrics.csv",
++      "/a/credentials-review.md",
++      "/a/chart.png",
++      "/a/archive.zip",
++    ]) {
++      expect(isSensitiveAttachmentFile(safe), safe).toBe(false);
++    }
++  });
++
++  it("permits authorized task-workspaces, workspaces, inbox, and active requester task folders under a hidden .openmausbot DATA_DIR while enforcing mtime", async () => {
++    const dataDir = join(suite, ".openmausbot");
++    rmSync(dataDir, { recursive: true, force: true });
++    try {
++      const ownTaskFile = join(dataDir, "task-workspaces", "botA", "thread-other", "geo-report.md");
++      const ownWorkspaceFile = join(dataDir, "workspaces", "botA", "deliverables", "summary.md");
++      const ownInboxFile = join(dataDir, "task-workspaces", "botA", "thread-cur", "inbox", "chief", "a1", "brief.md");
++      const requesterTaskFile = join(dataDir, "task-workspaces", "requesterBot", "req-thread", "handoff.md");
++      for (const file of [ownTaskFile, ownWorkspaceFile, ownInboxFile, requesterTaskFile]) {
++        mkdirSync(join(file, ".."), { recursive: true });
++        writeFileSync(file, `# deliverable ${file}\n`);
++      }
++
++      const allowUnderRefused = authorizedSavedFileRoots({
++        dataDir,
++        botId: "botA",
++        threadId: "thread-cur",
++        requester: { botId: "requesterBot", threadId: "req-thread" },
++      });
++      const since = Date.now() - 5_000;
++
++      for (const target of [
++        ownTaskFile,
++        pathToFileURL(ownTaskFile).href,
++        ownWorkspaceFile,
++        ownInboxFile,
++        requesterTaskFile,
++      ]) {
++        const opened = await openFileSavedSince(target, { since, refuse: [dataDir], allowUnderRefused });
++        expect(opened.bytes).toBeGreaterThan(0);
++        await opened.handle.close();
++      }
++
++      // Without allowExisting, stale files under whitelisted roots are still refused.
++      const hourAgo = new Date(Date.now() - 3_600_000);
++      utimesSync(ownTaskFile, hourAgo, hourAgo);
++      await expect(openFileSavedSince(ownTaskFile, { since: Date.now(), refuse: [dataDir], allowUnderRefused }))
++        .rejects.toMatchObject({ status: 403, code: "outside_workspace" });
++      const existing = await openFileSavedSince(ownTaskFile, { since: Date.now(), refuse: [dataDir], allowUnderRefused, allowExisting: true });
++      await existing.handle.close();
++    } finally {
++      rmSync(dataDir, { recursive: true, force: true });
++    }
++  });
++
++  it("blocks relative hidden segments, sensitive/credential/state/db files, unauthorized siblings, and DATA_DIR internals", async () => {
++    const dataDir = join(suite, ".openmausbot");
++    rmSync(dataDir, { recursive: true, force: true });
++    try {
++      const ownRoot = join(dataDir, "task-workspaces", "botA", "thread-1");
++      const reqRoot = join(dataDir, "task-workspaces", "requesterBot", "req-thread");
++      mkdirSync(ownRoot, { recursive: true });
++      mkdirSync(reqRoot, { recursive: true });
++
++      const allowUnderRefused = authorizedSavedFileRoots({
++        dataDir,
++        botId: "botA",
++        threadId: "thread-1",
++        requester: { botId: "requesterBot", threadId: "req-thread" },
++      });
++      const opts = { since: Date.now() - 5_000, refuse: [dataDir], allowUnderRefused, allowExisting: true };
++
++      // Red Line 1: any relative hidden segment under an authorized root
++      const hiddenCases = [
++        join(ownRoot, ".env"),
++        join(ownRoot, ".env.local"),
++        join(ownRoot, ".git", "config"),
++        join(ownRoot, ".ssh", "id_rsa"),
++        join(ownRoot, ".DS_Store"),
++        join(ownRoot, "._geo-report.md"),
++        join(ownRoot, ".secrets", "token.txt"),
++        join(ownRoot, ".openmausbot-secrets", "api.txt"),
++      ];
++      for (const file of hiddenCases) {
++        mkdirSync(join(file, ".."), { recursive: true });
++        writeFileSync(file, "secret");
++        await expect(openFileSavedSince(file, opts), file).rejects.toMatchObject({ status: 403 });
++      }
++
++      // Red Line 2: private keys, credentials, host state, and DB files even without leading dots
++      const sensitiveCases = [
++        join(ownRoot, "cert.pem"),
++        join(ownRoot, "tls.key"),
++        join(ownRoot, "id_rsa"),
++        join(ownRoot, "id_ed25519"),
++        join(ownRoot, "credentials.json"),
++        join(ownRoot, "runtime.db"),
++        join(ownRoot, "runtime.db-wal"),
++        join(ownRoot, "config.json"),
++        join(ownRoot, "bots.json"),
++        join(ownRoot, "attachment-names.key"),
++      ];
++      for (const file of sensitiveCases) {
++        writeFileSync(file, "sensitive");
++        await expect(openFileSavedSince(file, opts), file).rejects.toMatchObject({ status: 403, code: "secret_file" });
++      }
++
++      // Red Line 4: unauthorized sibling bots, prefix collisions, other requester threads, and DATA_DIR internals
++      const unauthorizedCases = [
++        join(dataDir, "task-workspaces", "otherBot", "t1", "report.md"),
++        join(dataDir, "task-workspaces", "botA2", "t1", "report.md"),
++        join(dataDir, "task-workspaces", "requesterBot", "other-thread", "private.md"),
++        join(dataDir, "workspaces", "otherBot", "MEMORY.md"),
++        join(dataDir, "workspaces", "MEMORY.md"),
++        join(dataDir, "config.json"),
++        join(dataDir, "bots.json"),
++        join(dataDir, "runtime.db"),
++        join(dataDir, "logs", "server.log"),
++        join(dataDir, "events", "events.jsonl"),
++        join(dataDir, "checkpoints", "snap.txt"),
++        join(dataDir, "providers", "auth.json"),
++        join(dataDir, "local-updates", "patch.js"),
++      ];
++      for (const file of unauthorizedCases) {
++        mkdirSync(join(file, ".."), { recursive: true });
++        writeFileSync(file, "restricted");
++        await expect(openFileSavedSince(file, opts), file).rejects.toMatchObject({ status: 403, code: "outside_workspace" });
++      }
++    } finally {
++      rmSync(dataDir, { recursive: true, force: true });
++    }
++  });
++
++  it.skipIf(process.platform === "win32")("blocks .. traversal, symlink escapes, symlinked whitelist roots, and overly broad allowUnderRefused", async () => {
++    const dataDir = join(suite, ".openmausbot");
++    rmSync(dataDir, { recursive: true, force: true });
++    try {
++      const ownRoot = join(dataDir, "task-workspaces", "botA", "thread-1");
++      const otherRoot = join(dataDir, "task-workspaces", "otherBot", "thread-2");
++      mkdirSync(ownRoot, { recursive: true });
++      mkdirSync(otherRoot, { recursive: true });
++
++      const configFile = join(dataDir, "config.json");
++      const dbFile = join(dataDir, "runtime.db");
++      const otherFile = join(otherRoot, "secret.md");
++      const dotEnv = join(ownRoot, ".env");
++      const visibleFile = join(ownRoot, "visible.md");
++      writeFileSync(configFile, '{"secret":true}');
++      writeFileSync(dbFile, "sqlite");
++      writeFileSync(otherFile, "other bot secret");
++      writeFileSync(dotEnv, "SECRET=1");
++      writeFileSync(visibleFile, "# visible\n");
++
++      // Symlinks inside authorized root pointing to restricted targets
++      const linkConfig = join(ownRoot, "link-config.md");
++      const linkDb = join(ownRoot, "link-db.md");
++      const linkOther = join(ownRoot, "link-other.md");
++      const linkDotEnv = join(ownRoot, "link-env.md");
++      symlinkSync(configFile, linkConfig);
++      symlinkSync(dbFile, linkDb);
++      symlinkSync(otherFile, linkOther);
++      symlinkSync(dotEnv, linkDotEnv);
++
++      // Symlink to system file (/etc/hosts) and symlink directory to /etc
++      const linkEtcHosts = join(ownRoot, "link-etc-hosts.md");
++      const linkEtcDir = join(ownRoot, "etc-dir");
++      if (existsSync("/etc/hosts")) {
++        symlinkSync("/etc/hosts", linkEtcHosts);
++        symlinkSync("/etc", linkEtcDir);
++      }
++
++      // Hidden directory inside authorized root symlinking to a visible file
++      mkdirSync(join(ownRoot, ".hidden"), { recursive: true });
++      const hiddenLinkToVisible = join(ownRoot, ".hidden", "alias.md");
++      symlinkSync(visibleFile, hiddenLinkToVisible);
++
++      const allowUnderRefused = authorizedSavedFileRoots({ dataDir, botId: "botA", threadId: "thread-1" });
++      const opts = { since: Date.now() - 5_000, refuse: [dataDir], allowUnderRefused, allowExisting: true };
++
++      // Lexical .. traversal
++      await expect(openFileSavedSince(join(ownRoot, "..", "..", "otherBot", "thread-2", "secret.md"), opts))
++        .rejects.toMatchObject({ status: 403, code: "outside_workspace" });
++      await expect(openFileSavedSince(`${ownRoot}/../../otherBot/thread-2/secret.md`, opts))
++        .rejects.toMatchObject({ status: 403, code: "outside_workspace" });
++      await expect(openFileSavedSince(`${ownRoot}/../../../config.json`, opts))
++        .rejects.toMatchObject({ status: 403, code: "outside_workspace" });
++
++      // Symlink escapes (note: even with refuse: [dataDir] only, symlink escaping allowedRoot to /etc/hosts is blocked!)
++      for (const escape of [
++        linkConfig,
++        linkDb,
++        linkOther,
++        linkDotEnv,
++        hiddenLinkToVisible,
++        ...(existsSync("/etc/hosts") ? [linkEtcHosts, join(linkEtcDir, "hosts")] : []),
++      ]) {
++        await expect(openFileSavedSince(escape, opts), escape).rejects.toMatchObject({ status: 403, code: "outside_workspace" });
++      }
++
++      // Symlinked allowUnderRefused root itself (task-workspaces/fakeBot -> task-workspaces/otherBot) must be ignored
++      const symlinkedRoot = join(dataDir, "task-workspaces", "fakeBot");
++      symlinkSync(join(dataDir, "task-workspaces", "otherBot"), symlinkedRoot);
++      await expect(openFileSavedSince(join(symlinkedRoot, "thread-2", "secret.md"), {
++        since: Date.now() - 5_000,
++        refuse: [dataDir],
++        allowUnderRefused: [symlinkedRoot],
++        allowExisting: true,
++      })).rejects.toMatchObject({ status: 403, code: "outside_workspace" });
++
++      // Overly broad / misconfigured allowUnderRefused ([dataDir], [suite], [dataDir/.secrets]) must fail closed
++      mkdirSync(join(dataDir, ".secrets"), { recursive: true });
++      const hiddenSecret = join(dataDir, ".secrets", "leak.md");
++      writeFileSync(hiddenSecret, "leak");
++      await expect(openFileSavedSince(otherFile, {
++        since: Date.now() - 5_000,
++        refuse: [dataDir],
++        allowUnderRefused: [dataDir, suite],
++        allowExisting: true,
++      })).rejects.toMatchObject({ status: 403, code: "outside_workspace" });
++      await expect(openFileSavedSince(hiddenSecret, {
++        since: Date.now() - 5_000,
++        refuse: [dataDir],
++        allowUnderRefused: [join(dataDir, ".secrets")],
++        allowExisting: true,
++      })).rejects.toMatchObject({ status: 403, code: "outside_workspace" });
++
++      // A more specific refused subdirectory inside an allowed root still wins
++      const nestedBlocked = join(ownRoot, "restricted", "note.md");
++      mkdirSync(join(ownRoot, "restricted"), { recursive: true });
++      writeFileSync(nestedBlocked, "blocked");
++      await expect(openFileSavedSince(nestedBlocked, {
++        since: Date.now() - 5_000,
++        refuse: [dataDir, join(ownRoot, "restricted")],
++        allowUnderRefused,
++        allowExisting: true,
++      })).rejects.toMatchObject({ status: 403, code: "outside_workspace" });
++    } finally {
++      rmSync(dataDir, { recursive: true, force: true });
++    }
++  });
  });
 diff --git a/server/message-file.ts b/server/message-file.ts
-index cf81999..84ed6cc 100644
+index cf81999..7338137 100644
 --- a/server/message-file.ts
 +++ b/server/message-file.ts
-@@ -335,7 +335,34 @@ function containedBy(root: string, candidate: string): boolean {
+@@ -332,10 +332,185 @@ function containedBy(root: string, candidate: string): boolean {
+   return suffix === "" || (suffix !== ".." && !suffix.startsWith(`..${sep}`) && !isAbsolute(suffix));
+ }
+ 
++function strictlyContainedBy(root: string, candidate: string): boolean {
++  const suffix = relative(root, candidate);
++  return Boolean(suffix) && suffix !== ".." && !suffix.startsWith(`..${sep}`) && !isAbsolute(suffix);
++}
++
++const SAFE_WORKSPACE_ID = /^[A-Za-z0-9_-]{1,128}$/;
++
++export interface AuthorizedSavedFileRootsOptions {
++  /** Base OpenMausBot data directory (`DATA_DIR`). */
++  dataDir: string;
++  /** Override for `<dataDir>/task-workspaces`. */
++  taskWorkspacesDir?: string;
++  /** Override for `<dataDir>/workspaces`. */
++  workspacesDir?: string;
++  /** Current specialist / sender bot id. */
++  botId: string;
++  /** Current conversation thread id (includes its explicit `inbox/` folder). */
++  threadId?: string;
++  /** Additional explicit handoff `inbox/` directories under `taskWorkspacesDir`. */
++  inboxRoots?: readonly string[];
++  /** Active handoff requester's exact task directory (`task-workspaces/<requesterBotId>/<requesterThreadId>`). */
++  requester?: { botId: string; threadId: string } | null;
++}
++
++/** Pure builder for authorized whitelist roots under a refused `DATA_DIR` for `openFileSavedSince`.
++ * Fail-closed: malformed IDs or paths outside `task-workspaces` / with `..` or hidden segments are silently dropped. */
++export function authorizedSavedFileRoots(options: AuthorizedSavedFileRootsOptions): string[] {
++  const dataDir = options.dataDir?.trim();
++  if (!dataDir) return [];
++  const taskWorkspacesDir = options.taskWorkspacesDir?.trim() || join(dataDir, "task-workspaces");
++  const workspacesDir = options.workspacesDir?.trim() || join(dataDir, "workspaces");
++  const roots: string[] = [];
++
++  if (SAFE_WORKSPACE_ID.test(options.botId)) {
++    roots.push(join(taskWorkspacesDir, options.botId));
++    roots.push(join(workspacesDir, options.botId));
++    if (options.threadId && SAFE_WORKSPACE_ID.test(options.threadId)) {
++      roots.push(join(taskWorkspacesDir, options.botId, options.threadId, "inbox"));
++    }
++  }
++
++  const requesterValid = Boolean(
++    options.requester &&
++    SAFE_WORKSPACE_ID.test(options.requester.botId) &&
++    SAFE_WORKSPACE_ID.test(options.requester.threadId),
++  );
++  const resolvedTaskWorkspaces = resolve(taskWorkspacesDir);
++  for (const rawInbox of options.inboxRoots ?? []) {
++    const trimmed = rawInbox?.trim();
++    if (!trimmed || !isAbsolute(trimmed) || trimmed.split(/[\\/]/).includes("..")) continue;
++    const resolvedInbox = resolve(trimmed);
++    if (!strictlyContainedBy(resolvedTaskWorkspaces, resolvedInbox)) continue;
++    const relParts = relative(resolvedTaskWorkspaces, resolvedInbox).split(/[\\/]/).filter(Boolean);
++    if (relParts.length !== 3 || relParts[2] !== "inbox") continue;
++    const [inboxBotId, inboxThreadId] = relParts;
++    if (!inboxBotId || !inboxThreadId || !SAFE_WORKSPACE_ID.test(inboxBotId) || !SAFE_WORKSPACE_ID.test(inboxThreadId)) continue;
++    const belongsToBot = SAFE_WORKSPACE_ID.test(options.botId) && inboxBotId === options.botId;
++    const belongsToRequester = requesterValid &&
++      inboxBotId === options.requester!.botId &&
++      inboxThreadId === options.requester!.threadId;
++    if (!belongsToBot && !belongsToRequester) continue;
++    roots.push(resolvedInbox);
++  }
++
++  if (requesterValid) {
++    roots.push(join(taskWorkspacesDir, options.requester!.botId, options.requester!.threadId));
++  }
++
++  return [...new Set(roots)];
++}
++
++const SENSITIVE_ATTACHMENT_BASENAMES = new Set([
++  "config.json",
++  "bots.json",
++  "routines.json",
++  "app-triggers.json",
++  "handoff-files.json",
++  "external-runtimes.json",
++  "remote-teammate-work.json",
++  "attachment-names.key",
++  "runtime.db",
++  "messages.db",
++  "memory.db",
++  "credentials.json",
++  "client_secret.json",
++  "service-account.json",
++  "service_account.json",
++  "secrets.json",
++  "secrets.yaml",
++  "secrets.yml",
++  "secrets.toml",
++  "secrets.env",
++  "token.json",
++  "tokens.json",
++  "auth.json",
++  "oauth.json",
++  "cookies.json",
++  "cookies.txt",
++  "netrc",
++  "_netrc",
++  "npmrc",
++  "pypirc",
++  "htpasswd",
++  "shadow",
++  "master.key",
++  "private.key",
++  "authorized_keys",
++]);
++
++const SENSITIVE_ATTACHMENT_EXTENSIONS = new Set([
++  ".pem",
++  ".key",
++  ".p12",
++  ".pfx",
++  ".jks",
++  ".keystore",
++  ".kdbx",
++  ".ppk",
++  ".ovpn",
++  ".db",
++  ".db-wal",
++  ".db-shm",
++  ".db-journal",
++  ".sqlite",
++  ".sqlite3",
++  ".sqlite-wal",
++  ".sqlite-shm",
++]);
++
++const SENSITIVE_ATTACHMENT_PATTERNS = [
++  /^\.env(?:\..+)?$/i,
++  /^env\.(?:local|prod|production|secret|secrets)$/i,
++  /^id_(?:rsa|ed25519|ecdsa|dsa|xmss)(?:\..+)?$/i,
++  /^client_secret(?:[-_.].*)?\.json$/i,
++  /^(?:.*[-_.])?credentials(?:\.(?:json|ya?ml|toml|ini|conf|cfg|txt))?$/i,
++];
++
++/** Fail-closed detector for private keys, credentials, secrets, host state files, and databases. */
++export function isSensitiveAttachmentFile(filePath: string): boolean {
++  if (inSecretFolder(filePath)) return true;
++  const name = basename(filePath).toLowerCase();
++  if (!name) return false;
++  if (SENSITIVE_ATTACHMENT_BASENAMES.has(name)) return true;
++  const extension = extname(name);
++  if (extension && SENSITIVE_ATTACHMENT_EXTENSIONS.has(extension)) return true;
++  return SENSITIVE_ATTACHMENT_PATTERNS.some((pattern) => pattern.test(name));
++}
++
  export function mimeFor(path: string): string {
    switch (extname(path).toLowerCase()) {
      case ".md": return "text/markdown; charset=utf-8";
@@ -2828,24 +3892,190 @@ index cf81999..84ed6cc 100644
      case ".csv": return "text/csv; charset=utf-8";
      case ".tsv": return "text/tab-separated-values; charset=utf-8";
      case ".json": return "application/json";
-@@ -458,7 +485,7 @@ const SAVED_SINCE_SLACK_MS = 2_000;
+@@ -455,36 +630,169 @@ export async function openMessageFile(
+ /** HFS+ and FAT keep whole or even seconds, so a file written early in a turn can carry a slightly earlier time. */
+ const SAVED_SINCE_SLACK_MS = 2_000;
+ 
++export interface OpenFileSavedSinceOptions {
++  since: number;
++  refuse: readonly string[];
++  allowExisting?: boolean;
++  /** Explicitly authorized directory roots (typically strict subdirectories of a refused root such as `DATA_DIR`). */
++  allowUnderRefused?: readonly string[];
++}
++
++interface CanonicalRootPair {
++  raw: string;
++  canonical: string;
++}
++
++async function isRealDirectoryChain(baseCanonical: string, relativeParts: readonly string[]): Promise<boolean> {
++  let current = baseCanonical;
++  for (const part of relativeParts) {
++    if (!part || part.startsWith(".")) return false;
++    current = join(current, part);
++    const info = await lstat(current).catch(() => null);
++    if (!info || !info.isDirectory()) return false;
++  }
++  return true;
++}
++
++async function resolveAuthorizedUnderRefused(
++  allowUnderRefused: readonly string[] | undefined,
++  refusedPairs: readonly CanonicalRootPair[],
++): Promise<CanonicalRootPair[]> {
++  if (!allowUnderRefused?.length) return [];
++  const entries = await Promise.all(allowUnderRefused.map(async (rawInput): Promise<CanonicalRootPair | null> => {
++    const trimmed = rawInput?.trim();
++    if (!trimmed || !isAbsolute(trimmed) || trimmed.split(/[\\/]/).includes("..")) return null;
++    const raw = resolve(trimmed);
++    const own = await lstat(raw).catch(() => null);
++    if (!own || !own.isDirectory()) return null;
++    const canonical = await realpath(raw).catch(() => null);
++    if (!canonical) return null;
++
++    for (const refused of refusedPairs) {
++      // Fail-closed: an authorized root can never equal or enclose a refused root (e.g. DATA_DIR or ~).
++      if (containedBy(canonical, refused.canonical)) return null;
++      if (containedBy(refused.canonical, canonical)) {
++        const rawBase = containedBy(refused.raw, raw)
++          ? refused.raw
++          : containedBy(refused.canonical, raw)
++            ? refused.canonical
++            : null;
++        if (!rawBase) return null;
++        const rawParts = relative(rawBase, raw).split(/[\\/]/).filter(Boolean);
++        if (rawParts.length === 0) return null;
++        if (!(await isRealDirectoryChain(refused.canonical, rawParts))) return null;
++        const walked = join(refused.canonical, ...rawParts);
++        if ((await realpath(walked).catch(() => null)) !== canonical) return null;
++      }
++    }
++    return { raw, canonical };
++  }));
++
++  const deduped = new Map<string, CanonicalRootPair>();
++  for (const entry of entries) {
++    if (entry && !deduped.has(entry.canonical)) deduped.set(entry.canonical, entry);
++  }
++  return [...deduped.values()].sort((a, b) => b.canonical.length - a.canonical.length);
++}
++
++async function traversesAnyRoot(resolvedPath: string, canonicalRoots: readonly string[]): Promise<boolean> {
++  if (canonicalRoots.length === 0) return false;
++  let current = dirname(resolvedPath);
++  while (true) {
++    const canonicalDir = await realpath(current).catch(() => null);
++    if (canonicalDir && canonicalRoots.some((root) => containedBy(root, canonicalDir))) {
++      return true;
++    }
++    const parent = dirname(current);
++    if (parent === current) return false;
++    current = parent;
++  }
++}
++
  /** Grants no folder and is never used for a message link. */
  export async function openFileSavedSince(
    href: string,
 -  options: { since: number; refuse: readonly string[] },
-+  options: { since: number; refuse: readonly string[]; allowExisting?: boolean },
++  options: OpenFileSavedSinceOptions,
    maxBytes = MESSAGE_FILE_MAX_BYTES,
  ): Promise<OpenedMessageFile> {
    const requested = referencedPath(href, false, false);
-@@ -480,7 +507,7 @@ export async function openFileSavedSince(
+-  if (!isAbsolute(requested) || requested.startsWith("\\\\") || requested.startsWith("//")) throw outsideWorkspace();
++  if (
++    !isAbsolute(requested) ||
++    requested.startsWith("\\\\") ||
++    requested.startsWith("//") ||
++    requested.split(/[\\/]/).includes("..")
++  ) {
++    throw outsideWorkspace();
++  }
+   let canonical: string;
+   try {
+     canonical = await realpath(requested);
+   } catch {
+     throw statusError(404, "the linked file is unavailable");
+   }
+-  const refused = (await Promise.all(options.refuse.map((root) => realpath(root).catch(() => null))))
+-    .filter((root): root is string => Boolean(root));
+-  const hidden = canonical.split(/[\\/]/).some((part) => part.startsWith("."));
+-  if (hidden || refused.some((root) => containedBy(root, canonical))) {
+-    throw statusError(403, "files in hidden folders or in the app's own data can't be attached", "outside_workspace");
++  const refusedPairs = (await Promise.all(options.refuse.map(async (root): Promise<CanonicalRootPair | null> => {
++    const resolvedRoot = resolve(root);
++    const canonicalRoot = await realpath(resolvedRoot).catch(() => null);
++    return canonicalRoot ? { raw: resolvedRoot, canonical: canonicalRoot } : null;
++  }))).filter((entry): entry is CanonicalRootPair => Boolean(entry));
++  const allowedPairs = await resolveAuthorizedUnderRefused(options.allowUnderRefused, refusedPairs);
++  const matchedAllowed = allowedPairs.find((entry) => strictlyContainedBy(entry.canonical, canonical));
++  const resolvedRequested = resolve(requested);
++
++  if (!matchedAllowed) {
++    const guardedRoots = [
++      ...allowedPairs.map((entry) => entry.canonical),
++      ...refusedPairs.map((entry) => entry.canonical),
++    ];
++    if (await traversesAnyRoot(resolvedRequested, guardedRoots)) {
++      throw statusError(403, "files in hidden folders or in the app's own data can't be attached", "outside_workspace");
++    }
++    const hidden = canonical.split(/[\\/]/).some((part) => part.startsWith("."));
++    const inRefused = refusedPairs.some(({ canonical: root }) => containedBy(root, canonical));
++    if (hidden || inRefused) {
++      throw statusError(403, "files in hidden folders or in the app's own data can't be attached", "outside_workspace");
++    }
++  } else {
++    const relCanonicalParts = relative(matchedAllowed.canonical, canonical).split(/[\\/]/).filter(Boolean);
++    const hiddenCanonical = relCanonicalParts.some((part) => part.startsWith("."));
++    const rawPrefix = strictlyContainedBy(matchedAllowed.canonical, resolvedRequested)
++      ? matchedAllowed.canonical
++      : strictlyContainedBy(matchedAllowed.raw, resolvedRequested)
++        ? matchedAllowed.raw
++        : null;
++    const hiddenRequested = rawPrefix !== null &&
++      relative(rawPrefix, resolvedRequested).split(/[\\/]/).filter(Boolean).some((part) => part.startsWith("."));
++    const stillRefused = refusedPairs.some(({ canonical: root }) =>
++      containedBy(root, canonical) && !strictlyContainedBy(root, matchedAllowed.canonical)
++    );
++    if (hiddenCanonical || hiddenRequested || stillRefused) {
++      throw statusError(403, "files in hidden folders or in the app's own data can't be attached", "outside_workspace");
++    }
++  }
++
++  if (inSecretFolder(canonical)) {
++    throw statusError(403, SECRET_FILE_REFUSAL, "secret_file");
++  }
++  if (isSensitiveAttachmentFile(canonical)) {
++    throw statusError(403, "sensitive credential, key, or system state files can't be attached", "secret_file");
+   }
+-  const file = await openMessageFile(pathToFileURL(canonical).href, [dirname(canonical)], maxBytes);
+-  const opened = await file.handle.stat().catch(async (error: unknown) => {
++
++  const openRoot = matchedAllowed?.canonical ?? dirname(canonical);
++  const file = await openMessageFile(pathToFileURL(canonical).href, [openRoot], maxBytes);
++  try {
++    const postCanonical = await realpath(requested).catch(() => null);
++    if (postCanonical !== file.path) {
++      throw statusError(409, "the linked file changed while it was being opened");
++    }
++    const opened = await file.handle.stat();
++    if (!options.allowExisting && opened.mtimeMs < options.since - SAVED_SINCE_SLACK_MS) {
++      throw statusError(403, "that file is outside your working folder and was not saved during this turn, so it can't be attached", "outside_workspace");
++    }
++    return file;
++  } catch (error) {
      await file.handle.close().catch(() => undefined);
      throw error;
-   });
+-  });
 -  if (opened.mtimeMs < options.since - SAVED_SINCE_SLACK_MS) {
-+  if (!options.allowExisting && opened.mtimeMs < options.since - SAVED_SINCE_SLACK_MS) {
-     await file.handle.close().catch(() => undefined);
-     throw statusError(403, "that file is outside your working folder and was not saved during this turn, so it can't be attached", "outside_workspace");
+-    await file.handle.close().catch(() => undefined);
+-    throw statusError(403, "that file is outside your working folder and was not saved during this turn, so it can't be attached", "outside_workspace");
    }
+-  return file;
+ }
+ 
+ export const MESSAGE_FOLDER_MAX_ENTRIES = 200;
 diff --git a/server/message-read-worker.ts b/server/message-read-worker.ts
 new file mode 100644
 index 0000000..59e4c0d
@@ -2974,6 +4204,284 @@ index 0000000..c23f622
 +  } finally {
 +    db?.close();
 +  }
++});
+diff --git a/server/multi-chief-and-unlimited-threads.test.ts b/server/multi-chief-and-unlimited-threads.test.ts
+new file mode 100644
+index 0000000..8273d4f
+--- /dev/null
++++ b/server/multi-chief-and-unlimited-threads.test.ts
+@@ -0,0 +1,272 @@
++import { spawn, type ChildProcess } from "node:child_process";
++import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { dirname, join } from "node:path";
++import { fileURLToPath } from "node:url";
++
++import { afterAll, beforeAll, describe, expect, it } from "vitest";
++
++import { chiefConflict, withOneChief } from "../shared/bot-owner.ts";
++import {
++  botThreadLimitText,
++  configuredBotThreads,
++  defaultBotThreads,
++  MAX_CONCURRENT_BOT_THREADS,
++  maxConcurrentBotThreads,
++  maxConcurrentChildThreads,
++  UNLIMITED_BOT_THREADS,
++} from "./bot-thread-limits.ts";
++import { fullInputSchema } from "./drivers/agents-catalog.ts";
++import { outOfBounds } from "./drivers/agents-schema.ts";
++import { openRoomThread } from "./host/room-new-thread.ts";
++import { Store } from "./store.ts";
++import { TeamSetupRequestService } from "./team-setup-requests.ts";
++import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
++import { freePortBlock } from "./testing/ports.ts";
++
++const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
++const ROOT = join(SERVER_DIR, "..");
++const TEST_CAPABILITY_KEY = "patch-073-unlimited-threads-multi-chief-key";
++
++describe("PATCH-073 unit contracts: unlimited threads & multiple department Chiefs", () => {
++  it("defaults per-bot concurrency to unlimited (0 / Infinity) while respecting explicit caps and Starter plan", () => {
++    const desktop = { memoryGate: false, totalBytes: 16 * 1024 ** 3, oneThreadPerBot: false };
++    const starter = { memoryGate: true, totalBytes: 4 * 1024 ** 3, oneThreadPerBot: true };
++
++    expect(defaultBotThreads(desktop)).toBe(UNLIMITED_BOT_THREADS);
++    expect(configuredBotThreads({}, desktop)).toBe(0);
++    expect(maxConcurrentBotThreads({}, desktop)).toBe(Number.POSITIVE_INFINITY);
++    expect(maxConcurrentChildThreads({}, desktop)).toBe(Number.POSITIVE_INFINITY);
++    expect(botThreadLimitText({}, desktop)).toBe("no parallel thread limit");
++
++    expect(configuredBotThreads({ threads: { maxConcurrentPerBot: 0 } }, desktop)).toBe(0);
++    expect(maxConcurrentBotThreads({ threads: { maxConcurrentPerBot: 0 } }, desktop)).toBe(Number.POSITIVE_INFINITY);
++
++    expect(configuredBotThreads({ threads: { maxConcurrentPerBot: 32 } }, desktop)).toBe(32);
++    expect(maxConcurrentBotThreads({ threads: { maxConcurrentPerBot: 32 } }, desktop)).toBe(32);
++    expect(MAX_CONCURRENT_BOT_THREADS).toBeGreaterThanOrEqual(64);
++
++    expect(configuredBotThreads({ threads: { maxConcurrentPerBot: 16 } }, starter)).toBe(1);
++    expect(maxConcurrentBotThreads({ threads: { maxConcurrentPerBot: 16 } }, starter)).toBe(1);
++    expect(maxConcurrentChildThreads({}, starter)).toBe(Number.POSITIVE_INFINITY);
++  });
++
++  it("removes the 4-per-turn cap on openRoomThread and raises coordinate_bots bot_ids ceiling to 32", () => {
++    const created: string[] = [];
++    const fakeStore = {
++      createGroupTask: (_groupId: string, title?: string) => {
++        const id = `rt-${created.length + 1}`;
++        created.push(id);
++        return { threadId: id, title: title ?? `Thread ${created.length}`, createdAt: 1, updatedAt: 1 };
++      },
++    };
++    const turn: { openedRoomThreads?: number } = {};
++    for (let i = 1; i <= 10; i++) {
++      const res = openRoomThread({
++        store: fakeStore as never,
++        turn,
++        room: { id: "room-1", name: "Core" },
++        name: `Topic ${i}`,
++        savingCredential: false,
++      });
++      expect(res.status).toBe(201);
++    }
++    expect(turn.openedRoomThreads).toBe(10);
++
++    const schema = fullInputSchema("coordinate_bots");
++    const eightBots = Array.from({ length: 8 }, (_, i) => `bot-${i}`);
++    expect(outOfBounds("coordinate_bots", schema, { bot_ids: eightBots, message: "Fan out" })).toBeUndefined();
++  });
++
++  it("allows multiple department Chiefs across shared helpers and TeamSetupRequestService", async () => {
++    const deptBots = [
++      { id: "c1", section: "Logistics", chiefOfStaff: true },
++      { id: "c2", section: "Logistics", chiefOfStaff: true },
++      { id: "g1", chiefOfStaff: true },
++      { id: "g2", chiefOfStaff: true },
++    ];
++    expect(chiefConflict(deptBots)).toBe(false);
++    expect(withOneChief(deptBots, deptBots[1]!).filter((b) => b.chiefOfStaff)).toHaveLength(4);
++
++    // Personal Team Cloud Chiefs remain one per owner.
++    const ownedBots = [
++      { id: "o1", reportsTo: "ada@acme.test", chiefOfStaff: true },
++      { id: "o2", reportsTo: "ada@acme.test", chiefOfStaff: true },
++    ];
++    expect(chiefConflict(ownedBots)).toBe(true);
++    expect(withOneChief(ownedBots, ownedBots[1]!).map((b) => [b.id, b.chiefOfStaff])).toEqual([
++      ["o1", false],
++      ["o2", true],
++    ]);
++
++    // TeamSetupRequestService allows creating & promoting multiple Chiefs in one department.
++    const selection = () => ({ instanceId: "claude", model: "claude-sonnet-5" });
++    const store = new Store(selection);
++    const chiefA = store.createBot({ name: "ChiefA", section: "Math" });
++    const peerB = store.createBot({ name: "PeerB", section: "Math" });
++    store.setChiefOfStaff(chiefA.id);
++    const service = new TeamSetupRequestService({
++      store,
++      teams: () => ["", ...store.sections],
++      maxBots: 50,
++      validateModel: () => null,
++      hasTeamAuthority: () => true,
++      ownsThread: () => true,
++      targetBusy: () => false,
++      canPersist: () => ({ ok: true }),
++      deleteBot: async () => {},
++      deletionRefusal: () => null,
++      autoApply: () => ({ appliedBy: "full", level: "full" }) as never,
++    });
++    const card = service.propose({
++      botId: chiefA.id,
++      threadId: chiefA.threadId,
++      plan: {
++        reason: "Add two co-chiefs in Math",
++        operations: [
++          { action: "update", botId: peerB.id, fields: { chiefOfStaff: true } },
++          {
++            action: "create",
++            key: "chiefC",
++            fields: {
++              name: "ChiefC",
++              title: "Formal Chief",
++              soul: "Lead formal verification.",
++              section: "Math",
++              chiefOfStaff: true,
++              modelSelection: selection(),
++            },
++          },
++        ],
++      },
++    });
++    const resolved = await service.resolve({
++      botId: chiefA.id,
++      threadId: chiefA.threadId,
++      requestId: card.requestId,
++      behavior: "allow",
++    });
++    expect(resolved?.result.state).toBe("applied");
++    const mathChiefs = store.bots.filter((b) => b.section === "Math" && b.chiefOfStaff);
++    expect(mathChiefs.map((b) => b.name).sort()).toEqual(["ChiefA", "ChiefC", "PeerB"]);
++  });
++});
++
++describe("PATCH-073 HTTP E2E: >5 threads per turn & multi-Chief department API", () => {
++  let child: ChildProcess;
++  let home = "";
++  let base = "";
++
++  const api = async (
++    method: string,
++    path: string,
++    body?: unknown,
++    headers: Record<string, string> = {},
++  ): Promise<{ status: number; body: any }> => {
++    const response = await fetch(`${base}${path}`, {
++      method,
++      headers: { ...(body ? { "content-type": "application/json" } : {}), ...headers },
++      body: body ? JSON.stringify(body) : undefined,
++    });
++    return { status: response.status, body: response.status === 204 ? null : await response.json() };
++  };
++
++  beforeAll(async () => {
++    home = mkdtempSync(join(tmpdir(), "omb-patch073-"));
++    const data = join(home, ".openmausbot");
++    mkdirSync(data, { recursive: true });
++    writeFileSync(
++      join(data, "config.json"),
++      JSON.stringify({
++        features: { smartSetupChoices: false },
++      }),
++    );
++    const port = await freePortBlock([0, 1]);
++    base = `http://127.0.0.1:${port}`;
++    child = spawn(process.execPath, [join(SERVER_DIR, "index.ts")], {
++      cwd: ROOT,
++      env: {
++        ...(process.env.PATH ? { PATH: process.env.PATH } : {}),
++        ...(process.env.ELECTRON_RUN_AS_NODE ? { ELECTRON_RUN_AS_NODE: process.env.ELECTRON_RUN_AS_NODE } : {}),
++        HOME: home,
++        USERPROFILE: home,
++        OMB_PORT: String(port),
++        OMB_WEBHOOK_PORT: String(port + 1),
++        OMB_TEST_INTERNAL_CAPABILITY_KEY: TEST_CAPABILITY_KEY,
++      },
++      stdio: ["ignore", "pipe", "pipe"],
++    });
++    let stderr = "";
++    child.stderr!.on("data", (chunk) => (stderr += chunk));
++    const deadline = Date.now() + 20_000;
++    for (;;) {
++      if (child.exitCode !== null) throw new Error(`server exited ${child.exitCode}: ${stderr}`);
++      try {
++        if ((await fetch(`${base}/api/health`)).status === 200) break;
++      } catch {}
++      if (Date.now() >= deadline) throw new Error(`server never became healthy: ${stderr}`);
++      await new Promise((resolve) => setTimeout(resolve, 100));
++    }
++  }, 45_000);
++
++  afterAll(async () => {
++    if (child) await waitForExit(child, { signal: "SIGTERM" });
++    if (home) await removeTempDir(home);
++  });
++
++  it("reports unlimited (0) default thread concurrency and allows multiple Chiefs in one department via REST API", async () => {
++    const cfg = await api("GET", "/api/config");
++    expect(cfg.status).toBe(200);
++    expect(cfg.body.threads.maxConcurrentPerBot).toBe(0);
++
++    const b1 = (await api("POST", "/api/bots", {})).body.bot;
++    const b2 = (await api("POST", "/api/bots", {})).body.bot;
++    const b3 = (await api("POST", "/api/bots", {})).body.bot;
++
++    expect((await api("PATCH", `/api/bots/${b1.id}`, { name: "ChiefOne", section: "Logistics", chiefOfStaff: true })).status).toBe(200);
++    expect((await api("PATCH", `/api/bots/${b2.id}`, { name: "ChiefTwo", section: "Logistics", chiefOfStaff: true })).status).toBe(200);
++    expect((await api("PATCH", `/api/bots/${b3.id}`, { name: "ChiefThree", section: "Research", chiefOfStaff: true })).status).toBe(200);
++    expect((await api("POST", "/api/sidebar-sections", { name: "Logistics", botIds: [b3.id] })).status).toBe(200);
++
++    const listed = (await api("GET", "/api/bots?messages=0")).body.bots as any[];
++    const logisticsChiefs = listed.filter((b) => b.section === "Logistics" && b.chiefOfStaff);
++    expect(logisticsChiefs.map((b) => b.name).sort()).toEqual(["ChiefOne", "ChiefThree", "ChiefTwo"]);
++  });
++
++  it("opens more than 5 self threads and more than 5 teammate fresh threads within a single turn capability", async () => {
++    const sender = (await api("POST", "/api/bots", {})).body.bot;
++    const peer = (await api("POST", "/api/bots", {})).body.bot;
++    await api("PATCH", `/api/bots/${sender.id}`, { name: "LeadSpecialist" });
++    await api("PATCH", `/api/bots/${peer.id}`, { name: "PeerSpecialist" });
++
++    const minted = await api(
++      "POST",
++      "/api/testing/internal-capability",
++      { botId: sender.id, threadId: sender.threadId, kind: "agents", depth: 0 },
++      { "x-openmausbot-test-capability": TEST_CAPABILITY_KEY },
++    );
++    expect(minted.status).toBe(201);
++    const auth = { authorization: `Bearer ${minted.body.token}` };
++
++    // Open 8 self threads in the same turn (previously refused at the 6th with 429).
++    for (let i = 1; i <= 8; i++) {
++      const opened = await api("POST", "/api/internal/threads", { title: `Self parallel ${i}`, message: `Work ${i}` }, auth);
++      expect(opened.status, JSON.stringify(opened.body)).toBe(201);
++    }
++
++    // Open 8 fresh teammate threads in the same turn (previously refused at openedThreads >= 5 with 429).
++    for (let i = 1; i <= 8; i++) {
++      const handed = await api(
++        "POST",
++        "/api/internal/coordinate-bots",
++        { botIds: [peer.id], message: `Peer parallel job ${i}`, thread: "new", title: `Peer parallel ${i}` },
++        auth,
++      );
++      expect(handed.status, JSON.stringify(handed.body)).toBe(200);
++    }
++
++    const listed = (await api("GET", "/api/bots?messages=0")).body.bots as any[];
++    expect(listed.find((b) => b.id === sender.id).tasks.length).toBeGreaterThanOrEqual(9);
++    expect(listed.find((b) => b.id === peer.id).tasks.length).toBeGreaterThanOrEqual(9);
++  });
 +});
 diff --git a/server/outbound-hold.ts b/server/outbound-hold.ts
 index 26ec888..ebd2d80 100644
@@ -3298,13 +4806,15 @@ index 0a96f09..cfd5be6 100644
    }
  
 diff --git a/server/request-auth.ts b/server/request-auth.ts
-index 0aed1cd..bf8341b 100644
+index 0aed1cd..6dfbdc4 100644
 --- a/server/request-auth.ts
 +++ b/server/request-auth.ts
-@@ -645,6 +645,10 @@ function mutatingPublicRoute(method: string, path: string): boolean {
+@@ -645,6 +645,12 @@ function mutatingPublicRoute(method: string, path: string): boolean {
    ) return true;
    // Hands out a desktop's VNC password and control.
    if (path.startsWith("/api/desktop-viewer/")) return true;
++  // Reading a pool can refresh quotas or complete a pending login.
++  if (path === "/api/account-pools" || path.startsWith("/api/account-pools/")) return true;
 +  // Local workspace file explorer reads host files: always require desktop owner capability or authenticated session.
 +  if (path.startsWith("/api/workspace-explorer/")) return true;
 +  // Local hot-update drain & reload inspects local bundles and can trigger server reload: require desktop owner or admin session.
@@ -5332,8 +6842,147 @@ index b45b9b3..58851b6 100644
      if (call) {
        // The summary belongs to a turn that already passed the spend limit and is not booked on its own.
        if (job === "compaction") return { via: "engine", generateText: call };
+diff --git a/server/store-owners.test.ts b/server/store-owners.test.ts
+index 6f69dfb..8b6f8f1 100644
+--- a/server/store-owners.test.ts
++++ b/server/store-owners.test.ts
+@@ -62,15 +62,18 @@ describe("a Team Cloud bot's owner", () => {
+     expect(store.bot(fox.id)?.createdBy).toBe(ADA);
+   });
+ 
+-  it("changes nothing for bots nobody owns: one Chief per department, as before", () => {
++  it("allows multiple Chiefs per department for bots nobody owns", () => {
+     const store = new Store(selection);
+     const first = store.createBot({ section: "Work" });
+     const second = store.createBot({ section: "Work" });
+     store.setChiefOfStaff(first.id);
+-    expect(store.setChiefOfStaff(second.id)?.map((bot) => bot.id).sort()).toEqual([first.id, second.id].sort());
+-    expect(store.bot(first.id)?.chiefOfStaff).toBe(false);
++    expect(store.setChiefOfStaff(second.id)?.map((bot) => bot.id)).toEqual([second.id]);
++    expect(store.bot(first.id)?.chiefOfStaff).toBe(true);
++    expect(store.bot(second.id)?.chiefOfStaff).toBe(true);
+     const elsewhere = store.createBot({ section: "Home" });
+     store.setChiefOfStaff(elsewhere.id);
+-    expect(store.setBotsSection([elsewhere.id], "Work")).toEqual({ ok: false, reason: "chief-conflict" });
++    expect(store.setBotsSection([elsewhere.id], "Work").ok).toBe(true);
++    expect(store.bots.filter((bot) => bot.section === "Work" && bot.chiefOfStaff).map((bot) => bot.id).sort())
++      .toEqual([first.id, second.id, elsewhere.id].sort());
+   });
+ });
+diff --git a/server/store.test.ts b/server/store.test.ts
+index 54378bf..4ce31cf 100644
+--- a/server/store.test.ts
++++ b/server/store.test.ts
+@@ -319,7 +319,7 @@ describe("Store", () => {
+     expect(restored.bot(chief.id)?.managedSections).toEqual(["Other"]);
+   });
+ 
+-  it("refuses active work and Chief conflicts without silently demoting a Chief", () => {
++  it("refuses active work and preserves both Chiefs when deleting a section into General", () => {
+     const store = new Store(selection);
+     const chief = store.createBot({ section: "Studio" });
+     store.setChiefOfStaff(chief.id);
+@@ -328,8 +328,10 @@ describe("Store", () => {
+     store.patchBot(chief.id, { busy: false });
+     const general = store.createBot();
+     store.setChiefOfStaff(general.id);
+-    expect(store.deleteSection("Studio")).toMatch(/Chief/);
+-    expect(store.bot(chief.id)).toMatchObject({ chiefOfStaff: true, section: "Studio" });
++    expect(store.deleteSection("Studio")).toBeUndefined();
++    expect(store.bot(chief.id)?.chiefOfStaff).toBe(true);
++    expect(store.bot(chief.id)?.section).toBeUndefined();
++    expect(store.bot(general.id)?.chiefOfStaff).toBe(true);
+     expect(store.deleteSection("missing")).toBe("No such department");
+     expect(store.deleteSection("")).toBe("No such department");
+   });
+@@ -1459,7 +1461,7 @@ describe("Store", () => {
+     expect(reloaded.projectBotForTask(bot.id, second.threadId)!.modelSelection).toEqual(next);
+   });
+ 
+-  it("keeps one persisted Chief of Staff per section and supports handoff", () => {
++  it("supports multiple persisted Chiefs of Staff per section and clearing a section", () => {
+     const store = new Store(selection);
+     const first = store.createBot({ section: "Work" });
+     const second = store.createBot({ section: "Work" });
+@@ -1470,17 +1472,18 @@ describe("Store", () => {
+     expect(store.setChiefOfStaff(personal.id)?.map((bot) => bot.id)).toEqual([personal.id]);
+ 
+     const changed = store.setChiefOfStaff(second.id)!;
+-    expect(changed.map((bot) => bot.id).sort()).toEqual([first.id, second.id].sort());
+-    expect(store.bot(first.id)?.chiefOfStaff).toBe(false);
++    expect(changed.map((bot) => bot.id)).toEqual([second.id]);
++    expect(store.bot(first.id)?.chiefOfStaff).toBe(true);
+     expect(store.bot(second.id)?.chiefOfStaff).toBe(true);
+     expect(store.bot(personal.id)?.chiefOfStaff).toBe(true);
+ 
+     const reloaded = new Store(selection);
+     expect(reloaded.bots.filter((bot) => bot.chiefOfStaff).map((bot) => bot.id).sort()).toEqual(
+-      [second.id, personal.id].sort(),
++      [first.id, second.id, personal.id].sort(),
+     );
+-    expect(reloaded.setChiefOfStaff(null, "Work")?.map((bot) => bot.id)).toEqual([second.id]);
++    expect(reloaded.setChiefOfStaff(null, "Work")?.map((bot) => bot.id).sort()).toEqual([first.id, second.id].sort());
+     expect(reloaded.bot(personal.id)?.chiefOfStaff).toBe(true);
++    expect(reloaded.bot(first.id)?.chiefOfStaff).toBe(false);
+     expect(reloaded.bot(second.id)?.chiefOfStaff).toBe(false);
+   });
+ 
+@@ -1504,21 +1507,21 @@ describe("Store", () => {
+     expect(restored.sections).toContain("Delivery");
+   });
+ 
+-  it("rejects stale removals and Chief conflicts without applying the additions", () => {
++  it("rejects stale removals without applying additions and allows multiple Chiefs in General", () => {
+     const store = new Store(selection);
+     const chief = store.createBot({ section: "Delivery" });
+     const generalChief = store.createBot();
+     const incoming = store.createBot({ section: "Research" });
+     store.setChiefOfStaff(chief.id);
+     store.setChiefOfStaff(generalChief.id);
+-    expect(store.updateTeamMembers("Delivery", [incoming.id], [chief.id])).toEqual({ ok: false, reason: "chief-conflict" });
+-    expect(store.bot(incoming.id)?.section).toBe("Research");
+     expect(store.updateTeamMembers("Delivery", [], [incoming.id])).toEqual({ ok: false, reason: "membership-changed" });
+     expect(store.updateTeamMembers("Delivery", ["missing"], [])).toEqual({ ok: false, reason: "unavailable" });
+     expect(store.updateTeamMembers("Delivery", [chief.id], [chief.id])).toEqual({ ok: false, reason: "membership-changed" });
+-    store.setChiefOfStaff(null, "");
+     expect(store.updateTeamMembers("Delivery", [incoming.id], [chief.id]).ok).toBe(true);
+-    expect(store.bot(chief.id)).toMatchObject({ section: undefined, chiefOfStaff: true });
++    expect(store.bot(chief.id)?.section).toBeUndefined();
++    expect(store.bot(chief.id)?.chiefOfStaff).toBe(true);
++    expect(store.bot(generalChief.id)?.section).toBeUndefined();
++    expect(store.bot(generalChief.id)?.chiefOfStaff).toBe(true);
+   });
+ 
+   it("keeps membership unchanged if the shared write fails", () => {
+@@ -1609,7 +1612,7 @@ describe("Store", () => {
+     expect(new Store(selection).sections).toContain("Delivery");
+   });
+ 
+-  it("rejects unavailable or Chief-conflicting section assignments without changing bots", () => {
++  it("rejects unavailable section assignments and allows multiple Chiefs in the same department", () => {
+     const store = new Store(selection);
+     const incumbent = store.createBot({ section: "Launch" });
+     const incoming = store.createBot({ section: "Research" });
+@@ -1630,14 +1633,13 @@ describe("Store", () => {
+       .toEqual({ ok: false, reason: "unavailable" });
+     expect(store.setBotsSection([teammate.id, hidden.id], "Launch"))
+       .toEqual({ ok: false, reason: "unavailable" });
+-    expect(store.setBotsSection([incoming.id, teammate.id], "Launch"))
+-      .toEqual({ ok: false, reason: "chief-conflict" });
+     expect(snapshot()).toEqual(before);
+ 
++    expect(store.setBotsSection([incoming.id, teammate.id], "Launch").ok).toBe(true);
+     const reloaded = new Store(selection);
+     expect(reloaded.bot(incumbent.id)).toMatchObject({ section: "Launch", chiefOfStaff: true });
+-    expect(reloaded.bot(incoming.id)).toMatchObject({ section: "Research", chiefOfStaff: true });
+-    expect(reloaded.bot(teammate.id)?.section).toBe("Personal");
++    expect(reloaded.bot(incoming.id)).toMatchObject({ section: "Launch", chiefOfStaff: true });
++    expect(reloaded.bot(teammate.id)?.section).toBe("Launch");
+     expect(Boolean(reloaded.bot(teammate.id)?.chiefOfStaff)).toBe(false);
+   });
+ 
 diff --git a/server/store.ts b/server/store.ts
-index 4e839d6..c37e803 100644
+index 4e839d6..50dc086 100644
 --- a/server/store.ts
 +++ b/server/store.ts
 @@ -118,7 +118,12 @@ const TASK_PATCH_FIELDS = [
@@ -5358,7 +7007,24 @@ index 4e839d6..c37e803 100644
  
    constructor(
      defaultSelection: () => ModelSelection,
-@@ -638,8 +644,8 @@ export class Store {
+@@ -406,7 +412,15 @@ export class Store {
+     }
+     for (const b of this.bots) {
+       if (!b.chiefOfStaff) continue;
+-      const key = chiefScope(b);
++      const owner = botOwner(b);
++      if (!owner) {
++        if (b.hidden) {
++          b.hidden = false;
++          botsMigrated = true;
++        }
++        continue;
++      }
++      const key = `owner:${owner}`;
+       if (!chiefSectionsSeen.has(key)) {
+         chiefSectionsSeen.add(key);
+         if (b.hidden) {
+@@ -638,8 +652,8 @@ export class Store {
      commitRegistryChange(bot, "bots.json", action, () => this.saveBotThread(bot.id, undefined, bookkeeping === "later" ? "later" : bookkeeping ? "pass" : "now"), change, onRollback);
    }
  
@@ -5369,7 +7035,7 @@ index 4e839d6..c37e803 100644
    }
  
    private saveBotThread(botId: string, threadId: string | undefined, durability: RegistryDurability) { this.registry.upsertThread({ kind: "bot", id: botId }, threadId, durability, () => this.saveBots()); }
-@@ -861,6 +867,12 @@ export class Store {
+@@ -861,6 +875,12 @@ export class Store {
    }
  
    private deleteThreadRecord(threadId: string, dbAlreadyDeleted = false) {
@@ -5382,7 +7048,7 @@ index 4e839d6..c37e803 100644
      this.threads.delete(threadId); discardNativeLog(threadId);
      if (!dbAlreadyDeleted) mdb.deleteThread(threadId);
      for (const file of [
-@@ -946,7 +958,7 @@ export class Store {
+@@ -946,7 +966,7 @@ export class Store {
      if (group?.dm && group.threadId === threadId) return this.patchGroup(groupId, { unread, ...(!unread && lastReadMessageId ? { lastReadMessageId } : {}) });
      const task = this.groupTaskByThread(groupId, threadId);
      if (!group || !task) return null;
@@ -5391,7 +7057,7 @@ index 4e839d6..c37e803 100644
      this.emit({ type: "group", groupId });
      return group;
    }
-@@ -997,6 +1009,15 @@ export class Store {
+@@ -997,6 +1017,15 @@ export class Store {
        if (patch.pinned) task.pinned = true; else if (patch.pinned === false) delete task.pinned;
        if (patch.activity) task.activity = patch.activity; else if (patch.activity === null) delete task.activity;
        for (const key of ["turnTimeoutMinutes", "archivedAt"] as const) if (patch[key] === null) delete task[key]; else if (patch[key] !== undefined) task[key] = patch[key];
@@ -5407,7 +7073,7 @@ index 4e839d6..c37e803 100644
      });
      this.emit({ type: "group", groupId });
      return task;
-@@ -1060,11 +1081,12 @@ export class Store {
+@@ -1060,11 +1089,12 @@ export class Store {
    private busyThreadIds(): Set<string> {
      const busy = new Set<string>();
      for (const bot of this.bots) {
@@ -5422,7 +7088,7 @@ index 4e839d6..c37e803 100644
      }
      return busy;
    }
-@@ -1432,6 +1454,7 @@ export class Store {
+@@ -1432,6 +1462,7 @@ export class Store {
      this.registry.deleteOwner({ kind: "bot", id }, () => this.saveBots(nextBots));
      this.bots = nextBots;
      this.legacyActivities.delete(id);
@@ -5430,7 +7096,7 @@ index 4e839d6..c37e803 100644
      const rooms = this.groups.filter((g) => !g.dm && g.memberIds.includes(id));
      for (const g of rooms) {
        g.memberIds = g.memberIds.filter((member) => member !== id);
-@@ -1628,11 +1651,54 @@ export class Store {
+@@ -1628,18 +1659,69 @@ export class Store {
      return bot;
    }
  
@@ -5486,7 +7152,24 @@ index 4e839d6..c37e803 100644
 +      || (bot.tasks ?? []).some((task) => task.busy);
    }
  
-   /** Makes `id` its scope's one Chief (its owner's on a Team Cloud, else its department's), or with no `id` leaves
+-  /** Makes `id` its scope's one Chief (its owner's on a Team Cloud, else its department's), or with no `id` leaves
+-   * `section` without one. */
++  /** Appoints `id` as Chief of Staff (for a Team Cloud member's personal Chief, replacing that owner's prior Chief;
++   * for a department Chief, coexisting alongside other Chiefs in that department), or with no `id` clears `section`'s Chiefs. */
+   setChiefOfStaff(id: string | null, section?: string | null): BotRecord[] | null {
+     const selected = id ? this.own(id) : null;
+     if (id && !selected) return null;
++    if (selected && !botOwner(selected)) {
++      if (Boolean(selected.chiefOfStaff) && !selected.hidden) return [];
++      selected.chiefOfStaff = true;
++      selected.hidden = false;
++      this.saveBots();
++      this.emit({ type: "bot", botId: selected.id });
++      return [selected];
++    }
+     const scope = selected ? chiefScope(selected) : chiefScope({ section: section ?? undefined });
+     const changed: BotRecord[] = [];
+     for (const bot of this.bots) {
 diff --git a/server/testing/cli-tool-drop.ts b/server/testing/cli-tool-drop.ts
 new file mode 100644
 index 0000000..aa466df
@@ -6446,3 +8129,37 @@ index 501c738..5f20fec 100644
 +    mechanicalKind,
    });
  }
+diff --git a/shared/bot-owner.ts b/shared/bot-owner.ts
+index c0a4c11..adbee7c 100644
+--- a/shared/bot-owner.ts
++++ b/shared/bot-owner.ts
+@@ -25,21 +25,25 @@ export function chiefScope(bot: OwnedBot): string {
+   return owner ? `owner:${owner}` : `section:${bot.section?.trim() || ""}`;
+ }
+ 
+-/** Two Chiefs of Staff in one scope: the same owner on a Team Cloud, the same department anywhere else. */
++/** Multiple department Chiefs are allowed; only a Team Cloud member's personal Chief remains one per owner. */
+ export function chiefConflict(bots: readonly OwnedBot[]): boolean {
+   const seen = new Set<string>();
+   for (const bot of bots) {
+     if (!bot.chiefOfStaff) continue;
+-    const scope = chiefScope(bot);
++    const owner = botOwner(bot);
++    if (!owner) continue;
++    const scope = `owner:${owner}`;
+     if (seen.has(scope)) return true;
+     seen.add(scope);
+   }
+   return false;
+ }
+ 
+-/** `chief` takes the crown of its scope: every other Chief there gives it up. */
++/** For a Team Cloud member's personal Chief, `chief` takes that owner's crown; department Chiefs coexist without demoting peers. */
+ export function withOneChief<T extends OwnedBot & { id: string }>(bots: readonly T[], chief: OwnedBot & { id: string }): T[] {
+-  const scope = chiefScope(chief);
++  const owner = botOwner(chief);
++  if (!owner) return [...bots];
++  const scope = `owner:${owner}`;
+   return bots.map((bot) => (bot.id === chief.id || !bot.chiefOfStaff || chiefScope(bot) !== scope ? bot : { ...bot, chiefOfStaff: false }));
+ }
+ 

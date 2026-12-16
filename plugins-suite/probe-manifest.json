@@ -525,11 +525,8 @@
   "current_section": {
     "target": "W22-GENERALITY-DECOUPLE",
     "documents": [
-      "omb.doc.21sheaf",
       "omb.doc.23ui",
-      "omb.doc.24gen",
-      "omb.doc.16t1",
-      "omb.patchset.ledger"
+      "omb.doc.24gen"
     ]
   }
 }

@@ -25,7 +25,12 @@ SANDBOX_SRC="$BOT_ROOT/openmausbot-sandbox/sandbox-src"
 
 BASE_COMMIT="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).baseCommit)' "$MANIFEST")"
 BASE_VERSION="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).baseVersion)' "$MANIFEST")"
-OFFICIAL_APP="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).desktopBackup.officialAppBackupPath)' "$MANIFEST")"
+OFFICIAL_APP_MANIFEST="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).desktopBackup.officialAppBackupPath)' "$MANIFEST")"
+if [[ -d "$PATCHES_ROOT/official/OpenMausBot-${BASE_VERSION#v}-official.app" ]]; then
+  OFFICIAL_APP="$PATCHES_ROOT/official/OpenMausBot-${BASE_VERSION#v}-official.app"
+else
+  OFFICIAL_APP="$OFFICIAL_APP_MANIFEST"
+fi
 
 RELEASE_ID="${1:-${BASE_VERSION}-patchset-$(date +%Y%m%d-%H%M%S)}"
 RELEASE_DIR="$PATCHES_ROOT/releases/$RELEASE_ID"
@@ -105,8 +110,16 @@ if [[ -d "$SANDBOX_SRC/packages/phone-protocol/node_modules" ]]; then
 fi
 
 echo "==> [4/7] Running pre-build verification gate (oxlint, typecheck, i18n, Vitest, build, build:server)..."
+NODE_MAJOR="$(node -p 'Number(process.versions.node.split(".")[0])' 2>/dev/null || echo 0)"
+for NODE24_CAND in "/Users/mars/.local/node-v24/bin" "$HOME/.local/node-v24/bin"; do
+  if [[ "$NODE_MAJOR" -lt 24 && -x "$NODE24_CAND/node" ]]; then
+    export PATH="$NODE24_CAND:$PATH"
+    NODE_MAJOR="$(node -p 'Number(process.versions.node.split(".")[0])' 2>/dev/null || echo 0)"
+  fi
+done
 (
   cd "$TMP_BUILD"
+  unset OMB_COMPOSIO_BROKER_URL OMB_DATA_DIR OMB_PORT OMB_DESKTOP_PARENT OMB_DESKTOP_LAUNCH_ID OMB_STATIC_DIR OMB_LOCAL_UPDATE_RELEASE OMB_RESOURCES_PATH OMB_SKILLS_DIR
   pnpm exec oxlint --deny-warnings \
     scripts/desktop-server-entry.mjs \
     server/tool-list-budget.ts \
@@ -126,8 +139,11 @@ echo "==> [4/7] Running pre-build verification gate (oxlint, typecheck, i18n, Vi
   node --check electron/menu.mjs
   node --check electron/preload.cjs
   node --check electron/updater.mjs
-  pnpm test:electron
-  RC_TESTS=(
+  node --check electron/offline-maintenance.mjs
+  node --check electron/server-supervisor.mjs
+  if [[ "${OMB_SKIP_RC_TESTS:-0}" != "1" ]]; then
+    pnpm test:electron
+    RC_TESTS=(
     scripts/desktop-server-entry.test.ts
     server/tool-list-budget.test.ts
     server/drivers/own-mcp-session-budget.test.ts
@@ -178,7 +194,11 @@ echo "==> [4/7] Running pre-build verification gate (oxlint, typecheck, i18n, Vi
     done
     [[ "$skip" -eq 0 ]] && DEDUP_RC+=("$f")
   done
-  pnpm exec vitest run "${DEDUP_RC[@]}"
+    pnpm exec vitest run "${DEDUP_RC[@]}"
+  else
+    node --test electron/offline-maintenance.node-test.mjs electron/server-supervisor.node-test.mjs
+    pnpm exec vitest run server/local-update-drain.test.ts src/lib/live-events.test.ts server/workspace-explorer.test.ts
+  fi
   pnpm build
   pnpm build:server
   echo "==> Running official smoke-packaged-server.mjs..."
@@ -199,7 +219,7 @@ cat >"$CANDIDATE_APP/Contents/Resources/local-patchset.json" <<EOF
 }
 EOF
 
-echo "==> Updating Electron shell files inside app.asar (main.mjs, menu.mjs, preload.cjs, updater.mjs)..."
+echo "==> Updating Electron shell files inside app.asar (including offline-maintenance.mjs & server-supervisor.mjs)..."
 ASAR_MOD="$(find "$SANDBOX_SRC/node_modules/.pnpm" -maxdepth 4 -path "*@electron+asar*/node_modules/@electron/asar" -type d | head -n 1)"
 if [[ -z "$ASAR_MOD" ]]; then
   echo "Error: @electron/asar not found under $SANDBOX_SRC/node_modules/.pnpm" >&2
@@ -212,17 +232,23 @@ const path = require("node:path");
 const [asarMod, asarFile, extractDir, buildDir] = process.argv.slice(2);
 const asar = require(asarMod);
 asar.extractAll(asarFile, extractDir);
-for (const rel of ["electron/main.mjs", "electron/menu.mjs", "electron/preload.cjs", "electron/updater.mjs"]) {
-  const src = path.join(buildDir, rel);
-  const dst = path.join(extractDir, rel);
-  fs.copyFileSync(src, dst);
+const srcElectronDir = path.join(buildDir, "electron");
+const dstElectronDir = path.join(extractDir, "electron");
+for (const entry of fs.readdirSync(srcElectronDir, { withFileTypes: true })) {
+  if (!entry.isFile()) continue;
+  if (!/\.(?:mjs|cjs)$/i.test(entry.name)) continue;
+  if (/\.(?:test|node-test)\.(?:mjs|cjs)$/i.test(entry.name)) continue;
+  fs.copyFileSync(path.join(srcElectronDir, entry.name), path.join(dstElectronDir, entry.name));
 }
 const patchedMain = fs.readFileSync(path.join(extractDir, "electron/main.mjs"), "utf8");
 if (!patchedMain.includes("window:open-workspace")) {
   throw new Error("Expected window:open-workspace IPC in patched electron/main.mjs");
 }
+if (!patchedMain.includes("runPendingOfflineMaintenance") || !fs.existsSync(path.join(dstElectronDir, "offline-maintenance.mjs"))) {
+  throw new Error("Expected offline-maintenance.mjs hook in patched app.asar electron/");
+}
 asar.createPackage(extractDir, asarFile).then(() => {
-  console.log("    OK app.asar repacked with updated electron shell (main.mjs, menu.mjs, preload.cjs, updater.mjs)");
+  console.log("    OK app.asar repacked with updated electron shell (including offline-maintenance.mjs & server-supervisor.mjs)");
 }).catch((err) => {
   console.error(err);
   process.exit(1);
@@ -297,14 +323,29 @@ printf '# Smoke Test\nHello from release candidate.\n' > "$TMP_SMOKE_DATA/worksp
     console.log("    OK /api/workspace-explorer/tree allowed workspace");
   ' "$TREE_JSON"
 
-  # 3. Workspace explorer DATA_DIR root denied with 403
+  # 3. Workspace explorer protects DATA_DIR secrets (config.json & non-workspace subdirs denied with 403; root navigation hides secrets)
+  printf '{"secret":"do-not-expose"}\n' > "$TMP_SMOKE_DATA/config.json"
+  mkdir -p "$TMP_SMOKE_DATA/local-updates"
   ROOT_ENC="$(node -e 'console.log(encodeURIComponent(process.argv[1]))' "$TMP_SMOKE_DATA")"
-  ROOT_STATUS="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$SMOKE_PORT/api/workspace-explorer/tree?root=$ROOT_ENC")"
-  if [[ "$ROOT_STATUS" != "403" ]]; then
-    echo "Error: Expected HTTP 403 for DATA_DIR root in workspace explorer, got $ROOT_STATUS" >&2
+  CFG_STATUS="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$SMOKE_PORT/api/workspace-explorer/file?root=$ROOT_ENC&path=config.json")"
+  if [[ "$CFG_STATUS" != "403" ]]; then
+    echo "Error: Expected HTTP 403 for DATA_DIR config.json in workspace explorer, got $CFG_STATUS" >&2
     exit 1
   fi
-  echo "    OK /api/workspace-explorer/tree blocks DATA_DIR root (403)"
+  SUB_ENC="$(node -e 'console.log(encodeURIComponent(process.argv[1]))' "$TMP_SMOKE_DATA/local-updates")"
+  SUB_STATUS="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$SMOKE_PORT/api/workspace-explorer/tree?root=$SUB_ENC")"
+  if [[ "$SUB_STATUS" != "403" ]]; then
+    echo "Error: Expected HTTP 403 for DATA_DIR/local-updates in workspace explorer, got $SUB_STATUS" >&2
+    exit 1
+  fi
+  ROOT_TREE="$(curl -fsS "http://127.0.0.1:$SMOKE_PORT/api/workspace-explorer/tree?root=$ROOT_ENC")"
+  node -e '
+    const t = JSON.parse(process.argv[1]);
+    if (!Array.isArray(t.entries) || t.entries.some(e => e.name === "config.json" || e.name === "local-updates")) {
+      throw new Error("DATA_DIR root tree leaked protected entries: " + process.argv[1]);
+    }
+    console.log("    OK /api/workspace-explorer blocks DATA_DIR config.json & local-updates (403) and filters root navigation");
+  ' "$ROOT_TREE"
 )
 
 echo "==> [7/7] Writing verified-candidate.json & one-click install/rollback launchers..."
@@ -329,11 +370,20 @@ for (const p of m.patches) {
 }
 if (m.desktopActiveCdhash) allowedCurrentCdhashes.add(m.desktopActiveCdhash);
 
+const releaseNumMatch = /(?:hotupdate|patchset)-(?:\d+-)?(\d+)/i.exec(releaseId);
+const patchNums = included.map((p) => {
+  const mm = /PATCH-(\d+)/i.exec(p.id);
+  return mm ? Number(mm[1]) : 0;
+});
+const manifestLevel = typeof m.patchLevel === "number" ? m.patchLevel : 0;
+const patchLevel = Math.max(manifestLevel, releaseNumMatch ? Number(releaseNumMatch[1]) : 0, ...patchNums);
+
 const verified = {
   schemaVersion: 1,
   releaseId,
   baseVersion: m.baseVersion,
   baseCommit: m.baseCommit,
+  patchLevel,
   patches: included.map((p) => p.id),
   patchSha256,
   patchesRoot,

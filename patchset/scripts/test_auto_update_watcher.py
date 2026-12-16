@@ -118,6 +118,21 @@ class TestVersionGuards(unittest.TestCase):
         self.assertEqual(dec.action, "none")
         self.assertEqual(dec.reason, "skipped-no-downgrade")
 
+        # Orthogonal TOPIC-* candidate with higher patchLevel (e.g. 71 > 32) IS upgraded cleanly!
+        topic_cand = MOD.AppCandidate(
+            release_dir=Path("/tmp/v0.1.181-patchset-071"),
+            release_id="v0.1.181-patchset-071",
+            base_version="0.1.181",
+            cdhash="cdhash071",
+            patches=[f"TOPIC-{i:02d}" for i in range(1, 14)],
+            built_at="2026-12-14T04:30:00Z",
+            allowed_current_cdhashes={"aaa111"},
+            candidate_app_path=Path("/tmp/v0.1.181-patchset-071/OpenMausBot-candidate.app"),
+            patch_level=71,
+        )
+        dec_topic = MOD.evaluate_app_decision(live, topic_cand, st)
+        self.assertEqual(dec_topic.action, "apply-app")
+
     def test_app_base_version_mismatch_protects_upstream_upgrade(self) -> None:
         live = make_live(version="0.1.182", cdhash="official182", official=True)
         cand = make_app_cand(base_version="0.1.181", cdhash="bbb222")
@@ -329,7 +344,266 @@ class TestRemotePublishHook(unittest.TestCase):
             MOD.atomic_write_json(state_path, {"schemaVersion": 1, "paused": False})
             st = MOD.load_state(state_path)
             self.assertEqual(st["publishedRemoteReleases"], {})
+            self.assertEqual(st["completedStateUpdates"], {})
+            self.assertEqual(st["failedStateUpdates"], {})
             self.assertIsNone(st["lastRemotePublishError"])
+
+
+class TestStateUpdateTrack(unittest.TestCase):
+    def _make_state_pkg(
+        self,
+        root: Path,
+        update_id: str,
+        *,
+        script_body: str = "import sys\nsys.exit(0)\n",
+        payload_text: str = '{"ok": true}',
+        tamper_sha: bool = False,
+        untrusted_script: bool = False,
+    ) -> tuple[Path, Path]:
+        state_dir = root / "state-updates" / update_id
+        state_dir.mkdir(parents=True, exist_ok=True)
+        payload = root / f"{update_id}-payload.json"
+        payload.write_text(payload_text, encoding="utf-8")
+        sha = "0" * 64 if tamper_sha else MOD.sha256_file(payload)
+        if untrusted_script:
+            script = root / "untrusted.py"
+        else:
+            script = state_dir / "apply.py"
+        script.write_text(script_body, encoding="utf-8")
+        manifest = {
+            "schemaVersion": 1,
+            "updateId": update_id,
+            "createdAt": "2026-12-12T09:20:00+00:00",
+            "description": "test state merge",
+            "strategy": "graceful-quit-apply-relaunch",
+            "applyCommand": [sys.executable, str(script)],
+            "payloadPath": str(payload),
+            "payloadSha256": sha,
+        }
+        MOD.atomic_write_json(state_dir / "state-update-manifest.json", manifest)
+        return state_dir, payload
+
+    def test_discovery_and_decision_lifecycle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            patches_root = root / "patches"
+            (patches_root / "scripts").mkdir(parents=True, exist_ok=True)
+            self._make_state_pkg(root, "merge-001")
+            st = MOD.default_state()
+            cand = MOD.discover_pending_state_update(root / "state-updates", st, patches_root)
+            self.assertIsNotNone(cand)
+            assert cand is not None
+            dec = MOD.evaluate_state_update_decision(cand, st)
+            self.assertEqual(dec.action, "apply-state-update")
+            self.assertEqual(dec.reason, "pending-state-update")
+
+            # Once completed, idempotently skipped
+            fp = MOD.state_update_fingerprint(cand.update_id, cand.manifest_sha256, cand.payload_sha256)
+            st["completedStateUpdates"][fp] = {"updateId": cand.update_id}
+            dec2 = MOD.evaluate_state_update_decision(cand, st)
+            self.assertEqual(dec2.action, "none")
+            self.assertEqual(dec2.reason, "up-to-date-state-update")
+
+    def test_rejects_untrusted_script_and_bad_sha(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            patches_root = root / "patches"
+            (patches_root / "scripts").mkdir(parents=True, exist_ok=True)
+            self._make_state_pkg(root, "bad-sha", tamper_sha=True)
+            self._make_state_pkg(root, "bad-script", untrusted_script=True)
+            st = MOD.default_state()
+            cand = MOD.discover_pending_state_update(root / "state-updates", st, patches_root)
+            self.assertIsNone(cand)
+
+    def test_auto_mode_runs_track2_when_track1_clean(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            patches_root = root / "patches"
+            (patches_root / "scripts").mkdir(parents=True, exist_ok=True)
+            self._make_state_pkg(root, "merge-002")
+            st = MOD.default_state()
+            state_cand = MOD.discover_pending_state_update(root / "state-updates", st, patches_root)
+            live = make_live(cdhash="aaa111")
+            hot_cand = make_hot_cand(release_id="v0.1.181-hotupdate-066", ui_sha="u66", srv_sha="s66")
+            active = {"releaseId": "v0.1.181-hotupdate-066", "baseVersion": "0.1.181", "uiIndexSha256": "u66", "serverEntrySha256": "s66"}
+            reload_status = {"runningServerEntrySha256": "s66"}
+            combined, _, _ = MOD.evaluate_combined_decision(
+                "auto", live, None, hot_cand, active, reload_status, st, state_cand=state_cand
+            )
+            self.assertEqual(combined.action, "apply-state-update")
+            self.assertEqual(combined.target_id, "merge-002")
+
+            # When Track 1 has a pending hotupdate, Track 1 goes first
+            hot_newer = make_hot_cand(release_id="v0.1.181-hotupdate-067", ui_sha="u67", srv_sha="s66")
+            combined2, _, _ = MOD.evaluate_combined_decision(
+                "auto", live, None, hot_newer, active, reload_status, st, state_cand=state_cand
+            )
+            self.assertEqual(combined2.action, "apply-hotupdate-ui")
+
+    def test_rejects_inline_interpreter_flags_and_world_writable_scripts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            patches_root = root / "patches"
+            (patches_root / "scripts").mkdir(parents=True, exist_ok=True)
+            stage_dir = root / "state-updates" / "inline-evil"
+            stage_dir.mkdir(parents=True, exist_ok=True)
+            self.assertFalse(
+                MOD._is_trusted_state_command([sys.executable, "-c", "import os"], stage_dir, patches_root)
+            )
+            self.assertFalse(
+                MOD._is_trusted_state_command([sys.executable, "-m", "http.server"], stage_dir, patches_root)
+            )
+            good_script = stage_dir / "apply.py"
+            good_script.write_text("print('ok')\n", encoding="utf-8")
+            good_script.chmod(0o700)
+            self.assertTrue(
+                MOD._is_trusted_state_command([sys.executable, str(good_script)], stage_dir, patches_root)
+            )
+            good_script.chmod(0o777)
+            self.assertFalse(
+                MOD._is_trusted_state_command([sys.executable, str(good_script)], stage_dir, patches_root)
+            )
+            good_script.chmod(0o700)
+
+    def test_window_preserving_drain_maintenance_reload_auto_upgrades_legacy_strategy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp) / "data"
+            updates_root = data_dir / "local-updates"
+            patches_root = Path(tmp) / "patches"
+            (patches_root / "scripts").mkdir(parents=True, exist_ok=True)
+            target_app = Path(tmp) / "OpenMausBot.app"
+            (target_app / "Contents" / "MacOS").mkdir(parents=True)
+
+            # Even a legacy "graceful-quit-apply-relaunch" manifest upgrades automatically when beacon is live!
+            self._make_state_pkg(updates_root, "book-sync-001")
+            MOD.atomic_write_json(
+                updates_root / "desktop-supervisor.json",
+                {
+                    "schemaVersion": 1,
+                    "pid": os.getpid(),
+                    "port": 18799,
+                    "dataDir": str(data_dir),
+                    "capabilities": ["offline-maintenance-v1"],
+                    "updatedAt": 1000,
+                },
+            )
+            MOD.atomic_write_json(updates_root / "reload-status.json", {"bootedAt": 1000, "activeCount": 0})
+
+            st = MOD.default_state()
+            cand = MOD.discover_pending_state_update(updates_root / "state-updates", st, patches_root)
+            assert cand is not None
+            dec = MOD.evaluate_state_update_decision(cand, st)
+            state_path = updates_root / "auto-update-state.json"
+            log_path = updates_root / "watcher.log"
+
+            def fake_run_maint(c, *, data_dir, target_app, port, supervisor_pid, timeout_sec=120.0):
+                self.assertEqual(port, 18799)
+                self.assertEqual(supervisor_pid, os.getpid())
+                return True, {
+                    "requestId": "req-1",
+                    "status": "succeeded",
+                    "rolledBack": False,
+                    "serverRebooted": True,
+                    "electronPidBefore": os.getpid(),
+                    "electronPidAfter": os.getpid(),
+                    "windowPreserved": True,
+                }
+
+            with mock.patch.object(
+                MOD, "find_app_processes", return_value=[(os.getpid(), str(target_app / "Contents/MacOS/OpenMausBot"))]
+            ), mock.patch.object(
+                MOD, "collect_busy_state", return_value=(True, [])
+            ), mock.patch.object(
+                MOD, "run_drain_maintenance_reload", side_effect=fake_run_maint
+            ) as maint_mock, mock.patch.object(
+                MOD, "gracefully_quit_app"
+            ) as quit_mock, mock.patch.object(
+                MOD, "send_macos_notification"
+            ):
+                rc = MOD.execute_decision(
+                    dec,
+                    live=make_live(),
+                    target_app=target_app,
+                    data_dir=data_dir,
+                    patches_root=patches_root,
+                    port=8799,
+                    idle_checks=1,
+                    idle_interval=0.1,
+                    state=st,
+                    state_path=state_path,
+                    log_path=log_path,
+                    dry_run=False,
+                    verbose=False,
+                )
+            self.assertEqual(rc, 0)
+            maint_mock.assert_called_once()
+            quit_mock.assert_not_called()
+            fp = MOD.state_update_fingerprint(cand.update_id, cand.manifest_sha256, cand.payload_sha256)
+            self.assertIn(fp, st["completedStateUpdates"])
+            self.assertEqual(st["completedStateUpdates"][fp]["executionMode"], "drain-maintenance-reload")
+            self.assertTrue(st["completedStateUpdates"][fp]["windowPreserved"])
+
+    def test_failed_in_place_maintenance_records_failure_without_quitting_app_or_looping(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp) / "data"
+            updates_root = data_dir / "local-updates"
+            patches_root = Path(tmp) / "patches"
+            (patches_root / "scripts").mkdir(parents=True, exist_ok=True)
+            target_app = Path(tmp) / "OpenMausBot.app"
+            (target_app / "Contents" / "MacOS").mkdir(parents=True)
+
+            self._make_state_pkg(updates_root, "book-sync-fail")
+            MOD.atomic_write_json(
+                updates_root / "desktop-supervisor.json",
+                {
+                    "schemaVersion": 1,
+                    "pid": os.getpid(),
+                    "port": 18799,
+                    "dataDir": str(data_dir),
+                    "capabilities": ["offline-maintenance-v1"],
+                    "updatedAt": 1000,
+                },
+            )
+            st = MOD.default_state()
+            cand = MOD.discover_pending_state_update(updates_root / "state-updates", st, patches_root)
+            assert cand is not None
+            dec = MOD.evaluate_state_update_decision(cand, st)
+
+            with mock.patch.object(
+                MOD, "find_app_processes", return_value=[(os.getpid(), str(target_app / "Contents/MacOS/OpenMausBot"))]
+            ), mock.patch.object(
+                MOD, "collect_busy_state", return_value=(True, [])
+            ), mock.patch.object(
+                MOD,
+                "run_drain_maintenance_reload",
+                return_value=(False, {"status": "failed", "rolledBack": True, "serverRebooted": True, "error": "merge conflict"}),
+            ), mock.patch.object(
+                MOD, "gracefully_quit_app"
+            ) as quit_mock:
+                rc = MOD.execute_decision(
+                    dec,
+                    live=make_live(),
+                    target_app=target_app,
+                    data_dir=data_dir,
+                    patches_root=patches_root,
+                    port=8799,
+                    idle_checks=1,
+                    idle_interval=0.1,
+                    state=st,
+                    state_path=updates_root / "auto-update-state.json",
+                    log_path=updates_root / "watcher.log",
+                    dry_run=False,
+                    verbose=False,
+                )
+            self.assertEqual(rc, 1)
+            quit_mock.assert_not_called()
+            fp = MOD.state_update_fingerprint(cand.update_id, cand.manifest_sha256, cand.payload_sha256)
+            self.assertIn(fp, st["failedStateUpdates"])
+            self.assertTrue(st["failedStateUpdates"][fp]["rolledBack"])
+            # Next evaluation skips previous failure instead of infinite-looping
+            dec_next = MOD.evaluate_state_update_decision(cand, st)
+            self.assertEqual(dec_next.action, "none")
+            self.assertEqual(dec_next.reason, "skipped-previous-failure")
 
 
 if __name__ == "__main__":

@@ -215,7 +215,7 @@
       gap: 12px;
       padding: 0 18px;
       background: var(--color-app);
-      z-index: 20;
+      z-index: 40;
       user-select: none;
       position: relative;
     }
@@ -305,7 +305,7 @@
       padding: 0 18px;
       background: var(--color-app);
       border-bottom: 1px solid var(--color-edge);
-      z-index: 19;
+      z-index: 18;
       user-select: none;
     }
     .lens-tabs {
@@ -391,7 +391,7 @@
       display: flex;
       flex-direction: column;
       min-height: 0;
-      z-index: 22;
+      z-index: 20;
     }
     .omb-sidesheet.hidden { display: none; }
     .ed-head {
@@ -467,7 +467,7 @@
       bottom: 16px;
       width: min(550px, calc(100% - 200px));
       min-width: 300px;
-      z-index: 25;
+      z-index: 22;
       display: flex;
       flex-direction: column;
       gap: 6px;
@@ -657,7 +657,7 @@
       position: absolute;
       top: 12px;
       right: 14px;
-      z-index: 24;
+      z-index: 28;
       width: 288px;
       max-height: calc(100% - 92px);
       overflow-y: auto;
@@ -665,8 +665,9 @@
       padding: 11px 16px 13px 16px;
       /* opaque-leaning solid panel: no backdrop blur re-composited over the live force-field SVG every frame */
       background: color-mix(in srgb, var(--color-panel) 96%, transparent);
-      border-left: 1px solid var(--color-edge);
-      border-bottom: 1px solid var(--color-edge);
+      border: 1px solid var(--color-edge);
+      border-radius: 10px;
+      box-shadow: var(--shadow-xl);
       font-size: 12px;
       color: var(--color-ink-secondary);
       user-select: none;
@@ -779,7 +780,7 @@
     .drop-hint {
       position: absolute;
       inset: 0;
-      z-index: 30;
+      z-index: 32;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -800,7 +801,7 @@
     .icon-btn { width: 28px; padding: 0; justify-content: center; font-size: 15px; letter-spacing: 0.06em; position: relative; }
     .icon-btn .tuner-dot { position: absolute; top: 5px; right: 4px; }
     .more-menu {
-      position: absolute; top: 38px; right: 14px; z-index: 40; width: 236px;
+      position: absolute; top: 38px; right: 14px; z-index: 45; width: 236px;
       padding: 6px; border-radius: 12px; background: var(--color-menu);
       border: 1px solid var(--color-hairline); box-shadow: var(--shadow-xl);
       display: flex; flex-direction: column; gap: 1px; font-size: 13px;
@@ -2976,6 +2977,7 @@
         <div class="bar-cluster">
           <span class="search-wrap"><input class="ghost-search" id="hud-search" type="text" placeholder="筛选画布…" value="${esc(state.search)}" aria-label="筛选画布节点" /><span class="kbd-hint mono">⌘K</span></span>
           <span class="cam-switch" id="cam-switch" role="group" aria-label="视距切换：阅读视距 / 全局全览">${cameraSwitchHtml()}</span>
+          <button class="ghost-btn ${state.tunerOpen ? "active" : ""}" id="btn-tuner-top" aria-pressed="${state.tunerOpen}" title="打开 / 收起调参面板（;）">调参</button>
           <button class="ghost-btn ${state.sheetOpen ? "active" : ""}" id="btn-sheet" aria-pressed="${state.sheetOpen}" title="显示 / 隐藏详情">详情</button>
           <button class="ghost-btn icon-btn ${state.menuOpen ? "active" : ""}" id="btn-more" aria-haspopup="menu" aria-expanded="${state.menuOpen}" aria-label="更多" title="更多">…<i class="tuner-dot" id="tuner-dot" ${presentationDeviates() ? "" : 'style="display:none;"'}></i></button>
         </div>
@@ -3243,7 +3245,8 @@
         state.relaxSeed += 1;
         renderAll(true);
       });
-      document.getElementById("btn-tuner")?.addEventListener("click", () => toggleTuner());
+      document.getElementById("btn-tuner-top")?.addEventListener("click", () => { closeMenu(); toggleTuner(); });
+      document.getElementById("btn-tuner")?.addEventListener("click", () => { closeMenu(); toggleTuner(); });
       document.getElementById("skin-picker")?.addEventListener("change", e => { setSkin(e.target.value); renderAll(false); });
       document.getElementById("btn-sheet")?.addEventListener("click", () => { state.sheetOpen = !state.sheetOpen; renderAll(true); });
       document.getElementById("btn-sheaf")?.addEventListener("click", () => { state.showSheaf = !state.showSheaf; renderAll(false); });
@@ -3633,10 +3636,10 @@
          Everything else (6 primaries, 10 fine items, diagnostics, ΔE swatch) is developer-mode only. */
       el.innerHTML = `
         <div class="tn-head">
-          <span class="tn-title" title="双击滑杆复位 · 拖拽节点可固定、双击释放 · ; 开合">显示设置<span class="tn-sub mono" data-dev-only> Θ₁ · 9+1</span></span>
+          <span class="tn-title" title="双击滑杆复位 · 拖拽节点可固定、双击释放 · ; 开合">调参 · 显示设置<span class="tn-sub mono"> Θ₁ · 9+1</span></span>
           <span class="tn-actions">
-            <button type="button" class="tn-link" data-tn-act="link" data-dev-only title="复制含当前参数的链接">⧉ 直链</button>
-            <button type="button" class="tn-link" data-tn-act="reset" data-dev-only title="全部复位为默认">↺ 重置</button>
+            <button type="button" class="tn-link" data-tn-act="link" title="复制含当前参数的链接">⧉ 直链</button>
+            <button type="button" class="tn-link" data-tn-act="reset" title="全部复位为默认">↺ 重置</button>
             <button type="button" class="tn-link" data-tn-act="close" title="收起（;）" aria-label="收起显示设置">✕</button>
           </span>
         </div>
@@ -3646,13 +3649,13 @@
           ${rows(PRIMARY_SPECS.filter(s => DEFAULT_TUNER_KEYS.has(s.key)))}
           <div data-tn-slot="legend">${encodingLegendHtml()}</div>
         </div>
-        <div class="tn-sec" data-tn-group="advanced" data-dev-only>
+        <div class="tn-sec" data-tn-group="advanced">
           <div class="tn-sec-title">更多布局与颜色 <span data-tn-slot="tier">${tierBadgeHtml()}</span></div>
           ${rows(PRIMARY_SPECS.filter(s => !DEFAULT_TUNER_KEYS.has(s.key)))}
           <div class="tn-foot" data-tn-slot="field">${fieldNoteHtml()}</div>
           <div data-tn-slot="swatch">${swatchHtml()}</div>
         </div>
-        <div class="tn-fine-wrap" data-tn-slot="fine" data-dev-only>${fineHtml(ov)}</div>`;
+        <div class="tn-fine-wrap" data-tn-slot="fine">${fineHtml(ov)}</div>`;
       el._fineSig = fineSig(ov);
       el._built = true;
       wireTuner(el);
@@ -3727,10 +3730,12 @@
     function toggleTuner(force) {
       state.tunerOpen = typeof force === "boolean" ? force : !state.tunerOpen;
       renderTuner();
-      const b = document.getElementById("btn-tuner");
-      if (b) {
-        b.classList?.toggle?.("active", state.tunerOpen);
-        b.setAttribute?.("aria-pressed", String(state.tunerOpen));
+      for (const id of ["btn-tuner", "btn-tuner-top"]) {
+        const b = document.getElementById(id);
+        if (b) {
+          b.classList?.toggle?.("active", state.tunerOpen);
+          b.setAttribute?.("aria-pressed", String(state.tunerOpen));
+        }
       }
     }
     function toggleFine(force) {

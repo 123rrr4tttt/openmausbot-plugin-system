@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 import plistlib
@@ -44,8 +45,15 @@ OFFICIAL_TEAM_ID = "993D98NH4J"
 LAUNCH_AGENT_LABEL = "com.openmausbot.local-auto-updater"
 LAUNCH_AGENT_PLIST = Path.home() / "Library" / "LaunchAgents" / f"{LAUNCH_AGENT_LABEL}.plist"
 PATCH_NUM_RE = re.compile(r"PATCH-(\d+)", re.IGNORECASE)
-RELEASE_NUM_RE = re.compile(r"(?:hotupdate|patchset)-(\d+)", re.IGNORECASE)
+RELEASE_NUM_RE = re.compile(r"(?:hotupdate|patchset)-(?:\d+-)?(\d+)", re.IGNORECASE)
 MAX_LOG_BYTES = 512 * 1024
+OFFLINE_MAINTENANCE_CAPABILITY = "offline-maintenance-v1"
+STATE_UPDATE_STRATEGIES = (
+    "drain-maintenance-reload",
+    "graceful-quit-apply-relaunch",
+    "full-app-restart",
+    "online",
+)
 
 
 def utc_now() -> str:
@@ -97,6 +105,18 @@ def hotupdate_fingerprint(release_id: str, ui_sha: str, srv_sha: str) -> str:
     return f"{release_id}:{ui_sha.lower()}:{srv_sha.lower()}"
 
 
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def state_update_fingerprint(update_id: str, manifest_sha: str, payload_sha: str) -> str:
+    return f"{update_id}:{manifest_sha.lower()}:{payload_sha.lower()}"
+
+
 def read_json(path: Path) -> dict[str, Any] | None:
     try:
         if not path.is_file():
@@ -135,6 +155,8 @@ def default_state() -> dict[str, Any]:
         "failedHotUpdates": {},
         "completedServerReloads": {},
         "failedServerReloads": {},
+        "completedStateUpdates": {},
+        "failedStateUpdates": {},
         "publishedRemoteReleases": {},
         "lastRemotePublishError": None,
         "lastSummary": None,
@@ -149,8 +171,9 @@ def load_state(state_path: Path) -> dict[str, Any]:
         for k in st:
             if k in raw:
                 st[k] = raw[k]
-    if not isinstance(st.get("publishedRemoteReleases"), dict):
-        st["publishedRemoteReleases"] = {}
+    for dict_key in ("publishedRemoteReleases", "completedStateUpdates", "failedStateUpdates"):
+        if not isinstance(st.get(dict_key), dict):
+            st[dict_key] = {}
     return st
 
 
@@ -266,6 +289,7 @@ class AppCandidate:
     built_at: str
     allowed_current_cdhashes: set[str]
     candidate_app_path: Path
+    patch_level: int | None = None
 
 
 @dataclass
@@ -281,13 +305,28 @@ class HotUpdateCandidate:
 
 
 @dataclass
+class StateUpdateCandidate:
+    update_dir: Path
+    update_id: str
+    description: str
+    created_at: str
+    strategy: str  # "drain-maintenance-reload" | "graceful-quit-apply-relaunch" | "full-app-restart" | "online"
+    apply_command: list[str]
+    manifest_sha256: str
+    payload_path: Path | None = None
+    payload_sha256: str = ""
+    expected_payload_sha256: str = ""
+
+
+@dataclass
 class Decision:
-    action: str  # "none" | "apply-app" | "apply-hotupdate-ui" | "apply-hotupdate-server" | "reload-server"
+    action: str  # "none" | "apply-app" | "apply-hotupdate-ui" | "apply-hotupdate-server" | "reload-server" | "apply-state-update"
     reason: str
     target_id: str | None = None
     fingerprint: str | None = None
     app_candidate: AppCandidate | None = None
     hot_candidate: HotUpdateCandidate | None = None
+    state_candidate: StateUpdateCandidate | None = None
 
 
 def inspect_live_app(app_path: Path) -> LiveAppInfo:
@@ -347,6 +386,8 @@ def discover_latest_app_candidate(releases_dir: Path, base_version: str) -> AppC
         if not cdhash or not cand_app.is_dir():
             continue
         allowed = {str(x).strip().lower() for x in (meta.get("allowedCurrentCdhashes") or []) if str(x).strip()}
+        raw_level = meta.get("patchLevel")
+        patch_level = int(raw_level) if isinstance(raw_level, int) and raw_level > 0 else None
         candidates.append(
             AppCandidate(
                 release_dir=child.resolve(),
@@ -357,11 +398,12 @@ def discover_latest_app_candidate(releases_dir: Path, base_version: str) -> AppC
                 built_at=str(meta.get("builtAt") or ""),
                 allowed_current_cdhashes=allowed,
                 candidate_app_path=cand_app,
+                patch_level=patch_level,
             )
         )
     if not candidates:
         return None
-    candidates.sort(key=lambda c: patch_rank(c.patches, c.built_at, c.release_id))
+    candidates.sort(key=lambda c: patch_rank(c.patches, c.built_at, c.release_id, c.patch_level))
     return candidates[-1]
 
 
@@ -405,6 +447,133 @@ def discover_latest_hotupdate(updates_dir: Path, base_version: str) -> HotUpdate
     return candidates[-1]
 
 
+def _is_trusted_state_command(cmd: list[str], update_dir: Path, patches_root: Path) -> bool:
+    if not cmd or len(cmd) > 32 or not all(isinstance(x, str) and x.strip() and not any(c in x for c in "\0\r\n") for x in cmd):
+        return False
+    first = cmd[0]
+    if not os.path.isabs(first) or first.startswith("-"):
+        return False
+    trusted_roots = [
+        Path("/Users/Shared/mesh/bin").resolve(),
+        (patches_root / "scripts").resolve(),
+        update_dir.resolve(),
+    ]
+    exe_name = Path(first).name.lower()
+    if exe_name in ("python", "python3", "bash", "sh"):
+        if len(cmd) < 2 or not os.path.isabs(cmd[1]) or cmd[1].startswith("-"):
+            return False
+        target_idx = 1
+    else:
+        target_idx = 0
+    try:
+        target = Path(cmd[target_idx]).expanduser().resolve()
+        st = target.stat()
+        dir_st = target.parent.stat()
+    except Exception:
+        return False
+    if not target.is_file():
+        return False
+    if (st.st_mode & 0o002) != 0 or (dir_st.st_mode & 0o002) != 0:
+        return False
+    for root in trusted_roots:
+        try:
+            target.relative_to(root)
+            return True
+        except ValueError:
+            continue
+    return False
+
+
+def discover_pending_state_update(
+    state_updates_dir: Path,
+    state: dict[str, Any],
+    patches_root: Path,
+    *,
+    force: bool = False,
+) -> StateUpdateCandidate | None:
+    """Discover the next pending (or latest, when force=True) state/context hot-update package."""
+    if not state_updates_dir.is_dir():
+        return None
+    completed = state.get("completedStateUpdates") or {}
+    failed = state.get("failedStateUpdates") or {}
+    all_valid: list[StateUpdateCandidate] = []
+    pending: list[StateUpdateCandidate] = []
+
+    for child in sorted(state_updates_dir.iterdir()):
+        if not child.is_dir() or child.name.startswith("."):
+            continue
+        manifest_path = child / "state-update-manifest.json"
+        meta = read_json(manifest_path)
+        if not meta:
+            continue
+        update_id = str(meta.get("updateId") or child.name).strip()
+        cmd = meta.get("applyCommand")
+        if not update_id or not isinstance(cmd, list):
+            continue
+        cmd_list = [str(x) for x in cmd]
+        if not _is_trusted_state_command(cmd_list, child, patches_root):
+            continue
+        manifest_sha = sha256_file(manifest_path)
+        raw_payload = str(meta.get("payloadPath") or "").strip()
+        payload_path = Path(raw_payload).expanduser() if raw_payload else None
+        expected_payload_sha = str(meta.get("payloadSha256") or "").strip().lower()
+        actual_payload_sha = ""
+        if payload_path is not None:
+            if not payload_path.is_file():
+                continue
+            actual_payload_sha = sha256_file(payload_path)
+            if expected_payload_sha and actual_payload_sha.lower() != expected_payload_sha:
+                continue
+        strategy = str(meta.get("strategy") or "drain-maintenance-reload").strip()
+        if strategy not in STATE_UPDATE_STRATEGIES:
+            strategy = "drain-maintenance-reload"
+
+        cand = StateUpdateCandidate(
+            update_dir=child.resolve(),
+            update_id=update_id,
+            description=str(meta.get("description") or "").strip(),
+            created_at=str(meta.get("createdAt") or "").strip(),
+            strategy=strategy,
+            apply_command=cmd_list,
+            manifest_sha256=manifest_sha,
+            payload_path=payload_path,
+            payload_sha256=actual_payload_sha,
+            expected_payload_sha256=expected_payload_sha,
+        )
+        all_valid.append(cand)
+        fp = state_update_fingerprint(cand.update_id, cand.manifest_sha256, cand.payload_sha256)
+        if fp not in completed and fp not in failed:
+            pending.append(cand)
+
+    if pending:
+        pending.sort(key=lambda c: (c.created_at, c.update_id))
+        return pending[0]
+    if all_valid:
+        all_valid.sort(key=lambda c: (c.created_at, c.update_id))
+        return all_valid[-1]
+    return None
+
+
+def evaluate_state_update_decision(
+    cand: StateUpdateCandidate | None,
+    state: dict[str, Any],
+    *,
+    force: bool = False,
+) -> Decision:
+    if state.get("paused") and not force:
+        return Decision("none", "paused")
+    if cand is None:
+        return Decision("none", "no-state-update")
+    fp = state_update_fingerprint(cand.update_id, cand.manifest_sha256, cand.payload_sha256)
+    completed = state.get("completedStateUpdates") or {}
+    failed = state.get("failedStateUpdates") or {}
+    if not force and fp in completed:
+        return Decision("none", "up-to-date-state-update", cand.update_id, fp, state_candidate=cand)
+    if not force and fp in failed:
+        return Decision("none", "skipped-previous-failure", cand.update_id, fp, state_candidate=cand)
+    return Decision("apply-state-update", "pending-state-update", cand.update_id, fp, state_candidate=cand)
+
+
 def evaluate_app_decision(
     live: LiveAppInfo,
     cand: AppCandidate | None,
@@ -432,7 +601,7 @@ def evaluate_app_decision(
         return Decision("none", "skipped-previous-failure", cand.release_id, cand.cdhash, app_candidate=cand)
 
     if not force and completed_apps:
-        cand_order = patch_order_tuple(cand.patches)
+        cand_order = patch_order_tuple(cand.patches, release_id=cand.release_id, patch_level=cand.patch_level)
         highest_completed = max(
             (
                 (int(v.get("maxPatch", 0)), int(v.get("patchCount", 0)))
@@ -442,7 +611,10 @@ def evaluate_app_decision(
             ),
             default=(0, 0),
         )
-        if highest_completed > (0, 0) and cand_order <= highest_completed:
+        if highest_completed > (0, 0) and (
+            cand_order[0] < highest_completed[0]
+            or (cand_order[0] == highest_completed[0] and cand_order[1] <= highest_completed[1])
+        ):
             return Decision("none", "skipped-no-downgrade", cand.release_id, cand.cdhash, app_candidate=cand)
 
     if not live.official and live.cdhash not in cand.allowed_current_cdhashes:
@@ -537,6 +709,7 @@ def evaluate_combined_decision(
     *,
     force: bool = False,
     rollback_blocklist: dict[str, Any] | None = None,
+    state_cand: StateUpdateCandidate | None = None,
 ) -> tuple[Decision, Decision, Decision]:
     app_dec = evaluate_app_decision(live, app_cand, state, force=force)
     hot_dec = evaluate_hotupdate_decision(
@@ -548,13 +721,20 @@ def evaluate_combined_decision(
         force=force,
         rollback_blocklist=rollback_blocklist,
     )
+    state_dec = evaluate_state_update_decision(state_cand, state, force=force)
     if mode == "app":
         return app_dec, app_dec, hot_dec
     if mode == "hotupdate":
         return hot_dec, app_dec, hot_dec
-    # Auto mode: prioritize `.app` candidate swap so we don't double-restart.
+    if mode == "state":
+        return state_dec, app_dec, hot_dec
+    # Auto mode: Track 1 (`.app` -> `hotupdate`) runs first; when Track 1 is clean, Track 2 (`state-update`) runs.
     if app_dec.action == "apply-app":
         return app_dec, app_dec, hot_dec
+    if hot_dec.action != "none":
+        return hot_dec, app_dec, hot_dec
+    if state_dec.action == "apply-state-update":
+        return state_dec, app_dec, hot_dec
     return hot_dec, app_dec, hot_dec
 
 
@@ -594,7 +774,17 @@ def find_app_processes(app_path: Path) -> list[tuple[int, str]]:
 
 
 def find_main_electron_pid(app_path: Path) -> int | None:
-    exact_bin = str(app_path.resolve() / "Contents" / "MacOS" / "OpenMausBot")
+    exe_name = "OpenMausBot"
+    info_plist = app_path / "Contents" / "Info.plist"
+    if info_plist.is_file():
+        try:
+            with info_plist.open("rb") as fh:
+                raw_exe = plistlib.load(fh).get("CFBundleExecutable")
+            if isinstance(raw_exe, str) and raw_exe.strip():
+                exe_name = raw_exe.strip()
+        except Exception:
+            pass
+    exact_bin = str(app_path.resolve() / "Contents" / "MacOS" / exe_name)
     for pid, cmd in find_app_processes(app_path):
         exe = cmd.split(None, 1)[0]
         if exe == exact_bin and "Helper" not in cmd:
@@ -602,9 +792,138 @@ def find_main_electron_pid(app_path: Path) -> int | None:
     return None
 
 
+def _pid_is_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def inspect_desktop_supervisor(data_dir: Path, app_path: Path) -> tuple[bool, int | None, int | None]:
+    """Check whether the running Electron main process advertises `offline-maintenance-v1`."""
+    beacon = read_json(data_dir / "local-updates" / "desktop-supervisor.json")
+    if not beacon or beacon.get("schemaVersion") != 1:
+        return False, None, None
+    caps = beacon.get("capabilities")
+    if not isinstance(caps, list) or OFFLINE_MAINTENANCE_CAPABILITY not in caps:
+        return False, None, None
+    raw_pid = beacon.get("pid")
+    if not isinstance(raw_pid, int) or not _pid_is_alive(raw_pid):
+        return False, None, None
+    main_pid = find_main_electron_pid(app_path)
+    if main_pid is not None and main_pid != raw_pid:
+        return False, None, None
+    raw_port = beacon.get("port")
+    sup_port = int(raw_port) if isinstance(raw_port, int) and 1 <= raw_port <= 65535 else None
+    return True, raw_pid, sup_port
+
+
+def run_drain_maintenance_reload(
+    cand: StateUpdateCandidate,
+    *,
+    data_dir: Path,
+    target_app: Path,
+    port: int,
+    supervisor_pid: int | None,
+    timeout_sec: float = 120.0,
+) -> tuple[bool, dict[str, Any]]:
+    """Trigger window-preserving offline maintenance hook via server drain + Electron supervisor."""
+    updates_root = data_dir / "local-updates"
+    before_status = read_json(updates_root / "reload-status.json")
+    before_booted_at = int((before_status or {}).get("bootedAt") or 0)
+    requested_at_ms = int(time.time() * 1000)
+    safe_uid = re.sub(r"[^A-Za-z0-9._-]+", "-", cand.update_id).strip("-") or "state-update"
+    request_id = f"{safe_uid[:80]}-{requested_at_ms}"
+
+    maint_req: dict[str, Any] = {
+        "schemaVersion": 1,
+        "requestId": request_id,
+        "updateId": cand.update_id,
+        "description": cand.description,
+        "requestedAt": requested_at_ms,
+        "timeoutMs": 90000,
+        "applyCommand": cand.apply_command,
+    }
+    if cand.payload_path is not None:
+        maint_req["payloadPath"] = str(cand.payload_path)
+        if cand.payload_sha256:
+            maint_req["payloadSha256"] = cand.payload_sha256
+
+    maint_req_path = updates_root / "maintenance-request.json"
+    reload_req_path = updates_root / "reload-request.json"
+    receipt_path = updates_root / "maintenance-results" / f"{request_id}.json"
+    fallback_receipt_path = updates_root / "maintenance-result.json"
+
+    atomic_write_json(maint_req_path, maint_req)
+    atomic_write_json(
+        reload_req_path,
+        {
+            "action": "maintenance",
+            "maintenanceId": request_id,
+            "updateId": cand.update_id,
+            "requestedAt": requested_at_ms,
+        },
+    )
+
+    deadline = time.time() + max(10.0, timeout_sec)
+    receipt: dict[str, Any] | None = None
+    server_rebooted = False
+
+    while time.time() < deadline:
+        if receipt is None:
+            r = read_json(receipt_path)
+            if not r:
+                r_fb = read_json(fallback_receipt_path)
+                if r_fb and r_fb.get("requestId") == request_id:
+                    r = r_fb
+            if r and r.get("status") in ("succeeded", "failed", "rejected"):
+                receipt = r
+
+        st = read_json(updates_root / "reload-status.json")
+        booted_at = int((st or {}).get("bootedAt") or 0)
+        if booted_at > before_booted_at and http_json(f"http://127.0.0.1:{port}/api/health", timeout=2.0) is not None:
+            server_rebooted = True
+
+        if receipt is not None and server_rebooted:
+            break
+        time.sleep(0.4)
+
+    if receipt is None:
+        for stale in (reload_req_path, maint_req_path):
+            try:
+                stale.unlink()
+            except FileNotFoundError:
+                pass
+        return False, {
+            "requestId": request_id,
+            "error": f"timed out after {timeout_sec:.0f}s waiting for Electron offline maintenance receipt",
+            "serverRebooted": server_rebooted,
+        }
+
+    after_pid = find_main_electron_pid(target_app) or (supervisor_pid if (supervisor_pid and _pid_is_alive(supervisor_pid)) else None)
+    window_preserved = bool(supervisor_pid and after_pid == supervisor_pid)
+    info = {
+        "requestId": request_id,
+        "status": receipt.get("status"),
+        "rolledBack": bool(receipt.get("rolledBack")),
+        "durationMs": receipt.get("durationMs"),
+        "error": receipt.get("error"),
+        "serverRebooted": server_rebooted,
+        "electronPidBefore": supervisor_pid,
+        "electronPidAfter": after_pid,
+        "windowPreserved": window_preserved,
+    }
+    return receipt.get("status") == "succeeded" and server_rebooted, info
+
+
 def collect_busy_state(port: int, reload_status: dict[str, Any] | None = None) -> tuple[bool, list[str]]:
     freeze = http_json(f"http://127.0.0.1:{port}/api/move/freeze")
-    bots_resp = http_json(f"http://127.0.0.1:{port}/api/bots")
+    bots_resp = http_json(f"http://127.0.0.1:{port}/api/bots?summary=1&messages=0")
     if freeze is None or bots_resp is None:
         return False, ["server_unreachable"]
 
@@ -756,7 +1075,7 @@ def execute_decision(
             save_state(state_path, state)
             append_log(log_path, f"ERROR applying UI hot-update {cand.release_id}: {err}", True)
             return 1
-        max_p, cnt_p = patch_order_tuple(cand.patches)
+        max_p, cnt_p = patch_order_tuple(cand.patches, release_id=cand.release_id, patch_level=cand.patch_level)
         state["completedHotUpdates"][fp] = {
             "releaseId": cand.release_id,
             "baseVersion": cand.base_version,
@@ -951,7 +1270,7 @@ def execute_decision(
             append_log(log_path, f"ERROR: {err}", True)
             return 1
 
-        max_p, cnt_p = patch_order_tuple(cand.patches)
+        max_p, cnt_p = patch_order_tuple(cand.patches, release_id=cand.release_id, patch_level=cand.patch_level)
         state["completedAppCdhashes"][cand.cdhash] = {
             "releaseId": cand.release_id,
             "baseVersion": cand.base_version,
@@ -988,6 +1307,217 @@ def execute_decision(
         send_macos_notification(
             "OpenMausBot 自动升级完成",
             f"已原子升级至 {cand.release_id}（旧版已自动备份；如系统提示权限请重新勾选）。",
+        )
+        return 0
+
+    if decision.action == "apply-state-update":
+        cand = decision.state_candidate
+        assert cand is not None
+        fp = state_update_fingerprint(cand.update_id, cand.manifest_sha256, cand.payload_sha256)
+        was_running = bool(find_app_processes(target_app))
+        maint_supported, sup_pid, sup_port = inspect_desktop_supervisor(data_dir, target_app)
+        effective_port = sup_port or port
+
+        if not was_running or cand.strategy == "online":
+            exec_mode = "direct"
+        elif cand.strategy != "full-app-restart" and maint_supported:
+            exec_mode = "drain-maintenance-reload"
+        else:
+            exec_mode = "full-app-restart"
+
+        if exec_mode == "drain-maintenance-reload":
+            idle_ok, busy = wait_for_idle_confirmations(
+                effective_port,
+                data_dir,
+                required_checks=idle_checks,
+                interval_sec=idle_interval,
+                log_path=log_path,
+                verbose=verbose,
+            )
+            if not idle_ok:
+                summary = f"deferred-busy:apply-state-update:{cand.update_id}:{','.join(busy[:4])}"
+                if state.get("lastSummary") != summary:
+                    append_log(
+                        log_path,
+                        f"Deferring in-place state hot-update ({cand.update_id}) — active work: {', '.join(busy[:6])}",
+                        verbose,
+                    )
+                    state["lastSummary"] = summary
+                    save_state(state_path, state)
+                return 0
+
+            st_final = read_json(data_dir / "local-updates" / "reload-status.json")
+            ok_final, busy_final = collect_busy_state(effective_port, st_final)
+            if not ok_final or busy_final:
+                append_log(
+                    log_path,
+                    f"Aborted state-update drain right before trigger — new activity: {', '.join(busy_final[:6])}",
+                    verbose,
+                )
+                return 0
+
+            append_log(
+                log_path,
+                f"All turns idle; triggering window-preserving drain-maintenance-reload for {cand.update_id} (electron_pid={sup_pid})...",
+                True,
+            )
+            ok_maint, maint_info = run_drain_maintenance_reload(
+                cand,
+                data_dir=data_dir,
+                target_app=target_app,
+                port=effective_port,
+                supervisor_pid=sup_pid,
+            )
+            if not ok_maint:
+                err = str(maint_info.get("error") or f"status={maint_info.get('status')} serverRebooted={maint_info.get('serverRebooted')}")
+                state["failedStateUpdates"][fp] = {
+                    "updateId": cand.update_id,
+                    "description": cand.description,
+                    "executionMode": exec_mode,
+                    "rolledBack": bool(maint_info.get("rolledBack")),
+                    "serverRebooted": bool(maint_info.get("serverRebooted")),
+                    "failedAt": utc_now(),
+                    "error": err[:600],
+                }
+                state["lastSummary"] = f"failed-state-update:{cand.update_id}"
+                save_state(state_path, state)
+                append_log(
+                    log_path,
+                    f"ERROR in-place state hot-update {cand.update_id} (rolledBack={maint_info.get('rolledBack')}, server_ready={maint_info.get('serverRebooted')}): {err}",
+                    True,
+                )
+                return 1
+
+            state["completedStateUpdates"][fp] = {
+                "updateId": cand.update_id,
+                "description": cand.description,
+                "strategy": cand.strategy,
+                "executionMode": exec_mode,
+                "windowPreserved": bool(maint_info.get("windowPreserved")),
+                "electronPid": maint_info.get("electronPidAfter"),
+                "manifestSha256": cand.manifest_sha256,
+                "payloadSha256": cand.payload_sha256,
+                "appliedAt": utc_now(),
+            }
+            state["failedStateUpdates"].pop(fp, None)
+            state["lastSummary"] = f"applied-state-update-inplace:{cand.update_id}"
+            save_state(state_path, state)
+            append_log(
+                log_path,
+                f"SUCCESS: state hot-update {cand.update_id} applied in-place without closing window (electron_pid={maint_info.get('electronPidAfter')}, server_ready=True).",
+                True,
+            )
+            send_macos_notification(
+                "OpenMausBot 状态无损同步完成",
+                f"已原位合入 {cand.update_id}（窗体未关闭，界面已自动刷新）。",
+            )
+            return 0
+
+        need_quit = was_running and exec_mode == "full-app-restart"
+
+        if need_quit:
+            idle_ok, busy = wait_for_idle_confirmations(
+                effective_port,
+                data_dir,
+                required_checks=idle_checks,
+                interval_sec=idle_interval,
+                log_path=log_path,
+                verbose=verbose,
+            )
+            if not idle_ok:
+                summary = f"deferred-busy:apply-state-update:{cand.update_id}:{','.join(busy[:4])}"
+                if state.get("lastSummary") != summary:
+                    append_log(
+                        log_path,
+                        f"Deferring state hot-update ({cand.update_id}) — active work: {', '.join(busy[:6])}",
+                        verbose,
+                    )
+                    state["lastSummary"] = summary
+                    save_state(state_path, state)
+                return 0
+
+            st_final = read_json(data_dir / "local-updates" / "reload-status.json")
+            ok_final, busy_final = collect_busy_state(effective_port, st_final)
+            if not ok_final or busy_final:
+                append_log(
+                    log_path,
+                    f"Aborted state-update quit right before apply — new activity: {', '.join(busy_final[:6])}",
+                    verbose,
+                )
+                return 0
+
+            append_log(log_path, f"All turns idle; gracefully quitting OpenMausBot for state-update {cand.update_id} (fallback: shell lacks offline-maintenance-v1 or full-app-restart requested)...", True)
+            if not gracefully_quit_app(target_app, timeout_sec=35.0):
+                append_log(
+                    log_path,
+                    f"OpenMausBot did not finish exiting within 35s; deferring state-update {cand.update_id} safely (never kill -9).",
+                    True,
+                )
+                return 0
+
+        append_log(log_path, f"Applying state hot-update {cand.update_id} ({cand.description or exec_mode})...", True)
+        env = dict(os.environ)
+        env["OMB_DATA_DIR"] = str(data_dir)
+        proc = subprocess.run(
+            cand.apply_command,
+            capture_output=True,
+            text=True,
+            check=False,
+            env=env,
+        )
+        if proc.returncode != 0:
+            err = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
+            state["failedStateUpdates"][fp] = {
+                "updateId": cand.update_id,
+                "description": cand.description,
+                "executionMode": exec_mode,
+                "failedAt": utc_now(),
+                "error": err[:600],
+            }
+            state["lastSummary"] = f"failed-state-update:{cand.update_id}"
+            save_state(state_path, state)
+            append_log(log_path, f"ERROR applying state hot-update {cand.update_id}: {err}", True)
+            if need_quit and target_app.is_dir():
+                subprocess.run(["/usr/bin/open", "-a", str(target_app)], check=False)
+            return 1
+
+        state["completedStateUpdates"][fp] = {
+            "updateId": cand.update_id,
+            "description": cand.description,
+            "strategy": cand.strategy,
+            "executionMode": exec_mode,
+            "manifestSha256": cand.manifest_sha256,
+            "payloadSha256": cand.payload_sha256,
+            "appliedAt": utc_now(),
+        }
+        state["failedStateUpdates"].pop(fp, None)
+        state["lastSummary"] = f"applied-state-update:{cand.update_id}"
+        save_state(state_path, state)
+
+        if need_quit:
+            subprocess.run(["/usr/bin/open", "-a", str(target_app)], check=False)
+            boot_deadline = time.time() + 90.0
+            booted = False
+            while time.time() < boot_deadline:
+                if http_json(f"http://127.0.0.1:{effective_port}/api/health", timeout=2.0) is not None:
+                    booted = True
+                    break
+                time.sleep(1.0)
+            append_log(
+                log_path,
+                f"SUCCESS: state hot-update {cand.update_id} applied & relaunched (server_ready={booted}).",
+                True,
+            )
+        else:
+            append_log(
+                log_path,
+                f"SUCCESS: state hot-update {cand.update_id} applied.",
+                True,
+            )
+
+        send_macos_notification(
+            "OpenMausBot 状态热更新完成",
+            f"已无损合入 {cand.update_id} 并自动就绪。",
         )
         return 0
 
@@ -1092,14 +1622,25 @@ def cmd_status(args: argparse.Namespace) -> int:
     live = inspect_live_app(target_app)
     app_cand = discover_latest_app_candidate(patches_root / "releases", live.version)
     hot_cand = discover_latest_hotupdate(patches_root / "updates", live.version)
+    state_cand = discover_pending_state_update(updates_root / "state-updates", state, patches_root)
     active = read_json(updates_root / "active.json")
     reload_status = read_json(updates_root / "reload-status.json")
     rollback_blocklist = read_json(updates_root / "rollback-blocklist.json")
+    state_dec = evaluate_state_update_decision(state_cand, state)
     combined, app_dec, hot_dec = evaluate_combined_decision(
-        args.mode, live, app_cand, hot_cand, active, reload_status, state, rollback_blocklist=rollback_blocklist
+        args.mode,
+        live,
+        app_cand,
+        hot_cand,
+        active,
+        reload_status,
+        state,
+        rollback_blocklist=rollback_blocklist,
+        state_cand=state_cand,
     )
     app_running = bool(find_app_processes(target_app))
-    api_ok, busy = collect_busy_state(args.port, reload_status) if app_running else (False, [])
+    maint_supported, sup_pid, sup_port = inspect_desktop_supervisor(data_dir, target_app)
+    api_ok, busy = collect_busy_state(sup_port or args.port, reload_status) if app_running else (False, [])
 
     payload = {
         "paused": bool(state.get("paused")),
@@ -1112,6 +1653,8 @@ def cmd_status(args: argparse.Namespace) -> int:
             "version": live.version,
             "cdhash": live.cdhash,
             "official": live.official,
+            "offlineMaintenanceSupported": maint_supported,
+            "supervisorPid": sup_pid,
         },
         "activeHotUpdate": {
             "releaseId": (active or {}).get("releaseId"),
@@ -1124,7 +1667,7 @@ def cmd_status(args: argparse.Namespace) -> int:
             {
                 "releaseId": app_cand.release_id,
                 "cdhash": app_cand.cdhash,
-                "patchOrder": list(patch_order_tuple(app_cand.patches)),
+                "patchOrder": list(patch_order_tuple(app_cand.patches, release_id=app_cand.release_id, patch_level=app_cand.patch_level)),
             }
             if app_cand
             else None
@@ -1134,34 +1677,49 @@ def cmd_status(args: argparse.Namespace) -> int:
                 "releaseId": hot_cand.release_id,
                 "uiIndexSha256": hot_cand.ui_index_sha256,
                 "serverEntrySha256": hot_cand.server_entry_sha256,
-                "patchOrder": list(patch_order_tuple(hot_cand.patches)),
+                "patchOrder": list(patch_order_tuple(hot_cand.patches, release_id=hot_cand.release_id, patch_level=hot_cand.patch_level)),
             }
             if hot_cand
+            else None
+        ),
+        "stateUpdateTrack": (
+            {
+                "updateId": state_cand.update_id,
+                "description": state_cand.description,
+                "strategy": state_cand.strategy,
+                "createdAt": state_cand.created_at,
+                "payloadSha256": state_cand.payload_sha256,
+            }
+            if state_cand
             else None
         ),
         "decisions": {
             "selected": {"action": combined.action, "reason": combined.reason, "targetId": combined.target_id},
             "app": {"action": app_dec.action, "reason": app_dec.reason, "targetId": app_dec.target_id},
             "hotupdate": {"action": hot_dec.action, "reason": hot_dec.reason, "targetId": hot_dec.target_id},
+            "state": {"action": state_dec.action, "reason": state_dec.reason, "targetId": state_dec.target_id},
         },
         "runtimeActivity": {"apiReachable": api_ok, "busy": busy},
         "completedAppCount": len(state.get("completedAppCdhashes") or {}),
         "failedAppCount": len(state.get("failedAppCdhashes") or {}),
         "completedHotUpdateCount": len(state.get("completedHotUpdates") or {}),
         "failedHotUpdateCount": len(state.get("failedHotUpdates") or {}),
+        "completedStateUpdateCount": len(state.get("completedStateUpdates") or {}),
+        "failedStateUpdateCount": len(state.get("failedStateUpdates") or {}),
     }
 
     if args.json:
         print(json.dumps(payload, indent=2, ensure_ascii=False))
         return 0
 
-    print("=== OpenMausBot 自动更新监控状态 ===")
+    print("=== OpenMausBot 自动更新监控状态（双轨道）===")
     print(f"  LaunchAgent : {'运行中' if payload['launchAgentLoaded'] else '未加载'} ({LAUNCH_AGENT_LABEL})")
     print(f"  自动更新    : {'已暂停' if payload['paused'] else '开启'}")
-    print(f"  当前 .app   : v{live.version} | CDHash={live.cdhash[:16]}... | running={app_running}")
-    print(f"  最新 .app 候选: {app_cand.release_id if app_cand else '无'} ({app_dec.action} / {app_dec.reason})")
-    print(f"  当前热更新  : {(active or {}).get('releaseId') or '无'} (服务端运行={(reload_status or {}).get('runningReleaseId') or '内置'})")
-    print(f"  最新热更新包: {hot_cand.release_id if hot_cand else '无'} ({hot_dec.action} / {hot_dec.reason})")
+    print(f"  [轨道1-代码] 当前 .app   : v{live.version} | CDHash={live.cdhash[:16]}... | running={app_running} | 不停窗维护钩子={'已就绪' if maint_supported else '待一次性升级激活'}")
+    print(f"  [轨道1-代码] 最新 .app   : {app_cand.release_id if app_cand else '无'} ({app_dec.action} / {app_dec.reason})")
+    print(f"  [轨道1-代码] 当前热更新  : {(active or {}).get('releaseId') or '无'} (服务端运行={(reload_status or {}).get('runningReleaseId') or '内置'})")
+    print(f"  [轨道1-代码] 最新热更新包: {hot_cand.release_id if hot_cand else '无'} ({hot_dec.action} / {hot_dec.reason})")
+    print(f"  [轨道2-状态] 上下文合入  : {state_cand.update_id if state_cand else '无'} ({state_dec.action} / {state_dec.reason})")
     print(f"  本轮决策    : {combined.action} ({combined.reason}, target={combined.target_id or '-'})")
     if app_running:
         print(f"  活跃线程    : {'空闲' if (api_ok and not busy) else (', '.join(busy[:6]) if busy else '服务未就绪')}")
@@ -1192,6 +1750,9 @@ def cmd_check_and_apply(args: argparse.Namespace) -> int:
         live = inspect_live_app(target_app)
         app_cand = discover_latest_app_candidate(patches_root / "releases", live.version)
         hot_cand = discover_latest_hotupdate(patches_root / "updates", live.version)
+        state_cand = discover_pending_state_update(
+            updates_root / "state-updates", state, patches_root, force=args.force
+        )
         active = read_json(updates_root / "active.json")
         reload_status = read_json(updates_root / "reload-status.json")
         rollback_blocklist = read_json(updates_root / "rollback-blocklist.json")
@@ -1206,6 +1767,7 @@ def cmd_check_and_apply(args: argparse.Namespace) -> int:
             state,
             force=args.force,
             rollback_blocklist=rollback_blocklist,
+            state_cand=state_cand,
         )
         return execute_decision(
             decision,
@@ -1224,6 +1786,53 @@ def cmd_check_and_apply(args: argparse.Namespace) -> int:
         )
 
 
+def cmd_stage_state_update(args: argparse.Namespace) -> int:
+    data_dir = Path(args.data_dir).expanduser().resolve()
+    patches_root = Path(args.patches_root).expanduser().resolve()
+    update_id = str(args.update_id).strip()
+    if not re.match(r"^[A-Za-z0-9._-]+$", update_id):
+        print(f"ERROR: invalid update_id: {update_id!r}", file=sys.stderr)
+        return 1
+    apply_cmd = list(args.apply_command or [])
+    if not apply_cmd:
+        print("ERROR: --apply-command is required.", file=sys.stderr)
+        return 1
+
+    stage_dir = data_dir / "local-updates" / "state-updates" / update_id
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    if not _is_trusted_state_command(apply_cmd, stage_dir, patches_root):
+        print(f"ERROR: apply command script must reside under trusted roots: {apply_cmd}", file=sys.stderr)
+        return 1
+
+    payload_path_str = ""
+    payload_sha = ""
+    if args.payload_path:
+        p = Path(args.payload_path).expanduser().resolve()
+        if not p.is_file():
+            print(f"ERROR: payload file not found: {p}", file=sys.stderr)
+            return 1
+        payload_path_str = str(p)
+        payload_sha = sha256_file(p)
+
+    manifest = {
+        "schemaVersion": 1,
+        "updateId": update_id,
+        "createdAt": utc_now(),
+        "description": str(args.description or "").strip(),
+        "strategy": args.strategy,
+        "applyCommand": apply_cmd,
+        **({"payloadPath": payload_path_str, "payloadSha256": payload_sha} if payload_path_str else {}),
+    }
+    manifest_path = stage_dir / "state-update-manifest.json"
+    atomic_write_json(manifest_path, manifest)
+    print(f"Staged state hot-update: {update_id}")
+    print(f"  Manifest : {manifest_path}")
+    print(f"  Strategy : {args.strategy}")
+    if payload_sha:
+        print(f"  Payload  : {payload_path_str} (sha256={payload_sha[:16]}...)")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Version-checked OpenMausBot auto-update monitor.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1233,7 +1842,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--target-app", default=str(DEFAULT_APP))
         p.add_argument("--patches-root", default=str(PATCHES_ROOT))
         p.add_argument("--port", type=int, default=DEFAULT_PORT)
-        p.add_argument("--mode", choices=["auto", "hotupdate", "app"], default="auto")
+        p.add_argument("--mode", choices=["auto", "hotupdate", "app", "state"], default="auto")
 
     p_status = sub.add_parser("status", help="Show version checks and auto-update monitor status.")
     add_common(p_status)
@@ -1255,6 +1864,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("uninstall-agent", help="Unload & remove macOS LaunchAgent.")
 
+    p_stage = sub.add_parser("stage-state-update", help="Stage a Track-2 state/context merge hot-update package.")
+    p_stage.add_argument("--update-id", required=True)
+    p_stage.add_argument("--description", default="")
+    p_stage.add_argument(
+        "--strategy",
+        choices=list(STATE_UPDATE_STRATEGIES),
+        default="drain-maintenance-reload",
+    )
+    p_stage.add_argument("--payload-path", default="")
+    p_stage.add_argument("--data-dir", default=str(DEFAULT_DATA_DIR))
+    p_stage.add_argument("--patches-root", default=str(PATCHES_ROOT))
+    p_stage.add_argument("--apply-command", nargs="+", required=True)
+
     for name in ("pause", "resume", "reset-failed"):
         p = sub.add_parser(name)
         p.add_argument("--data-dir", default=str(DEFAULT_DATA_DIR))
@@ -1274,6 +1896,8 @@ def main() -> int:
         return cmd_install_agent(args)
     if args.command == "uninstall-agent":
         return cmd_uninstall_agent()
+    if args.command == "stage-state-update":
+        return cmd_stage_state_update(args)
 
     state_path = Path(args.data_dir).expanduser().resolve() / "local-updates" / "auto-update-state.json"
     state = load_state(state_path)
@@ -1289,6 +1913,7 @@ def main() -> int:
         state["failedAppCdhashes"] = {}
         state["failedHotUpdates"] = {}
         state["failedServerReloads"] = {}
+        state["failedStateUpdates"] = {}
         save_state(state_path, state)
         print("Cleared previous failure records.")
     return 0

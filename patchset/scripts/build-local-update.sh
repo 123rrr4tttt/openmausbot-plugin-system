@@ -78,11 +78,12 @@ ELECTRON_NODE_BIN="$SANDBOX_SRC/node_modules/electron/dist/Electron.app/Contents
 if [[ "$NODE_MAJOR" -lt 24 && -x "$ELECTRON_NODE_BIN" ]]; then
   mkdir -p "$TMP_BUILD/.node24-bin"
   cat > "$TMP_BUILD/.node24-bin/node" <<SHIM
-#!/usr/bin/env bash
+#!/bin/bash
 ELECTRON_RUN_AS_NODE=1 exec "$ELECTRON_NODE_BIN" "\$@"
 SHIM
   chmod +x "$TMP_BUILD/.node24-bin/node"
   export PATH="$TMP_BUILD/.node24-bin:$PATH"
+  export ELECTRON_RUN_AS_NODE=1
 fi
 
 echo "============================================================"

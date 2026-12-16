@@ -1,12 +1,13 @@
 diff --git a/server/context-domain.test.ts b/server/context-domain.test.ts
 new file mode 100644
-index 0000000..651bf34
+index 0000000000000000000000000000000000000000..9733ca32bc04a0ef60798ab2d4473ac23e81e291
 --- /dev/null
 +++ b/server/context-domain.test.ts
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,185 @@
 +import { describe, expect, it } from "vitest";
 +
-+import { domainsIntersect, resolveContextDomain, type ContextDomainStore } from "./context-domain.ts";
++import { clearContextDomainCache, domainsIntersect, isMultiRepoContainer, resolveContextDomain, type ContextDomainStore } from "./context-domain.ts";
++import { buildRecallAsync } from "./recall.ts";
 +
 +describe("ContextDomain roomLane L2 provenance", () => {
 +  type FakeTask = {
@@ -164,17 +165,40 @@ index 0000000..651bf34
 +    expect(domain.roomName).toBe("No-Cwd Room");
 +    expect(domain.effectiveCwd).toBe("/projects/bot-fallback");
 +  });
++
++  it("bounds buildRecallAsync conversation FTS latency under budgetMs without stalling turn setup", async () => {
++    clearContextDomainCache();
++    expect(isMultiRepoContainer("/nonexistent/smb/placeholder")).toBe(false);
++
++    const t0 = Date.now();
++    const degraded = await buildRecallAsync(
++      {
++        botId: "nonexistent-recall-bot",
++        message: "请检查跨机快照和会话索引优化进展",
++        threadIds: ["t-1", "t-2"],
++        label: (id) => id,
++        author: () => "User",
++      },
++      {
++        budgetMs: 35,
++        queryAsync: () => new Promise((resolveSlow) => setTimeout(() => resolveSlow([]), 800)),
++      },
++    );
++    const elapsed = Date.now() - t0;
++    expect(degraded).toBeNull();
++    expect(elapsed).toBeLessThan(250);
++  });
 +});
 diff --git a/server/context-domain.ts b/server/context-domain.ts
 new file mode 100644
-index 0000000..886e72a
+index 0000000000000000000000000000000000000000..129f02a96d464035e381825dac706d3098952ca6
 --- /dev/null
 +++ b/server/context-domain.ts
-@@ -0,0 +1,254 @@
+@@ -0,0 +1,327 @@
 +// Geometric support (ContextDomain) for L0–L3 context-sheaf restriction maps:
 +// two threads share L1/L2 context only when their supports intersect (same room,
 +// overlapping project root without conflicting BotProject, or shared fork/assignment lineage).
-+import { existsSync, readdirSync } from "node:fs";
++import { existsSync, readdirSync, statSync } from "node:fs";
 +import { homedir, tmpdir } from "node:os";
 +import { dirname, join, resolve, sep } from "node:path";
 +
@@ -256,19 +280,61 @@ index 0000000..886e72a
 +  "__pycache__",
 +]);
 +
++const REMOTE_DOMAIN_TTL_MS = 5 * 60_000;
++const LOCAL_DOMAIN_TTL_MS = 30_000;
++const DOMAIN_CACHE_MAX = 2_048;
++
++function isRemoteMountCandidate(resolvedPath: string): boolean {
++  return (
++    resolvedPath.startsWith("/Volumes/") ||
++    resolvedPath.startsWith("/Network/") ||
++    resolvedPath.startsWith("/Users/Shared/mesh/") ||
++    resolvedPath.startsWith("\\\\")
++  );
++}
++
++const multiRepoCache = new Map<string, { value: boolean; expiresAtMs: number; localMtimeMs: number | null }>();
++const normalizedRootCache = new Map<string, { value: string | null; expiresAtMs: number; localMtimeMs: number | null }>();
++
++export function clearContextDomainCache(): void {
++  multiRepoCache.clear();
++  normalizedRootCache.clear();
++}
++
++function localDirMtimeOrNull(dir: string): number | null {
++  try {
++    return statSync(dir).mtimeMs;
++  } catch {
++    return -1;
++  }
++}
++
 +/**
 + * True when `dir` is a multi-repo umbrella container (containing >= 2 distinct nested `.git`
 + * repositories within depth 2), even if `dir` itself has an umbrella `.git` repository.
 + */
 +export function isMultiRepoContainer(dir: string): boolean {
++  const resolved = stripTrailingSep(resolve(dir));
++  const now = Date.now();
++  const remote = isRemoteMountCandidate(resolved);
++  const localMtime = remote ? null : localDirMtimeOrNull(resolved);
++  const cached = multiRepoCache.get(resolved);
++  if (cached && now < cached.expiresAtMs && (remote || cached.localMtimeMs === localMtime)) {
++    return cached.value;
++  }
++
++  let verdict = false;
 +  try {
 +    let gitChildren = 0;
-+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
++    for (const entry of readdirSync(resolved, { withFileTypes: true })) {
 +      if (!entry.isDirectory() || entry.name.startsWith(".") || CONTAINER_SKIP_DIRS.has(entry.name)) continue;
-+      const child = join(dir, entry.name);
++      const child = join(resolved, entry.name);
 +      if (existsSync(join(child, ".git"))) {
 +        gitChildren += 1;
-+        if (gitChildren >= 2) return true;
++        if (gitChildren >= 2) {
++          verdict = true;
++          break;
++        }
 +        continue;
 +      }
 +      // Also detect 2-level umbrella containers (e.g. parent-umbrella/05-cases/{repo-a,repo-b}/.git).
@@ -282,14 +348,25 @@ index 0000000..886e72a
 +        if (!grand.isDirectory() || grand.name.startsWith(".") || CONTAINER_SKIP_DIRS.has(grand.name)) continue;
 +        if (existsSync(join(child, grand.name, ".git"))) {
 +          gitChildren += 1;
-+          if (gitChildren >= 2) return true;
++          if (gitChildren >= 2) {
++            verdict = true;
++            break;
++          }
 +        }
 +      }
++      if (verdict) break;
 +    }
 +  } catch {
-+    return false;
++    verdict = false;
 +  }
-+  return false;
++
++  if (multiRepoCache.size >= DOMAIN_CACHE_MAX) multiRepoCache.clear();
++  multiRepoCache.set(resolved, {
++    value: verdict,
++    expiresAtMs: now + (remote ? REMOTE_DOMAIN_TTL_MS : LOCAL_DOMAIN_TTL_MS),
++    localMtimeMs: localMtime,
++  });
++  return verdict;
 +}
 +
 +/** Normalizes a candidate working directory into a concrete project root, or null if it is a generic/managed/umbrella folder. */
@@ -307,34 +384,54 @@ index 0000000..886e72a
 +  };
 +  if (isExcludedGenericDir(resolved, env)) return null;
 +
-+  // Reject multi-repo umbrella containers outright before any upward .git walk.
-+  if (existsSync(resolved) && isMultiRepoContainer(resolved)) return null;
-+
-+  // Converge to nearest concrete leaf .git root on disk (even if the leaf subdir hasn't been created yet),
-+  // stopping BEFORE excluded generic roots or multi-repo umbrella containers so umbrella parent `.git`
-+  // repos never absorb independent sibling projects or nested repositories.
-+  let probe = resolved;
-+  while (!existsSync(probe)) {
-+    const parent = stripTrailingSep(dirname(probe));
-+    if (parent === probe || isExcludedGenericDir(parent, env)) break;
-+    probe = parent;
++  const remote = isRemoteMountCandidate(resolved);
++  const cacheKey = `${resolved}\0${env.dataDir}\0${env.homeDir}\0${env.tmpDir}`;
++  const now = Date.now();
++  const localMtime = remote ? null : localDirMtimeOrNull(resolved);
++  const cached = normalizedRootCache.get(cacheKey);
++  if (cached && now < cached.expiresAtMs && (remote || cached.localMtimeMs === localMtime)) {
++    return cached.value;
 +  }
-+  if (existsSync(probe) && !isExcludedGenericDir(probe, env)) {
-+    let cursor = probe;
-+    for (let depth = 0; depth < 24; depth += 1) {
-+      if (isExcludedGenericDir(cursor, env)) break;
-+      if (isMultiRepoContainer(cursor)) {
-+        if (cursor === resolved) return null;
-+        break;
-+      }
-+      if (existsSync(join(cursor, ".git"))) return cursor;
-+      const parent = stripTrailingSep(dirname(cursor));
-+      if (parent === cursor) break;
-+      cursor = parent;
++
++  const compute = (): string | null => {
++    // Reject multi-repo umbrella containers outright before any upward .git walk.
++    if (existsSync(resolved) && isMultiRepoContainer(resolved)) return null;
++
++    // Converge to nearest concrete leaf .git root on disk (even if the leaf subdir hasn't been created yet),
++    // stopping BEFORE excluded generic roots or multi-repo umbrella containers so umbrella parent `.git`
++    // repos never absorb independent sibling projects or nested repositories.
++    let probe = resolved;
++    while (!existsSync(probe)) {
++      const parent = stripTrailingSep(dirname(probe));
++      if (parent === probe || isExcludedGenericDir(parent, env)) break;
++      probe = parent;
 +    }
-+  }
++    if (existsSync(probe) && !isExcludedGenericDir(probe, env)) {
++      let cursor = probe;
++      for (let depth = 0; depth < 24; depth += 1) {
++        if (isExcludedGenericDir(cursor, env)) break;
++        if (isMultiRepoContainer(cursor)) {
++          if (cursor === resolved) return null;
++          break;
++        }
++        if (existsSync(join(cursor, ".git"))) return cursor;
++        const parent = stripTrailingSep(dirname(cursor));
++        if (parent === cursor) break;
++        cursor = parent;
++      }
++    }
 +
-+  return resolved;
++    return resolved;
++  };
++
++  const result = compute();
++  if (normalizedRootCache.size >= DOMAIN_CACHE_MAX) normalizedRootCache.clear();
++  normalizedRootCache.set(cacheKey, {
++    value: result,
++    expiresAtMs: now + (remote ? REMOTE_DOMAIN_TTL_MS : LOCAL_DOMAIN_TTL_MS),
++    localMtimeMs: localMtime,
++  });
++  return result;
 +}
 +
 +function resolveForkRoot(
@@ -427,7 +524,7 @@ index 0000000..886e72a
 +}
 diff --git a/server/context-scope.test.ts b/server/context-scope.test.ts
 new file mode 100644
-index 0000000..7bf1b11
+index 0000000000000000000000000000000000000000..7bf1b11c21dca6a369d35a7319646e9934030eb2
 --- /dev/null
 +++ b/server/context-scope.test.ts
 @@ -0,0 +1,313 @@
@@ -745,14 +842,15 @@ index 0000000..7bf1b11
 +  });
 +});
 diff --git a/server/recall.ts b/server/recall.ts
-index e529332..b9f4d2d 100644
+index e529332453cdc8bc6890e3d647758041034ca08d..9b2797c12d8a9b7ebbcbfb2af24403d7d5e0fd2b 100644
 --- a/server/recall.ts
 +++ b/server/recall.ts
 @@ -1,6 +1,7 @@
  // Recall rides in front of the turn's message, never the system prompt; fence markers are neutralised so a note cannot close the block.
-+import { domainScopeContext, type ContextDomain } from "./context-domain.ts";
- import { recallMessages, recallTerms, type MemoryHit, type RecallHit } from "./message-db.ts";
+-import { recallMessages, recallTerms, type MemoryHit, type RecallHit } from "./message-db.ts";
 -import { parseTopicHeader, readTopicHead, topicBody, topicWords } from "./memory-topics.ts";
++import { domainScopeContext, type ContextDomain } from "./context-domain.ts";
++import { recallMessages, recallMessagesAsync, recallTerms, type MemoryHit, type RecallHit } from "./message-db.ts";
 +import { parseTopicHeader, readTopicHead, topicBody, topicWords, type TopicHeader } from "./memory-topics.ts";
  import { listMemoryTopics, memoryDate, readMemoryTopic, searchMemoryFiles, workspaceDir } from "./workspace.ts";
  import { withoutExpired, withoutSuperseded } from "./memory-entries.ts";
@@ -893,7 +991,7 @@ index e529332..b9f4d2d 100644
      .map((hit) => ({ source: "memory" as const, label: hit.file, at: hit.at, snippet: plain(hit.snippet) }));
  }
  
-@@ -188,8 +273,8 @@ export function buildRecall(input: RecallInput): RecallResult | null {
+@@ -188,11 +273,71 @@ export function buildRecall(input: RecallInput): RecallResult | null {
    const query = recallQuery(input.message);
    if (!query) return null;
    const memoryIds = input.memoryIds?.length ? input.memoryIds : [input.botId];
@@ -904,8 +1002,71 @@ index e529332..b9f4d2d 100644
    return renderRecall([...notes, ...conversationPassages(input, query)]);
  }
  
++export const DEFAULT_AUTO_RECALL_BUDGET_MS = 70;
++
++export function autoRecallBudgetMs(): number {
++  const raw = Number(process.env.OMB_AUTO_RECALL_BUDGET_MS);
++  return Number.isFinite(raw) && raw >= 5 ? Math.min(raw, 5_000) : DEFAULT_AUTO_RECALL_BUDGET_MS;
++}
++
++export async function conversationPassagesAsync(
++  input: RecallInput,
++  query: string,
++  opts?: { budgetMs?: number; queryAsync?: typeof recallMessagesAsync },
++): Promise<RecallPassage[]> {
++  if (!input.threadIds.length) return [];
++  const budgetMs = opts?.budgetMs ?? autoRecallBudgetMs();
++  const queryFn = opts?.queryAsync ?? recallMessagesAsync;
++  let timer: ReturnType<typeof setTimeout> | null = null;
++  let hits: RecallHit[] = [];
++  try {
++    const raced = await Promise.race([
++      queryFn(query, input.threadIds, CONVERSATION_HITS * 3, undefined, "any"),
++      new Promise<null>((resolveTimeout) => {
++        timer = setTimeout(() => resolveTimeout(null), budgetMs);
++        timer.unref?.();
++      }),
++    ]);
++    if (raced === null) return [];
++    hits = raced;
++  } catch {
++    return [];
++  } finally {
++    if (timer) clearTimeout(timer);
++  }
++  return hits
++    .filter((hit) => enoughMatches(query, hit.snippet))
++    .slice(0, CONVERSATION_HITS)
++    .map((hit) => ({
++      source: "conversation" as const,
++      label: input.label(hit.threadId),
++      at: hit.at,
++      snippet: hit.kind === "digest" ? `[what you did] ${plain(hit.snippet)}` : `${input.author(hit)}: ${plain(hit.snippet)}`,
++    }));
++}
++
++/**
++ * Non-blocking auto-recall over the read-only SQLite worker with a soft timeout budget (`50–80ms`, default `70ms`).
++ * If 277 MB `messages.db` FTS exceeds the budget, degrades cleanly to local markdown memory/topic notes without stalling setup.
++ */
++export async function buildRecallAsync(
++  input: RecallInput,
++  opts?: { budgetMs?: number; queryAsync?: typeof recallMessagesAsync },
++): Promise<RecallResult | null> {
++  const query = recallQuery(input.message);
++  if (!query) return null;
++  const memoryIds = input.memoryIds?.length ? input.memoryIds : [input.botId];
++  const topics = memoryIds.flatMap((id) => topicPassages(id, query, input.domain));
++  const notes = selectMemoryPassages(memoryIds.flatMap((id) => memoryPassages(id, query, input.domain)), topics);
++  const conv = await conversationPassagesAsync(input, query, opts);
++  return renderRecall([...notes, ...conv]);
++}
++
+ export function selectMemoryPassages(matches: readonly RecallPassage[], topics: readonly RecallPassage[]): RecallPassage[] {
+   const named = topics.map(topic => matches.find(match => match.label === topic.label) ?? topic);
+   const namedFiles = new Set(named.map(passage => passage.label));
 diff --git a/server/recent-work.ts b/server/recent-work.ts
-index d72dae7..ac3a484 100644
+index d72dae77667caeab3565d43b96a330a7f22dd87b..ac3a48448dbe711f8b5719342d725381cba911ba 100644
 --- a/server/recent-work.ts
 +++ b/server/recent-work.ts
 @@ -48,6 +48,8 @@ export interface RecentWorkLine {

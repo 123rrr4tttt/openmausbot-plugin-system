@@ -1114,6 +1114,7 @@ def build_probe_plugin_spec(
             reg = _list_registry()
             sites_map = reg.get("sites", {})
             snapshots: Dict[str, Any] = {}
+            site_errors: Dict[str, Dict[str, Any]] = {}
             for sname, sinfo in sites_map.items():
                 if site_filter and sname != site_filter:
                     continue
@@ -1121,90 +1122,102 @@ def build_probe_plugin_spec(
                 mpath = Path(raw_path).expanduser().resolve()
                 if not mpath.exists():
                     continue
-                raw_data = load_site_manifest(mpath)
-                fibration = is_fibration_site(raw_data)
-                chk = dispatch_command(mpath, {"command": "probe.check"}, read_only=True)
-                manifest_sha = _sha256_file(mpath)
-                entry: Dict[str, Any] = {
-                    "site": sname,
-                    "description": sinfo.get("description", "") if isinstance(sinfo, Mapping) else "",
-                    "manifest_path": str(mpath),
-                    "manifest_sha256": manifest_sha,
-                    "revision_sha256": _compute_site_revision_sha256(mpath, raw_data=raw_data),
-                    "probe_kind": "fibration" if fibration else raw_data.get("probe_kind", "localization"),
-                    "scope": raw_data.get("scope", ""),
-                    "check": chk,
-                    "open_world": True,
-                    "adopted": False,
-                }
-                if fibration:
-                    entry["summary"] = dispatch_command(
-                        mpath, {"command": "fibration.summary"}, read_only=True
-                    )
-                    entry["plan"] = dispatch_command(
-                        mpath, {"command": "fibration.plan"}, read_only=True
-                    )
-                    entry["kind"] = raw_data.get("kind")
-                    raw_nodes = raw_data.get("nodes", [])
-                    entry["nodes"] = [
-                        {k: v for k, v in n.items() if k not in ("specification", "evidence", "current")}
-                        if isinstance(n, Mapping)
-                        else n
-                        for n in raw_nodes
-                    ]
-                    entry["edges"] = raw_data.get("edges", [])
-                    entry["views"] = raw_data.get("views", {})
-                    entry["targets"] = raw_data.get("targets", {})
-                    entry["current_section"] = raw_data.get("current_section")
-                    entry["documents"] = raw_data.get("documents", [])
-                    entry["progress_log"] = (raw_data.get("progress_log") or [])[-12:]
-                else:
-                    entry["locals"] = raw_data.get("locals", {})
-                    entry["covers"] = raw_data.get("covers", {})
-                    entry["current_local"] = raw_data.get("current_local")
-                    entry["observations"] = (raw_data.get("observations") or [])[-12:]
-
-                if raw_data.get("context_sheaf"):
-                    ctx_list = dispatch_command(
-                        mpath, {"command": "probe.context.list"}, read_only=True
-                    )
-                    entry["context_sheaf_items"] = ctx_list
-                if fibration and raw_data.get("diagnostic_solidity"):
-                    entry["diagnostic_solidity_detail"] = dispatch_command(
-                        mpath, {"command": "probe.diagnose.show"}, read_only=True
-                    )
-                if fibration and raw_data.get("theory_geometry"):
-                    _, roots = mount_site_env(raw_data, mpath)
-                    gpath = resolve_geometry_store_path(raw_data, roots, must_exist=True)
-                    gstore, _ = load_geometry_store(gpath)
-                    gshow = dispatch_command(
-                        mpath, {"command": "probe.geometry.show"}, read_only=True
-                    )
-                    gchk = dispatch_command(
-                        mpath, {"command": "probe.geometry.check"}, read_only=True
-                    )
-                    geom_detail: Dict[str, Any] = {
-                        **gstore,
-                        "store": str(gpath),
-                        "store_sha256": _sha256_file(gpath),
-                        "morphisms_count": gshow.get("morphisms_count", len(gstore.get("morphisms", []))),
-                        "pushout_squares_count": gshow.get(
-                            "pushout_squares_count", len(gstore.get("pushout_squares", []))
-                        ),
-                        "pedagogical_templates": gshow.get("pedagogical_templates", []),
-                        "check": gchk,
+                try:
+                    raw_data = load_site_manifest(mpath)
+                    fibration = is_fibration_site(raw_data)
+                    chk = dispatch_command(mpath, {"command": "probe.check"}, read_only=True)
+                    manifest_sha = _sha256_file(mpath)
+                    entry: Dict[str, Any] = {
+                        "site": sname,
+                        "description": sinfo.get("description", "") if isinstance(sinfo, Mapping) else "",
+                        "manifest_path": str(mpath),
+                        "manifest_sha256": manifest_sha,
+                        "revision_sha256": _compute_site_revision_sha256(mpath, raw_data=raw_data),
+                        "probe_kind": "fibration" if fibration else raw_data.get("probe_kind", "localization"),
+                        "scope": raw_data.get("scope", ""),
+                        "check": chk,
                         "open_world": True,
-                        "truncation_level": 0,
                         "adopted": False,
                     }
-                    entry["theory_geometry_detail"] = geom_detail
-                entry["attention"] = _compute_site_attention(entry, chk)
-                snapshots[sname] = entry
-            return {
+                    if fibration:
+                        entry["summary"] = dispatch_command(
+                            mpath, {"command": "fibration.summary"}, read_only=True
+                        )
+                        entry["plan"] = dispatch_command(
+                            mpath, {"command": "fibration.plan"}, read_only=True
+                        )
+                        entry["kind"] = raw_data.get("kind")
+                        raw_nodes = raw_data.get("nodes", [])
+                        entry["nodes"] = [
+                            {k: v for k, v in n.items() if k not in ("specification", "evidence", "current")}
+                            if isinstance(n, Mapping)
+                            else n
+                            for n in raw_nodes
+                        ]
+                        entry["edges"] = raw_data.get("edges", [])
+                        entry["views"] = raw_data.get("views", {})
+                        entry["targets"] = raw_data.get("targets", {})
+                        entry["current_section"] = raw_data.get("current_section")
+                        entry["documents"] = raw_data.get("documents", [])
+                        entry["progress_log"] = (raw_data.get("progress_log") or [])[-12:]
+                    else:
+                        entry["locals"] = raw_data.get("locals", {})
+                        entry["covers"] = raw_data.get("covers", {})
+                        entry["current_local"] = raw_data.get("current_local")
+                        entry["observations"] = (raw_data.get("observations") or [])[-12:]
+
+                    if raw_data.get("context_sheaf"):
+                        ctx_list = dispatch_command(
+                            mpath, {"command": "probe.context.list"}, read_only=True
+                        )
+                        entry["context_sheaf_items"] = ctx_list
+                    if fibration and raw_data.get("diagnostic_solidity"):
+                        entry["diagnostic_solidity_detail"] = dispatch_command(
+                            mpath, {"command": "probe.diagnose.show"}, read_only=True
+                        )
+                    if fibration and raw_data.get("theory_geometry"):
+                        _, roots = mount_site_env(raw_data, mpath)
+                        gpath = resolve_geometry_store_path(raw_data, roots, must_exist=True)
+                        gstore, _ = load_geometry_store(gpath)
+                        gshow = dispatch_command(
+                            mpath, {"command": "probe.geometry.show"}, read_only=True
+                        )
+                        gchk = dispatch_command(
+                            mpath, {"command": "probe.geometry.check"}, read_only=True
+                        )
+                        geom_detail: Dict[str, Any] = {
+                            **gstore,
+                            "store": str(gpath),
+                            "store_sha256": _sha256_file(gpath),
+                            "morphisms_count": gshow.get("morphisms_count", len(gstore.get("morphisms", []))),
+                            "pushout_squares_count": gshow.get(
+                                "pushout_squares_count", len(gstore.get("pushout_squares", []))
+                            ),
+                            "pedagogical_templates": gshow.get("pedagogical_templates", []),
+                            "check": gchk,
+                            "open_world": True,
+                            "truncation_level": 0,
+                            "adopted": False,
+                        }
+                        entry["theory_geometry_detail"] = geom_detail
+                    entry["attention"] = _compute_site_attention(entry, chk)
+                    snapshots[sname] = entry
+                except AnimaError as exc:
+                    if site_filter is not None:
+                        return _classify_anima_error(exc)
+                    site_errors[sname] = _classify_anima_error(exc).to_dict()
+                except Exception as exc:
+                    if site_filter is not None:
+                        raise
+                    site_errors[sname] = {"ok": False, "code": "site_snapshot_error", "message": str(exc)}
+            result: Dict[str, Any] = {
                 "format": "omb.plugin.probe.ui-snapshot.v1",
                 "plugin_id": PROBE_PLUGIN_ID,
                 "sites": snapshots,
             }
+            if site_errors:
+                result["site_errors"] = site_errors
+            return result
         except AnimaError as exc:
             return _classify_anima_error(exc)
 
@@ -1662,6 +1675,7 @@ def export_ui_bundle_data(
             else dict(load_registry(include_legacy=True).get("sites", {}))
         )
         assembled: Dict[str, Any] = {}
+        site_errors: Dict[str, Dict[str, Any]] = {}
         for sname, sinfo in sites_map.items():
             if site_filter and sname != site_filter:
                 continue
@@ -1680,7 +1694,10 @@ def export_ui_bundle_data(
                 continue
             single = spec.ui_snapshot_builder(sname)
             if isinstance(single, PluginFailure):
-                raise RuntimeError(f"Failed to export UI snapshot for {sname}: {single.to_dict()}")
+                if site_filter is not None:
+                    raise RuntimeError(f"Failed to export UI snapshot for {sname}: {single.to_dict()}")
+                site_errors[sname] = single.to_dict()
+                continue
             site_snap = single.get("sites", {}).get(sname)
             if site_snap is not None:
                 actual_sha = str(site_snap.get("revision_sha256") or rev_sha)
@@ -1691,6 +1708,8 @@ def export_ui_bundle_data(
             "plugin_id": PROBE_PLUGIN_ID,
             "sites": assembled,
         }
+        if site_errors:
+            snap["site_errors"] = site_errors
 
     return {
         "surface": {

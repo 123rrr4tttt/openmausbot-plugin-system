@@ -326,6 +326,7 @@ def handle_probe_http_request(
                 else dict(load_registry(include_legacy=True).get("sites", {}))
             )
             assembled: Dict[str, Any] = {}
+            site_errors: Dict[str, Dict[str, Any]] = {}
             for sname, sinfo in sites_map.items():
                 if site_filter and sname != site_filter:
                     continue
@@ -344,7 +345,10 @@ def handle_probe_http_request(
                     cache_stats["misses"] = cache_stats.get("misses", 0) + 1
                 single = spec.ui_snapshot_builder(sname)
                 if isinstance(single, PluginFailure):
-                    return 400, {"ok": False, **single.to_dict()}
+                    if site_filter is not None:
+                        return 400, {"ok": False, **single.to_dict()}
+                    site_errors[sname] = single.to_dict()
+                    continue
                 site_snap = single.get("sites", {}).get(sname)
                 if site_snap is not None:
                     actual_sha = str(site_snap.get("revision_sha256") or rev_sha)
@@ -355,6 +359,8 @@ def handle_probe_http_request(
                 "plugin_id": PROBE_PLUGIN_ID,
                 "sites": assembled,
             }
+            if site_errors:
+                snap["site_errors"] = site_errors
 
         return 200, {
             "ok": True,

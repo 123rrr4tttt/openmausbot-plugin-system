@@ -593,10 +593,10 @@ index 0000000..b47ed5c
 +});
 diff --git a/server/local-update-drain.test.ts b/server/local-update-drain.test.ts
 new file mode 100644
-index 0000000..18e51be
+index 0000000..f142bda
 --- /dev/null
 +++ b/server/local-update-drain.test.ts
-@@ -0,0 +1,329 @@
+@@ -0,0 +1,399 @@
 +import { createHash } from "node:crypto";
 +import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 +import type { IncomingMessage, ServerResponse } from "node:http";
@@ -856,6 +856,76 @@ index 0000000..18e51be
 +    drain.dispose();
 +  });
 +
++  it("drains active atomic turns for Track-2 offline maintenance signals even when no code hot-update is pending", () => {
++    vi.useFakeTimers();
++    let clock = 20_000;
++    const dataDir = makeTempDir();
++    const staged = stageBundle(dataDir, "v0.1.181-hotupdate-070", {
++      uiContent: "<html>ui-70</html>",
++      serverContent: "// server-70",
++    });
++
++    let activeTurns: ActiveAtomicTurn[] = [
++      { kind: "direct", threadId: "t-active", botId: "b-1", botName: "拓维", label: "拓维 · 架构演进" },
++    ];
++    const restart = vi.fn();
++    const drain = createLocalUpdateDrain({
++      dataDir,
++      env: {
++        OMB_APP_VERSION: "0.1.181",
++        OMB_LOCAL_UPDATE_RELEASE: "v0.1.181-hotupdate-070",
++        OMB_LOCAL_UPDATE_SERVER_SHA256: staged.serverHash,
++        OMB_LOCAL_UPDATE_UI_SHA256: staged.uiHash,
++      },
++      watchSignalFile: true,
++      listActiveTurns: () => activeTurns,
++      restart,
++      settleGraceMs: 50,
++      now: () => clock,
++    });
++
++    drain.start();
++    expect(drain.snapshot().pendingServerReload).toBe(false);
++
++    // Stage maintenance-request.json + maintenance reload-request.json
++    clock = 21_000;
++    writeFileSync(
++      join(staged.updatesRoot, "maintenance-request.json"),
++      JSON.stringify({
++        schemaVersion: 1,
++        requestId: "maint-req-001",
++        updateId: "book-threads-sync-20261214",
++        description: "增量合入跨机会话上下文",
++        requestedAt: 20_900,
++        applyCommand: ["/usr/bin/python3", "/Users/Shared/mesh/bin/apply-book-threads-sync.py"],
++      }),
++      "utf8",
++    );
++    writeFileSync(
++      join(staged.updatesRoot, "reload-request.json"),
++      JSON.stringify({
++        action: "maintenance",
++        maintenanceId: "maint-req-001",
++        updateId: "book-threads-sync-20261214",
++        requestedAt: 20_950,
++      }),
++      "utf8",
++    );
++
++    drain.pollSignalFile();
++    expect(drain.isDraining()).toBe(true);
++    expect(drain.snapshot().pendingMaintenanceId).toBe("book-threads-sync-20261214");
++    expect(restart).not.toHaveBeenCalled();
++
++    // Active turn finishes -> drains cleanly and restarts server into maintenance window.
++    activeTurns = [];
++    drain.noteActivity();
++    vi.advanceTimersByTime(60);
++    expect(restart).toHaveBeenCalledTimes(1);
++
++    drain.dispose();
++  });
++
 +  it("gates new turns durably in admission.ts while draining", () => {
 +    expect(admit("direct", {}, { draining: true })).toEqual({ action: "queue" });
 +    expect(admit("room", {}, { draining: true })).toEqual({ action: "queue" });
@@ -928,10 +998,10 @@ index 0000000..18e51be
 +});
 diff --git a/server/local-update-drain.ts b/server/local-update-drain.ts
 new file mode 100644
-index 0000000..115f978
+index 0000000..e4850fc
 --- /dev/null
 +++ b/server/local-update-drain.ts
-@@ -0,0 +1,551 @@
+@@ -0,0 +1,596 @@
 +import { createHash } from "node:crypto";
 +import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 +import { isAbsolute, join, relative, resolve } from "node:path";
@@ -982,6 +1052,8 @@ index 0000000..115f978
 +  stagedAppliedAt: string | null;
 +  pendingServerReload: boolean;
 +  pendingUiReloadOnly: boolean;
++  pendingMaintenanceId?: string | null;
++  pendingMaintenanceDescription?: string | null;
 +  activeTurns: ActiveAtomicTurn[];
 +  activeCount: number;
 +  drainStartedAt: number | null;
@@ -1014,10 +1086,25 @@ index 0000000..115f978
 +}
 +
 +interface ReloadSignalFile {
-+  releaseId: string | null;
-+  serverEntrySha256: string | null;
-+  action?: "reload" | "clear";
++  releaseId?: string | null;
++  serverEntrySha256?: string | null;
++  action?: "reload" | "clear" | "maintenance";
++  maintenanceId?: string | null;
++  updateId?: string | null;
 +  requestedAt: number;
++}
++
++function readPendingMaintenanceMeta(updatesRoot: string): { requestId: string; updateId: string; description: string | null } | null {
++  try {
++    const raw = JSON.parse(readFileSync(join(updatesRoot, "maintenance-request.json"), "utf8"));
++    if (!raw || typeof raw !== "object" || raw.schemaVersion !== 1) return null;
++    if (typeof raw.requestId !== "string" || !SAFE_RELEASE_ID.test(raw.requestId)) return null;
++    if (typeof raw.updateId !== "string" || !SAFE_RELEASE_ID.test(raw.updateId)) return null;
++    const description = typeof raw.description === "string" && raw.description.trim() ? raw.description.trim() : null;
++    return { requestId: raw.requestId, updateId: raw.updateId, description };
++  } catch {
++    return null;
++  }
 +}
 +
 +function isContainedIn(rootDir: string, targetPath: string): boolean {
@@ -1204,6 +1291,8 @@ index 0000000..115f978
 +  let state: LocalUpdateDrainState = "idle";
 +  let drainStartedAt: number | null = null;
 +  let targetReleaseId: string | null = null;
++  let activeMaintenanceId: string | null = null;
++  let activeMaintenanceDescription: string | null = null;
 +  let settleTimer: ReturnType<typeof setTimeout> | null = null;
 +  let drainPollTimer: ReturnType<typeof setInterval> | null = null;
 +  let signalPollTimer: ReturnType<typeof setInterval> | null = null;
@@ -1255,6 +1344,9 @@ index 0000000..115f978
 +      boot.runningReleaseId !== stagedReleaseId ||
 +      (boot.runningUiIndexSha256 !== null && boot.runningUiIndexSha256 !== stagedUiIndexSha256)
 +    );
++    const pendingMaint = enabled ? readPendingMaintenanceMeta(updatesRoot) : null;
++    const pendingMaintenanceId = activeMaintenanceId ?? pendingMaint?.updateId ?? null;
++    const pendingMaintenanceDescription = activeMaintenanceDescription ?? pendingMaint?.description ?? null;
 +    const activeTurns = dedupeTurns(deps.listActiveTurns());
 +
 +    return {
@@ -1269,6 +1361,8 @@ index 0000000..115f978
 +      stagedAppliedAt: staged?.appliedAt ?? null,
 +      pendingServerReload,
 +      pendingUiReloadOnly,
++      pendingMaintenanceId,
++      pendingMaintenanceDescription,
 +      activeTurns,
 +      activeCount: activeTurns.length,
 +      drainStartedAt,
@@ -1286,6 +1380,7 @@ index 0000000..115f978
 +      runningServerEntrySha256: snap.runningServerEntrySha256,
 +      stagedReleaseId: snap.stagedReleaseId,
 +      targetReleaseId: snap.targetReleaseId,
++      pendingMaintenanceId: snap.pendingMaintenanceId ?? null,
 +      activeCount: snap.activeCount,
 +      activeTurns: snap.activeTurns,
 +      drainStartedAt: snap.drainStartedAt,
@@ -1333,7 +1428,7 @@ index 0000000..115f978
 +    settleTimer.unref?.();
 +  };
 +
-+  const requestDrain = (opts?: { force?: boolean }): { ok: true; snapshot: LocalUpdateDrainSnapshot } | { ok: false; status: 403 | 409; error: string } => {
++  const requestDrain = (opts?: { force?: boolean; maintenanceId?: string | null; maintenanceDescription?: string | null }): { ok: true; snapshot: LocalUpdateDrainSnapshot } | { ok: false; status: 403 | 409; error: string } => {
 +    if (!isEnabled()) {
 +      return { ok: false, status: 403, error: "Local hot-update reload is disabled on this server." };
 +    }
@@ -1351,7 +1446,9 @@ index 0000000..115f978
 +
 +    state = "draining";
 +    drainStartedAt = now();
-+    targetReleaseId = current.stagedReleaseId;
++    activeMaintenanceId = opts?.maintenanceId ?? current.pendingMaintenanceId ?? null;
++    activeMaintenanceDescription = opts?.maintenanceDescription ?? current.pendingMaintenanceDescription ?? null;
++    targetReleaseId = current.stagedReleaseId ?? boot.runningReleaseId;
 +    const next = snapshot();
 +    writeStatusFile(next);
 +    deps.onStateChanged?.(next);
@@ -1381,6 +1478,8 @@ index 0000000..115f978
 +    state = "idle";
 +    drainStartedAt = null;
 +    targetReleaseId = null;
++    activeMaintenanceId = null;
++    activeMaintenanceDescription = null;
 +    const next = snapshot();
 +    writeStatusFile(next);
 +    deps.onStateChanged?.(next);
@@ -1416,6 +1515,22 @@ index 0000000..115f978
 +    if (!parsed || parsed.requestedAt <= boot.bootedAt) return;
 +
 +    const current = snapshot();
++    if (parsed.action === "maintenance") {
++      const maint = readPendingMaintenanceMeta(updatesRoot);
++      if (
++        maint &&
++        (!parsed.maintenanceId || parsed.maintenanceId === maint.requestId) &&
++        (!parsed.updateId || parsed.updateId === maint.updateId)
++      ) {
++        requestDrain({
++          force: true,
++          maintenanceId: maint.updateId,
++          maintenanceDescription: maint.description,
++        });
++      }
++      return;
++    }
++
 +    if (parsed.action === "clear") {
 +      if (current.stagedReleaseId === null && boot.runningReleaseId !== null) {
 +        requestDrain();

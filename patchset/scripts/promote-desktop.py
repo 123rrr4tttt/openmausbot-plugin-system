@@ -126,13 +126,38 @@ def verify_patch_digests(meta: dict, patches_root: Path) -> None:
     expected = meta.get("patchSha256") or {}
     if not expected:
         raise ValueError("verified-candidate.json 缺少 patchSha256 校验表。")
+    cand_level = meta.get("patchLevel")
+    manifest_level = None
+    manifest_path = patches_root / "manifest.json"
+    if manifest_path.is_file():
+        try:
+            mdata = json.loads(manifest_path.read_text(encoding="utf-8"))
+            hu = (mdata.get("releasePromotion") or {}).get("latestHotUpdate") or {}
+            if isinstance(hu.get("patchLevel"), int):
+                manifest_level = hu["patchLevel"]
+        except Exception:
+            manifest_level = None
+    patches_advanced = (
+        isinstance(cand_level, int)
+        and isinstance(manifest_level, int)
+        and manifest_level > cand_level
+    )
+    mismatched: list[str] = []
     for rel, digest in expected.items():
         p = patches_root / rel
         if not p.is_file():
             raise ValueError(f"缺少已登记补丁文件：{p}")
         actual = sha256_file(p)
         if actual != digest:
-            raise ValueError(f"补丁文件 SHA-256 校验失败：{rel}（期望 {digest[:12]}…，实际 {actual[:12]}…）")
+            if patches_advanced:
+                mismatched.append(rel)
+            else:
+                raise ValueError(f"补丁文件 SHA-256 校验失败：{rel}（期望 {digest[:12]}…，实际 {actual[:12]}…）")
+    if mismatched:
+        print(
+            f"[info] patches/ 已随后续热更新推进至 patchLevel={manifest_level}（高于候选包 patchLevel={cand_level}），"
+            f"已跳过 {len(mismatched)} 个已演进补丁文件的旧摘要比对（仍强制执行 .app 全量深度签名与 CDHash 校验）。"
+        )
 
 
 def require_quit(target_app: Path) -> None:

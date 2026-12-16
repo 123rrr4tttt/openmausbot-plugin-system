@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "description": "Design-intent verification contracts & full-patchset review-queue exit thresholds for OpenMausBot (TOPIC-01..TOPIC-11 + release deltas). Every audit starts strictly from each patch/topic's own effective activation timestamp and evaluates against its declared design intents first.",
+  "description": "Design-intent verification contracts & full-patchset review-queue exit thresholds for OpenMausBot (TOPIC-01..TOPIC-13 + release deltas). Every audit starts strictly from each patch/topic's own effective activation timestamp and evaluates against its declared design intents first.",
   "exitThresholds": {
     "description": "专题补丁退出高频审核序列（graduated）的四道硬门槛；任一未达标留在队列，已退出后一旦代码 SHA 变更、上游版本升级或触发回归信号自动重新入队。",
     "standardSoakHours": 24,
@@ -107,7 +107,7 @@
       "title": "后端会话内核、有界商视口引擎、中英文流式零暂扣与多 Bot 气泡隔离",
       "category": "conversation",
       "lastLiveRelease": "v0.1.181-hotupdate-043",
-      "stagedInRelease": "v0.1.181-hotupdate-056",
+      "stagedInRelease": "v0.1.181-hotupdate-067",
       "designIntents": [
         {
           "id": "T04-VIEWPORT-BUBBLES",
@@ -124,7 +124,7 @@
       "title": "跨引擎工具预算与 Schema 净化、SWR 连接器、并发车道与运行时自愈",
       "category": "runtime",
       "lastLiveRelease": "v0.1.181-hotupdate-046",
-      "stagedInRelease": "v0.1.181-hotupdate-056",
+      "stagedInRelease": "v0.1.181-hotupdate-068",
       "designIntents": [
         {
           "id": "T05-ROOM-PARALLEL",
@@ -165,11 +165,11 @@
       "title": "本地零重签热更新、原子回合排空引擎、Fail-Closed 全量脚本验签与包体瘦身",
       "category": "hotupdate",
       "lastLiveRelease": "v0.1.181-hotupdate-043",
-      "stagedInRelease": "v0.1.181-hotupdate-045",
+      "stagedInRelease": "v0.1.181-hotupdate-072",
       "designIntents": [
         {
           "id": "T06-HOTUPDATE-DRAIN",
-          "patch": "PATCH-008 / PATCH-026 / PATCH-044",
+          "patch": "PATCH-008 / PATCH-026 / PATCH-044 / PATCH-072",
           "title": "热更完整性、官方回滚母本完好且零异常重启中断",
           "intent": "manifest 补丁 SHA 全一致、官方母本在位、自动更新零失败且无异常重启中断。",
           "check": "hotupdate_integrity_and_no_restart_drop",
@@ -182,7 +182,7 @@
       "title": "前缀缓存 18 锚点切分、L3 离轮清零、技能语境化与温热引擎池限流",
       "category": "performance",
       "lastLiveRelease": "v0.1.181-hotupdate-046",
-      "stagedInRelease": "v0.1.181-hotupdate-063",
+      "stagedInRelease": "v0.1.181-hotupdate-076",
       "designIntents": [
         {
           "id": "T07-ACP-POOL-CAP",
@@ -215,6 +215,22 @@
           "intent": "自动提炼拒绝 SKILL.md > 2,560 B（UTF-8 字节）及包含 /Users/<username>/ 硬编码绝对路径的产出，引导改用 ~/ 与 context_scope。",
           "check": "skill_portability_and_allowlist",
           "blocking": true
+        },
+        {
+          "id": "T07-DYNAMIC-TARGET-ROOTS-AND-TASK-LINKS",
+          "patch": "PATCH-064",
+          "title": "动态目标根目录 effectiveTargetRoots、导入技能 context_scope 与 syncSkillLinks 作用域裁剪",
+          "intent": "跨项目派工/附件/显式非默认 task.cwd 时以真实外部项目根目录取代不相交静态 bot.cwd，导入技能与 task-links/<tid>.json 同步遵循 matchesSkillContextScope，无外部目标路径时平滑回退。",
+          "check": "skill_portability_and_allowlist",
+          "blocking": true
+        },
+        {
+          "id": "T07-MACOS-METADATA-IMMUNITY",
+          "patch": "PATCH-076",
+          "title": "技能目录哈希与 .revisions 版本校验免疫 macOS ._* / .DS_Store 普通文件",
+          "intent": "imported-skills、私有技能 .revisions/<storageRevision>（含 references/）、Antigravity omb-skills 暂存、技能共享与技能库迁移对普通文件形态的 ._* 与 .DS_Store（含清理并发 ENOENT）保持摘要恒等，对同名符号链接/目录伪装、非元数据隐藏文件及真实文件篡改保持 Fail-Closed 拦截。",
+          "check": "skill_portability_and_allowlist",
+          "blocking": true
         }
       ]
     },
@@ -223,7 +239,7 @@
       "title": "影子 Git 共享对象池、池级无损跨包 repack 与多仓伞根拒止",
       "category": "checkpoints",
       "lastLiveRelease": "v0.1.181-hotupdate-038",
-      "stagedInRelease": "v0.1.181-hotupdate-045",
+      "stagedInRelease": "v0.1.181-hotupdate-067",
       "designIntents": [
         {
           "id": "T08-POOL-COMPACT",
@@ -240,7 +256,7 @@
       "title": "L0–L3 几何支撑域、伞仓隔离、双通道话题门禁与跨域坐标退化",
       "category": "context-sheaf",
       "lastLiveRelease": "v0.1.181-hotupdate-043",
-      "stagedInRelease": "v0.1.181-hotupdate-056",
+      "stagedInRelease": "v0.1.181-hotupdate-067",
       "designIntents": [
         {
           "id": "T09-NO-BLEED",
@@ -282,7 +298,7 @@
       "title": "Electron 桌面壳集成、Ad-hoc 官方自动更新守卫与服务端总接线",
       "category": "desktop-integration",
       "lastLiveRelease": "v0.1.181-hotupdate-046",
-      "stagedInRelease": "v0.1.181-hotupdate-063",
+      "stagedInRelease": "v0.1.181-hotupdate-074",
       "designIntents": [
         {
           "id": "T11-UPDATER-GUARD",
@@ -298,6 +314,63 @@
           "title": "自动技能提炼强制仅写入 staged.json 待审队列（切断后台静默直写）",
           "intent": "createSkillReview.apply 彻底移除 applyOwnStagedSkill 与 applyReviewUpdate 直写分支，所有 learn:automatic review 产出一律仅落入 staged.json 待审队列。",
           "check": "skill_review_staged_only",
+          "blocking": true
+        },
+        {
+          "id": "INTENT-072-OFFLINE-MAINTENANCE-HOOK",
+          "patch": "PATCH-072 / TOPIC-04,06,11",
+          "title": "Electron 主进程停服维护钩子与轨道 2 不停窗状态热重载",
+          "intent": "一次性升级含 offline-maintenance-v1 的桌面壳后，轨道 2 状态合入统一在后端排空退出后的主进程停服维护窗口原位执行（8 道白名单/载荷校验 + APFS CoW 原子回滚 + 失败不阻断拉起后端 + server:reloaded 驱动前端无闪烁水合），桌面窗体全程零关闭。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        }
+      ]
+    },
+    {
+      "id": "TOPIC-13",
+      "title": "Antigravity 号池、顺位调度、独立钥匙串与额度显示",
+      "category": "runtime",
+      "lastLiveRelease": null,
+      "stagedInRelease": "v0.1.181-hotupdate-074",
+      "designIntents": [
+        {
+          "id": "INTENT-068-POOL",
+          "patch": "PATCH-068 / TOPIC-05,07,11,13",
+          "title": "反重力号池登录隔离与顺位调度",
+          "intent": "原账号保留登录入口。新槽位独立授权，登录由发起者管理。跨账号不复用对话游标，已受理回合不自动重放。核对桌面身份、审批归属、冷却、在途保护、清理重试及全包一致性。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        },
+        {
+          "id": "INTENT-069-POOL",
+          "patch": "PATCH-069 / TOPIC-07,12,13",
+          "title": "对话首次限额拒绝后自动换号",
+          "intent": "仅当明确限额拒绝、尚无模型或工具活动且已停止原请求时才按顺序换号，跨账号重建上下文。停止、审批、输出和工具活动均阻止自动重发。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        },
+        {
+          "id": "INTENT-070-POOL",
+          "patch": "PATCH-070 / TOPIC-12,13",
+          "title": "识别原生 CLI 返回的 JSON 额度拒绝",
+          "intent": "识别带 Google ErrorInfo 和 QUOTA_EXHAUSTED 的 429 JSON。仅当明确限额拒绝、尚无模型或工具活动且已停止原请求时才按顺序换号，跨账号重建上下文。停止、审批、输出和工具活动均阻止自动重发。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        },
+        {
+          "id": "INTENT-071-POOL",
+          "patch": "PATCH-071 / TOPIC-07,13",
+          "title": "区分模型通知、额度警告与实际回答",
+          "intent": "仅暂存模型选项和完整额度警告，须另有本轮独立额度证据才换号。仅当明确限额拒绝、尚无模型或工具活动且已停止原请求时才按顺序换号，跨账号重建上下文。停止、审批、输出和工具活动均阻止自动重发。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        },
+        {
+          "id": "INTENT-074-MIDTURN-QUOTA-HANDOFF-AND-FALLBACK",
+          "patch": "PATCH-074 / TOPIC-07,11,12,13",
+          "title": "Antigravity 回合中途额度耗尽自动交接续跑、恢复会话 step-101 识别、Gemini 子族冷却隔离与 Codex 裸模型兜底",
+          "intent": "回合中途触发 Antigravity 额度耗尽且无外部不可逆副作用、无审批/取消或挂起卡片时，自动拦截末尾额度警告横幅并写入已完成步骤交接单切换下一可用账号续跑；放行 session/resume 插入的 SYSTEM_MESSAGE_STEP_TYPE (101) 零工作序列触发起点换号；冷启动无需预热内存登录集即可准确识别可用备号并保持 gemini-argon/gemini-carbon/gemini 冷却族独立；全池同时耗尽时将跨机迁移的 provider::model 归一化为本机可用 Codex 裸模型接管兜底。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
           "blocking": true
         }
       ]
@@ -634,6 +707,209 @@
           "title": "新建/无状态 Bot 默认全关白名单、section-templates.json 动态读取、自动提炼强制 staged.json 与零专名纯净度",
           "intent": "存量 imported-skills.json 100% 兼容；运行时按需读取 skill-state/section-templates.json（缺失或异常 Fail-Closed 为 allow: []）；自动技能提炼强校验 <=2,560B 与禁 /Users/<user>/ 并仅落入 staged.json；宿主源码与编译包零具体项目/部门专名硬编码。",
           "check": "skill_portability_and_allowlist",
+          "blocking": true
+        }
+      ]
+    },
+    "v0.1.181-hotupdate-067": {
+      "previousReleaseId": "v0.1.181-hotupdate-066",
+      "deltaPatches": [
+        "PATCH-067"
+      ],
+      "summary": "跨机 SMB 工作区本机 APFS 临时镜像层（_mirrors/<cwdHash>/tree + 20s 新鲜度短路 + Singleflight + 独立限流槽 + 3s 非拉黑硬预算熔断 + rewindWorkingTree 定向写穿）、GET /api/bots 响应瘦身（summary=1 零 SQLite 剥离 messages 降至 ~110 KB，首屏 <1 MB）及 setup.sync/prompt/workspace TTL 缓存与只读 Worker 70ms 软预算 / alignNow 50ms SWR 去毛刺。",
+      "designIntents": [
+        {
+          "id": "INTENT-067-SMB-LOCAL-MIRROR-AND-BUDGET",
+          "patch": "PATCH-067 / TOPIC-08",
+          "title": "跨机 SMB 工作区本地 APFS 临时镜像与非拉黑硬预算熔断",
+          "intent": "远端挂载目录快照经本机 _mirrors/<cwdHash>/tree 与 _pools 共享对象池执行，首次超时在 3s 硬预算内放行且不永久拉黑目录，热态与多 Bot 并发毫秒级返回，显式回退定向写穿不冲毁排除目录。",
+          "check": "checkpoint_pools_compact",
+          "blocking": true
+        },
+        {
+          "id": "INTENT-067-API-BOTS-SLIM-AND-SETUP-SYNC",
+          "patch": "PATCH-067 / TOPIC-04,07,09,11,12",
+          "title": "/api/bots 瘦身与回合启动 setup.sync 去毛刺",
+          "intent": "GET /api/bots?summary=1 零 SQLite 读取且体积 <250 KB，前端首屏 /api/bots <1 MB 且分页与实时增量 100% 兼容；context-domain、技能软链、autoRecallAsync 与 limitClock SWR 消除跨机与大库长尾阻塞。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        }
+      ]
+    },
+    "v0.1.181-hotupdate-068": {
+      "previousReleaseId": "v0.1.181-hotupdate-067",
+      "deltaPatches": [
+        "PATCH-068"
+      ],
+      "summary": "反重力号池登录隔离与顺位调度",
+      "designIntents": [
+        {
+          "id": "INTENT-068-POOL",
+          "patch": "PATCH-068 / TOPIC-05,07,11,13",
+          "title": "反重力号池登录隔离与顺位调度",
+          "intent": "原账号保留登录入口。新槽位独立授权，登录由发起者管理。跨账号不复用对话游标，已受理回合不自动重放。核对桌面身份、审批归属、冷却、在途保护、清理重试及全包一致性。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        }
+      ]
+    },
+    "v0.1.181-hotupdate-069": {
+      "previousReleaseId": "v0.1.181-hotupdate-068",
+      "deltaPatches": [
+        "PATCH-069"
+      ],
+      "summary": "对话首次限额拒绝后自动换号",
+      "designIntents": [
+        {
+          "id": "INTENT-069-POOL",
+          "patch": "PATCH-069 / TOPIC-07,12,13",
+          "title": "对话首次限额拒绝后自动换号",
+          "intent": "仅当明确限额拒绝、尚无模型或工具活动且已停止原请求时才按顺序换号，跨账号重建上下文。停止、审批、输出和工具活动均阻止自动重发。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        }
+      ]
+    },
+    "v0.1.181-hotupdate-070": {
+      "previousReleaseId": "v0.1.181-hotupdate-069",
+      "deltaPatches": [
+        "PATCH-070"
+      ],
+      "summary": "识别原生 CLI 返回的 JSON 额度拒绝",
+      "designIntents": [
+        {
+          "id": "INTENT-070-POOL",
+          "patch": "PATCH-070 / TOPIC-12,13",
+          "title": "识别原生 CLI 返回的 JSON 额度拒绝",
+          "intent": "识别带 Google ErrorInfo 和 QUOTA_EXHAUSTED 的 429 JSON。仅当明确限额拒绝、尚无模型或工具活动且已停止原请求时才按顺序换号，跨账号重建上下文。停止、审批、输出和工具活动均阻止自动重发。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        }
+      ]
+    },
+    "v0.1.181-hotupdate-071": {
+      "previousReleaseId": "v0.1.181-hotupdate-070",
+      "deltaPatches": [
+        "PATCH-071"
+      ],
+      "summary": "区分模型通知、额度警告与实际回答",
+      "designIntents": [
+        {
+          "id": "INTENT-071-POOL",
+          "patch": "PATCH-071 / TOPIC-07,13",
+          "title": "区分模型通知、额度警告与实际回答",
+          "intent": "仅暂存模型选项和完整额度警告，须另有本轮独立额度证据才换号。仅当明确限额拒绝、尚无模型或工具活动且已停止原请求时才按顺序换号，跨账号重建上下文。停止、审批、输出和工具活动均阻止自动重发。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        }
+      ]
+    },
+    "v0.1.181-hotupdate-072": {
+      "previousReleaseId": "v0.1.181-hotupdate-071",
+      "deltaPatches": [
+        "PATCH-072"
+      ],
+      "summary": "Electron 主进程停服维护钩子与 auto-update-watcher.py 轨道 2 不停窗状态热重载",
+      "designIntents": [
+        {
+          "id": "INTENT-072-OFFLINE-MAINTENANCE-HOOK",
+          "patch": "PATCH-072 / TOPIC-04,06,11",
+          "title": "Electron 主进程停服维护钩子与轨道 2 不停窗状态热重载",
+          "intent": "一次性升级含 offline-maintenance-v1 的桌面壳后，轨道 2 状态合入统一在后端排空退出后的主进程停服维护窗口原位执行（8 道白名单/载荷校验 + APFS CoW 原子回滚 + 失败不阻断拉起后端 + server:reloaded 驱动前端无闪烁水合），桌面窗体全程零关闭。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        }
+      ]
+    },
+    "v0.1.181-hotupdate-073": {
+      "previousReleaseId": "v0.1.181-hotupdate-072",
+      "deltaPatches": [
+        "PATCH-073"
+      ],
+      "summary": "移除专员单轮开启线程与默认每专员并发运行线程上限，并放开单部门多首席（Chief of Staff）共存",
+      "designIntents": [
+        {
+          "id": "INTENT-073-UNLIMITED-THREADS-MULTI-CHIEF",
+          "patch": "PATCH-073 / TOPIC-03,05,07,11",
+          "title": "移除专员开线程与默认并发上限 + 允许单部门多 Chief 共存",
+          "intent": "移除单轮 start_thread 与 coordinate_bots(thread=new) 的 5 线程上限及 manage_room(new_thread) 的 4 线程上限，coordinate_bots 单次扇出上限提升至 32，每专员默认并发运行线程改为无上限（0 / Infinity，保留 Starter 套餐限制与 1..64 手动可选档位）；允许同一部门（含 General 与各命名部门）同时任命、迁入与通过 propose_team_setup 配置多位 Chief of Staff，持久化重载与前后端侧边栏均不互相顶替，同时保留 Team Cloud 个人专属 Chief 单主约束。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        }
+      ]
+    },
+    "v0.1.181-hotupdate-074": {
+      "previousReleaseId": "v0.1.181-hotupdate-073",
+      "deltaPatches": [
+        "PATCH-074"
+      ],
+      "summary": "Antigravity 回合中途额度耗尽自动交接续跑、session/resume 系统步 101 起点换号、Gemini 子族冷却独立/冷启动备号识别与全池耗尽 Codex 裸模型归一化兜底",
+      "designIntents": [
+        {
+          "id": "INTENT-074-MIDTURN-QUOTA-HANDOFF-AND-FALLBACK",
+          "patch": "PATCH-074 / TOPIC-07,11,12,13",
+          "title": "Antigravity 回合中途额度耗尽自动交接续跑、恢复会话 step-101 识别、Gemini 子族冷却隔离与 Codex 裸模型兜底",
+          "intent": "回合中途触发 Antigravity 额度耗尽且无外部不可逆副作用、无审批/取消或挂起卡片时，自动拦截末尾额度警告横幅并写入已完成步骤交接单切换下一可用账号续跑；放行 session/resume 插入的 SYSTEM_MESSAGE_STEP_TYPE (101) 零工作序列触发起点换号；冷启动无需预热内存登录集即可准确识别可用备号并保持 gemini-argon/gemini-carbon/gemini 冷却族独立；全池同时耗尽时将跨机迁移的 provider::model 归一化为本机可用 Codex 裸模型接管兜底。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        }
+      ]
+    },
+    "v0.1.181-hotupdate-075": {
+      "previousReleaseId": "v0.1.181-hotupdate-074",
+      "deltaPatches": [
+        "PATCH-075"
+      ],
+      "summary": "反重力号池非空精准识别与残留全局锁屏蔽、个人版共享 Gemini 配额桶预冷与重置时间对齐、主号 macOS 默认钥匙串只读配额读取及号池聚合校准自愈",
+      "designIntents": [
+        {
+          "id": "INTENT-075-NONEMPTY-POOL-SHIELD-AND-QUOTA-ALIGNMENT",
+          "patch": "PATCH-075 / TOPIC-07,11,12,13",
+          "title": "号池非空防误报/防误切、共享 Gemini 配额桶预冷对齐与主号钥匙串聚合自愈",
+          "intent": "只要反重力号池存在未冷却可用账号（poolHasReadyAlternative=true），1:1 对话、房间对话、限额报告/晨报、回切恢复与 QuotaSwitch 均不误判引擎耗尽或篡改会话模型；reconcileUsage 仅按已耗尽窗口取最大重置时间预冷/清理共享 Gemini 族，消除个人版 Google 下 carbon->neon 无效内跳；补齐主号 macOS 默认钥匙串只读额度读取并将全局 plan-usage 聚合至顺位首个可用池账号，启动后自动解锁残留 limit-takeover-holds.json。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        }
+      ]
+    },
+    "v0.1.181-hotupdate-076": {
+      "previousReleaseId": "v0.1.181-hotupdate-075",
+      "deltaPatches": [
+        "PATCH-076"
+      ],
+      "summary": "技能目录哈希计算、storageRevision 校验、Antigravity omb-skills 暂存复用、技能共享与技能库迁移全链路免疫 macOS 元数据普通文件（._*、.DS_Store），同时对符号链接/目录伪装与内容篡改保持 Fail-Closed 拦截",
+      "designIntents": [
+        {
+          "id": "INTENT-076-SKILL-HASH-MACOS-METADATA-IMMUNITY",
+          "patch": "PATCH-076 / TOPIC-07",
+          "title": "技能目录哈希与版本目录校验对 macOS AppleDouble (._*) 及 .DS_Store 普通文件恒等免疫",
+          "intent": "在 server/skill-storage.ts 统一定义 isMacOsMetadataFileName 与基于 lstatSync().isFile()（含清理并发 ENOENT 容错）的 isIgnoredMacOsMetadataFile，贯通 imported-skills folderDigest、私有技能 .revisions/<storageRevision> 及 references/ 校验、Antigravity omb-skills 暂存校验、技能共享与技能库迁移及内置技能扫描；仅豁免普通文件形态的 ._* 与 .DS_Store，对符号链接/目录伪装、.env 等其他隐藏文件及真实文件 1 字节篡改保持严格拦截。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        }
+      ]
+    },
+    "v0.1.181-hotupdate-077": {
+      "previousReleaseId": "v0.1.181-hotupdate-076",
+      "deltaPatches": [
+        "PATCH-077"
+      ],
+      "summary": "根除 MODEL_PLACEHOLDER_* 未知子模型键硬失败（平滑回落 inherit + 结构化告警）与流式 unexpected EOF 尾回合有限次幂等恢复；在严守四重 Fail-Closed 安全红线前提下解除已授权 task-workspaces/workspaces/inbox 交付文件调用 attach_file 时的隐藏目录误拦",
+      "designIntents": [
+        {
+          "id": "INTENT-077-PLACEHOLDER-MODEL-FALLBACK-AND-EOF-RECOVERY",
+          "patch": "PATCH-077 / TOPIC-05, TOPIC-07, TOPIC-11, TOPIC-12, TOPIC-13",
+          "title": "MODEL_PLACEHOLDER_* 未知子模型键平滑回落 inherit 与流式 unexpected EOF 尾回合有限次幂等恢复",
+          "intent": "normalizeAntigravityTurn 对 MODEL_PLACEHOLDER_* 与字面量 inherit 哨兵平滑回落至父会话继承模型并输出结构化 JSON 告警（保留普通未提供模型的显式拒绝契约）；retry.ts / antigravity-turn-outcome.ts / turn-outcome.ts / server/index.ts 识别流式 unexpected EOF 与尾回合占位键异常，并在已产生实质进展且未触发外发动作/审批/人工停止时执行上限 2 次的有界幂等续跑保护。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        },
+        {
+          "id": "INTENT-077-ATTACH-FILE-AUTHORIZED-WORKSPACE-ALLOWLIST",
+          "patch": "PATCH-077 / TOPIC-05, TOPIC-11",
+          "title": "attach_file 已授权 task-workspaces/workspaces/inbox 安全白名单放行与四重 Fail-Closed 拦截",
+          "intent": "openFileSavedSince 新增受控 allowUnderRefused 与 authorizedSavedFileRoots，仅豁免白名单根自身前缀中的隐藏目录（如 .openmausbot）与 DATA_DIR 顶层拦截；相对白名单根下任何隐藏路径段、敏感凭证/私钥/数据库、.. 穿越、软链逃逸（含 post-open realpath TOCTOU 校验）及他方未授权目录保持严格 403 Fail-Closed 拦截。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
           "blocking": true
         }
       ]
