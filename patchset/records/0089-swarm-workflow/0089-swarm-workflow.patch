@@ -1,0 +1,2811 @@
+diff --git a/docs/approval-levels.md b/docs/approval-levels.md
+index 6cb0dcb..d5b2638 100644
+--- a/docs/approval-levels.md
++++ b/docs/approval-levels.md
+@@ -32,7 +32,7 @@ from the operator's dedicated policy.
+ 
+ **A thread a bot opens from a conversation takes that conversation's level**
+ when the conversation has one of its own that differs from the bot's: its own
+-`start_thread` (with `report_back` too), a burst's parts, and a teammate's new
++`start_thread` (with `report_back` too), a swarm's parts, and a teammate's new
+ thread or work thread opened by a hand-off (`coordinate_bots`, `start_thread`
+ on a teammate). It works both ways: a chat set to Full access in its composer
+ opens Full access threads even on a bot saved at Ask, and a chat at Ask opens
+diff --git a/docs/self-hosting.md b/docs/self-hosting.md
+index b818b34..b996b8b 100644
+--- a/docs/self-hosting.md
++++ b/docs/self-hosting.md
+@@ -1858,7 +1858,7 @@ routine's run row, or in the Chief's "Problems to look at" chat.
+ | `OMB_CHIEF_INCIDENT_TURNS_PER_HOUR` | `6` | The turns a Chief of Staff is started for problems in an hour, across all the chats it hears about. Past that, the Chief is not started: you are notified of each such problem, and one line in its "Problems to look at" chat counts them, names the first five chats they came from and links the newest. From `1`. |
+ | `OMB_STARTUP_ROUTINE_GAP_MS` | `1800000` (30 minutes) | On a server not started by the desktop app, how soon after the start that last ran them routines set to "Also run when OpenMausBot starts" may run again. A start within that time leaves one row per routine: "Not run at 4 starts because OpenMausBot started again soon after the start that last ran it". `0` runs them at every start. |
+ | `OMB_ROUTINE_RESTART_STAGGER_MS` | `30000` (30 seconds) | The time between the runs a restart cut off as each starts again, so they do not all start at once. From `0`. |
+-| `OMB_BURST_PART_MAX_RESTARTS` | `2` | The times a burst's part, or its merge, starts again after a restart cut it off. Past that the part fails with "Not started again: OpenMausBot restarted while this part ran 3 times.", and the parts are posted as they came instead of merged. From `0`. |
++| `OMB_BURST_PART_MAX_RESTARTS` | `2` | The times a swarm's part, or its merge, starts again after a restart cut it off. Past that the part fails with "Not started again: OpenMausBot restarted while this part ran 3 times.", and the parts are posted as they came instead of merged. From `0`. |
+ | `OMB_ROUTINE_RUN_LIMIT_HOURS` | `3` | The hours of work a routine run may do when its routine sets no limit of its own. From `1` to `24`. |
+ | `OMB_ROUTINE_GOAL_RUN_LIMIT_HOURS` | `12` | The same for a room goal's run, which stays running across every member's turn. From `1` to `24`. |
+ 
+diff --git a/packages/phone-protocol/src/agents-tool-names.ts b/packages/phone-protocol/src/agents-tool-names.ts
+index 46de64a..e27afd0 100644
+--- a/packages/phone-protocol/src/agents-tool-names.ts
++++ b/packages/phone-protocol/src/agents-tool-names.ts
+@@ -42,7 +42,11 @@ const as = (name: string, args: Args) => ({ name, arguments: args });
+ /** An id the call must carry to mean an update: empty when it was left out, so the tool refuses rather than creates. */
+ const required = (args: Args, key: string): Args => ({ ...args, [key]: args[key] ?? "" });
+ 
++/** A tool's earlier name, answered as the tool it became, and read as that tool in a saved tool selection. */
++export const RENAMED_AGENTS_TOOLS: Readonly<Record<string, string>> = { burst: "swarm" };
++
+ export const AGENTS_TOOL_ALIASES: Readonly<Record<string, AgentsAlias>> = {
++  ...Object.fromEntries(Object.entries(RENAMED_AGENTS_TOOLS).map(([old, tool]) => [old, { tools: [tool], resolve: (args: Args) => as(tool, args) }])),
+   list_triggers: { tools: ["trigger_info"], resolve: (args) => as("trigger_info", { ...args, action: "list" }) },
+   list_trigger_events: { tools: ["trigger_info"], resolve: (args) => as("trigger_info", { ...args, action: "events" }) },
+   create_trigger: { tools: ["trigger"], resolve: (args) => as("trigger", { ...args, action: "create" }) },
+@@ -87,6 +91,8 @@ function named(tool: string, member: string): string[] {
+ /** The names that identify an agents call in a tool selection. With no arguments (a tool being listed), one set per
+  * call the name can make. */
+ export function agentsCallIdentities(name: string, args?: unknown): string[][] {
++  const renamed = Object.entries(RENAMED_AGENTS_TOOLS).find(([old, tool]) => name === old || name === tool);
++  if (renamed) return [[renamed[1], renamed[0]]];
+   const alias = aliasOf(name);
+   if (alias) {
+     if (args === undefined) return alias.tools.map((tool) => named(tool, name));
+diff --git a/scripts/control-omb.ts b/scripts/control-omb.ts
+index 29b9502..326bb08 100644
+--- a/scripts/control-omb.ts
++++ b/scripts/control-omb.ts
+@@ -303,6 +303,7 @@ export async function launchVerificationServer(
+   boatFixtureApi?: string,
+   /** Programmatic web UI qualification against the fixture's static server. */
+   staticDir?: string,
++  configure?: (config: Record<string, any>) => void,
+ ): Promise<VerificationServer> {
+   if (boatFixtureApi) {
+     if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(boatFixtureApi)) {
+@@ -335,7 +336,7 @@ export async function launchVerificationServer(
+   const imageGen = /^http:\/\/127\.0\.0\.1:\d{1,5}\/v1$/.test(imageApi)
+     ? { primary: { provider: "openai" }, fallback: { provider: "custom", model: "fixture-image" }, customUrl: imageApi }
+     : undefined;
+-  writeFileSync(join(dataDir, "config.json"), JSON.stringify({
++  const initialConfig: Record<string, any> = {
+     ...(boatFixtureApi ? { box: { token: "box_verification_fixture" } } : {}),
+     ...(imageGen ? { imageGen } : {}),
+     // A setup card's answers would be one more engine call at every new bot, taking replies a test scripts for its turns.
+@@ -381,7 +382,9 @@ export async function launchVerificationServer(
+         ...(room?.scripted ? { environment: { FAKE_CLAUDE_ROOM_PLAN: join(dataDir, "room-plan.json") } } : {}),
+       },
+     },
+-  }, null, 2));
++  };
++  configure?.(initialConfig);
++  writeFileSync(join(dataDir, "config.json"), JSON.stringify(initialConfig, null, 2));
+ 
+   const log = openSync(logPath, "a", 0o600);
+   const childEnv = verificationServerEnvironment(parentEnv, dataDir, port);
+diff --git a/server/activity.ts b/server/activity.ts
+index 16f598c..fbc6a6b 100644
+--- a/server/activity.ts
++++ b/server/activity.ts
+@@ -144,7 +144,8 @@ const TEAM_ACTION_KEYS: Record<string, string> = {
+   run_workflow: "activity.tool.team.runWorkflow",
+   workflow_edit: "activity.tool.team.workflowEdit",
+   start_thread: "activity.tool.team.startThread",
+-  burst: "activity.tool.team.burst",
++  swarm: "activity.tool.team.burst",
++  burst: "activity.tool.team.burst", // the swarm tool's earlier name, in activity saved before it changed
+   tool_result_read: "activity.tool.team.toolResultRead",
+   unpublish_page: "activity.tool.team.unpublishPage",
+   update_html: "activity.tool.team.updateHtml",
+diff --git a/server/admission-golden.test.ts b/server/admission-golden.test.ts
+index f538749..f0d09ea 100644
+--- a/server/admission-golden.test.ts
++++ b/server/admission-golden.test.ts
+@@ -15,6 +15,10 @@ describe("admission golden tables", () => {
+     expect(admit("direct-busy", { ...plain, followUp: "steer" })).toEqual({ action: "steer" });
+     expect(admit("direct-busy", { ...plain, followUp: "queue" })).toEqual({ action: "queue", chose: "queue" });
+     expect(admit("direct-busy", { ...plain, followUp: "restart" })).toEqual({ action: "queue", chose: "restart" });
++    // A command rewrites the text of the turn it starts, so it never joins a running one.
++    expect(admit("direct-busy", { ...plain, ownTurn: true })).toEqual({ action: "queue" });
++    expect(admit("direct-busy", { ...plain, ownTurn: true, followUp: "steer" })).toEqual({ action: "queue" });
++    expect(admit("direct-busy", { ...plain, ownTurn: true, followUp: "restart" })).toEqual({ action: "queue", chose: "restart" });
+     // A turn that cannot be steered queues whatever was asked; only restart still ends it.
+     expect(admit("direct-busy", { ...plain, engineCanSteer: false, followUp: "steer" })).toEqual({ action: "queue" });
+     expect(admit("direct-busy", { ...plain, engineCanSteer: false, followUp: "queue" })).toEqual({ action: "queue" });
+diff --git a/server/admission.ts b/server/admission.ts
+index 545ea82..2e3260b 100644
+--- a/server/admission.ts
++++ b/server/admission.ts
+@@ -54,6 +54,8 @@ export interface AdmissionMessage {
+   /** Steering into a turn waiting on a person's surface choice would race the choice. */
+   pendingComputerSelection?: boolean;
+   engineCanSteer?: boolean;
++  /** A command that rewrites the text of the turn it starts (turn-commands.ts): a running turn cannot take it. */
++  ownTurn?: boolean;
+   /** What the person chose for a message sent while the turn runs; absent means steer where the turn can take it. */
+   followUp?: FollowUp;
+   /** Room queues drain one item per turn, so only the head may jump into the live speaker's turn. */
+@@ -106,7 +108,7 @@ export function admit(
+       // cannot queues anyway, as it always has (person-first may still stop it for the person's message).
+       if (message.followUp === "restart") return { action: "queue", chose: "restart" };
+       if (message.engineCanSteer === true && message.followUp === "queue") return { action: "queue", chose: "queue" };
+-      if (message.engineCanSteer !== true || message.pendingComputerSelection) return { action: "queue" };
++      if (message.engineCanSteer !== true || message.pendingComputerSelection || message.ownTurn) return { action: "queue" };
+       if (imagesBlockSteer(message)) return { action: "queue", blockedBy: "images" };
+       return { action: "steer" };
+     }
+diff --git a/server/burst/burst-refused-model.e2e.test.ts b/server/burst/burst-refused-model.e2e.test.ts
+new file mode 100644
+index 0000000..7872c2f
+--- /dev/null
++++ b/server/burst/burst-refused-model.e2e.test.ts
+@@ -0,0 +1,95 @@
++// A swarm's parts start on the engine's small model. When the key may not use it, every part runs on the model of the
++// chat that asked instead, and neither that chat nor the bot is left on another model.
++import { createServer } from "node:http";
++import type { AddressInfo } from "node:net";
++import { expect, it } from "vitest";
++import { launchVerificationServer, runControlOmb } from "../../scripts/control-omb.ts";
++import { request } from "../../scripts/mcp-server.ts";
++import { readUsage } from "../usage-ledger.ts";
++
++const SOL = "gpt-5.4", TERRA = "gpt-5.2", LUNA = "gpt-5.4-mini";
++const PARTS = ["Acme", "Globex"];
++const on = (model: string) => ({ instanceId: "openai", model });
++
++type Item = { role: string; content?: unknown };
++const textOf = (item: Item | undefined): string => typeof item?.content === "string" ? item.content
++  : Array.isArray(item?.content) ? item.content.map((part: { text?: string }) => part.text ?? "").join("") : "";
++
++/** An OpenAI key whose project may not use Luna. `asked` holds the bot's turns, not the background text calls. */
++async function openAI() {
++  const asked: Array<{ model: string; user: string }> = [];
++  const server = createServer(async (req, res) => {
++    const json = (status: number, body: unknown) => { res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body)); };
++    if (req.url === "/v1/models") return json(200, { data: [SOL, TERRA, LUNA].map((id, age) => ({ id, created: 2_000_000_000 - age })) });
++    if (req.url !== "/v1/chat/completions") return json(404, { error: { message: "Not found" } });
++    let text = "";
++    for await (const chunk of req) text += chunk;
++    const { model, messages, tools, stream } = JSON.parse(text) as { model: string; messages: Item[]; tools?: Array<{ function: { name: string } }>; stream?: boolean };
++    const user = textOf(messages.findLast((message) => message.role === "user"));
++    if (tools?.length) asked.push({ model, user });
++    if (model === LUNA) return json(403, { error: { message: `Project \`proj_fixture\` does not have access to model \`${LUNA}\``, type: "invalid_request_error", param: null, code: "model_not_found" } });
++    // A server on this machine is given the agents tools behind use_tool.
++    const useTool = /SWARM-JOB[^\n]*$/.test(user) && messages.at(-1)!.role === "user" ? tools?.find((tool) => tool.function.name.endsWith("use_tool"))?.function.name : undefined;
++    const plan = { name: "swarm", arguments: { task: "Research companies", instructions: "Find when it was founded.", items: PARTS } };
++    const message = useTool
++      ? { role: "assistant", tool_calls: [{ index: 0, id: `call_${asked.length}`, type: "function", function: { name: useTool, arguments: JSON.stringify(plan) } }] }
++      : { role: "assistant", content: `Answered by ${model}.` };
++    const finish_reason = useTool ? "tool_calls" : "stop", usage = { prompt_tokens: 1_000, completion_tokens: 10, total_tokens: 1_010 };
++    if (!stream) return json(200, { choices: [{ index: 0, message, finish_reason }], usage });
++    res.writeHead(200, { "content-type": "text/event-stream" });
++    for (const chunk of [{ choices: [{ index: 0, delta: message, finish_reason }] }, { choices: [], usage }]) res.write(`data: ${JSON.stringify(chunk)}\n\n`);
++    res.end("data: [DONE]\n\n");
++  });
++  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
++  return {
++    asked, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`,
++    async close() { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); },
++  };
++}
++
++it("runs every part on the chat's own model when the key may not use the small one", async () => {
++  const provider = await openAI();
++  const session = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, undefined, [], undefined, undefined, (config) => {
++    config.instances.openai = { driver: "openai-compat", displayName: "OpenAI", config: { url: provider.url, key: "fixture-key", catalog: "openai" } };
++  }).catch(async (error: unknown) => { await provider.close(); throw error; });
++  const cli = (...args: string[]) => runControlOmb(args, { env: { OPENMAUSBOT_URL: session.info.url } }) as Promise<any>;
++  const api = (method: string, path: string, body?: unknown) =>
++    request(path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }, session.info.url) as Promise<any>;
++  const modelsFor = (text: string) => provider.asked.filter((one) => one.user.includes(text)).map((one) => one.model);
++  try {
++    await api("POST", "/api/instances/openai/refresh-models", {});
++    const { id, activeTaskId: chat } = (await cli("new-bot", "--name", "Researcher")).bot;
++    // The chat is on Terra. The bot is on Sol, and so are its new threads: the last model picked for a thread is Sol.
++    await api("PATCH", `/api/bots/${id}`, { modelSelection: on(SOL) });
++    await api("PATCH", `/api/bots/${id}/tasks/${chat}`, { modelSelection: on(TERRA), updateBotDefault: false });
++    const other = (await api("POST", `/api/bots/${id}/tasks`, { title: "Another thread" })).task.threadId;
++    await api("PATCH", `/api/bots/${id}/tasks/${other}`, { modelSelection: on(SOL), updateBotDefault: false });
++    const saved = async () => (await api("GET", "/api/bots")).bots.find((bot: any) => bot.id === id);
++    const cards = async () => (await api("GET", `/api/threads/${chat}/messages?limit=200`)).messages.filter((message: any) => message.kind === "burst").map((message: any) => message.burst);
++
++    await cli("send", "--bot", id, "--task", chat, "--text", "SWARM-JOB: research these two");
++    await expect.poll(cards, { timeout: 20_000 }).toMatchObject([{ phase: "preview", total: 2, modelName: `OpenAI · ${LUNA}` }]);
++    const { burstId } = (await cards())[0];
++    await api("POST", `/api/bursts/${burstId}/run`, {});
++    await expect.poll(async () => (await cards())[0].phase, { timeout: 30_000 }).toBe("done");
++    expect((await api("GET", `/api/bursts/${burstId}`)).children.map((part: any) => [part.title, part.status, part.error])).toEqual(PARTS.map((name) => [name, "done", undefined]));
++    for (const name of PARTS) expect(modelsFor(`This part: ${name}`), name).toEqual([LUNA, TERRA]);
++    expect(modelsFor("The swarm you ran")).toEqual([TERRA]);
++
++    const bot = await saved(), parts = bot.tasks.filter((task: any) => task.openedBy?.burstId === burstId);
++    expect({ bot: bot.modelSelection, newThreads: bot.newThreadModel, chat: bot.tasks.find((task: any) => task.threadId === chat).modelSelection, parts: parts.map((task: any) => task.modelSelection) })
++      .toEqual({ bot: on(SOL), newThreads: undefined, chat: on(TERRA), parts: [on(TERRA), on(TERRA)] });
++    const booked = () => readUsage(session.info.dataDir, { from: new Date(Date.now() - 86_400_000), to: new Date(Date.now() + 86_400_000) })
++      .filter((row) => parts.some((task: any) => task.threadId === row.threadId)).map((row) => row.model);
++    await expect.poll(booked, { timeout: 10_000 }).toEqual([TERRA, TERRA]);
++
++    // The refusal is remembered: the chat still answers on its own model, and its next swarm is planned on it.
++    expect((await cli("wait", "--bot", id, "--task", chat, "--timeout", "20")).status).toBe("settled");
++    await cli("send", "--bot", id, "--task", chat, "--text", "SWARM-JOB: and these two");
++    await expect.poll(cards, { timeout: 20_000 }).toMatchObject([{ phase: "done" }, { phase: "preview", modelName: `OpenAI · ${TERRA}` }]);
++    expect(new Set(modelsFor("SWARM-JOB: and these two"))).toEqual(new Set([TERRA]));
++  } finally {
++    await session.close();
++    await provider.close();
++  }
++}, 120_000);
+diff --git a/server/burst/burst.e2e.test.ts b/server/burst/burst.e2e.test.ts
+index e47704a..41e989a 100644
+--- a/server/burst/burst.e2e.test.ts
++++ b/server/burst/burst.e2e.test.ts
+@@ -17,10 +17,12 @@ it("previews, runs only on Run, and writes one merged result", async () => {
+     const planPath = join(session.info.dataDir, "room-plan.json");
+     writeFileSync(planPath, JSON.stringify({
+       [bot.id]: { script: [
+-        { key: "MERGE", match: ["The burst you ran"], reply: "MERGED: Acme, Globex and Initech." },
++        { key: "MERGE", match: ["The swarm you ran"], reply: "MERGED: Acme, Globex and Initech." },
+         ...PARTS.map((name) => ({ key: `PART-${name}`, match: [`This part: ${name}`], reply: `${name} was founded in 1990.` })),
+-        { key: "SLASH", match: ["The person used /burst for this request", "SLASH-JOB"], steps: [{ tool: "burst", arguments: { task: "Slash task", instructions: "Do it.", items: ["One", "Two"] } }], reply: "Press Run." },
+-        { key: "PROPOSE", match: ["BURST-JOB"], steps: [{ tool: "burst", arguments: { task: "Research companies", instructions: "Find when it was founded.", items: PARTS } }], reply: "Press Run to start." },
++        { key: "SLASH", match: ["The person used /swarm for this request", "SLASH-JOB"], steps: [{ tool: "swarm", arguments: { task: "Slash task", instructions: "Do it.", items: ["One", "Two"] } }], reply: "Press Run." },
++        // /burst and the burst tool are the earlier names: a person or an engine session may still use them.
++        { key: "ALIAS", match: ["The person used /swarm for this request", "ALIAS-JOB"], steps: [{ tool: "burst", arguments: { task: "Alias task", instructions: "Do it.", items: ["One", "Two"] } }], reply: "Press Run." },
++        { key: "PROPOSE", match: ["BURST-JOB"], steps: [{ tool: "swarm", arguments: { task: "Research companies", instructions: "Find when it was founded.", items: PARTS } }], reply: "Press Run to start." },
+       ] },
+     }));
+     const evidence = (): any[] => existsSync(`${planPath}.evidence.jsonl`)
+@@ -53,10 +55,14 @@ it("previews, runs only on Run, and writes one merged result", async () => {
+     const inbox = await api("/api/inbox", undefined, "GET");
+     expect(JSON.stringify(inbox)).toContain("MERGED: Acme, Globex and Initech.");
+ 
+-    await cli("send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", "/burst SLASH-JOB: two parts");
++    await cli("send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", "/swarm SLASH-JOB: two parts");
+     await expect.poll(async () => (await cards()).length, { timeout: 20_000 }).toBe(2);
+     expect((await cards())[1]).toMatchObject({ phase: "preview", total: 2, task: "Slash task" });
+-    expect((await lines()).some((message) => message.role === "user" && message.text === "/burst SLASH-JOB: two parts")).toBe(true);
++    expect((await lines()).some((message) => message.role === "user" && message.text === "/swarm SLASH-JOB: two parts")).toBe(true);
++
++    await cli("send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", "/burst ALIAS-JOB: two parts");
++    await expect.poll(async () => (await cards()).length, { timeout: 20_000 }).toBe(3);
++    expect((await cards())[2]).toMatchObject({ phase: "preview", total: 2, task: "Alias task" });
+   } finally {
+     await session.close();
+   }
+diff --git a/server/burst/command.test.ts b/server/burst/command.test.ts
+index 14e7e81..8644f19 100644
+--- a/server/burst/command.test.ts
++++ b/server/burst/command.test.ts
+@@ -2,25 +2,36 @@ import { describe, expect, it } from "vitest";
+ 
+ import { expandBurstTurnText, parseBurstCommand } from "./command.ts";
+ 
+-describe("/burst", () => {
++describe("/swarm", () => {
+   it("reads a request", () => {
++    expect(parseBurstCommand("/swarm research these 20 companies")).toEqual({ request: "research these 20 companies" });
++    expect(parseBurstCommand("  /SWARM\nline one\nline two ")).toEqual({ request: "line one\nline two" });
++  });
++
++  it("still reads /burst, its earlier name, as the same command", () => {
+     expect(parseBurstCommand("/burst research these 20 companies")).toEqual({ request: "research these 20 companies" });
+     expect(parseBurstCommand("  /BURST\nline one\nline two ")).toEqual({ request: "line one\nline two" });
++    expect(expandBurstTurnText("/burst research Acme and Globex")).toBe(expandBurstTurnText("/swarm research Acme and Globex"));
++    expect(expandBurstTurnText("/burst")).toBe(expandBurstTurnText("/swarm"));
+   });
+ 
+   it("leaves other text alone", () => {
++    expect(parseBurstCommand("swarm this")).toBeNull();
+     expect(parseBurstCommand("burst this")).toBeNull();
++    expect(parseBurstCommand("/swarming")).toBeNull();
+     expect(parseBurstCommand("/burstable")).toBeNull();
+     expect(expandBurstTurnText("hello")).toBe("hello");
+   });
+ 
+-  it("tells the bot to propose and not to do the work", () => {
++  it("tells the bot to propose and not to do the work, by the new names", () => {
+     const text = expandBurstTurnText("/burst research Acme and Globex");
+     expect(text).toContain("research Acme and Globex");
+-    expect(text).toContain("Call the burst tool");
++    expect(text).toContain("The person used /swarm for this request");
++    expect(text).toContain("Call the swarm tool");
++    expect(text).not.toMatch(/burst/i);
+   });
+ 
+   it("asks when there is nothing to run", () => {
+-    expect(expandBurstTurnText("/burst")).toContain("without a request");
++    expect(expandBurstTurnText("/swarm")).toContain("without a request");
+   });
+ });
+diff --git a/server/burst/command.ts b/server/burst/command.ts
+index 58b2c38..bb3d708 100644
+--- a/server/burst/command.ts
++++ b/server/burst/command.ts
+@@ -1,5 +1,6 @@
+-// `/burst <task>`: like /setup, a rewrite of this turn's text only; the transcript keeps what the person typed.
+-const BURST_COMMAND = /^\/burst(?:\s+|$)([\s\S]*)$/i;
++// `/swarm <task>`: like /setup, a rewrite of this turn's text only; the transcript keeps what the person typed.
++// `/burst`, the command's earlier name, still works for people used to it, but no menu lists it.
++const BURST_COMMAND = /^\/(?:swarm|burst)(?:\s+|$)([\s\S]*)$/i;
+ 
+ export function parseBurstCommand(text: string): { request: string } | null {
+   const match = BURST_COMMAND.exec(text.trim());
+@@ -10,6 +11,6 @@ export function expandBurstTurnText(userText: string): string {
+   const burst = parseBurstCommand(userText);
+   if (!burst) return userText;
+   return burst.request
+-    ? `The person used /burst for this request: ${burst.request}\n\nCall the burst tool now with it: their list as items when they gave one, otherwise split it into one item per independent part yourself. Do none of the work here.`
+-    : "The person used /burst without a request. Ask them, in one short line, what they want run in parallel.";
++    ? `The person used /swarm for this request: ${burst.request}\n\nCall the swarm tool now with it: their list as items when they gave one, otherwise split it into one item per independent part yourself. Do none of the work here.`
++    : "The person used /swarm without a request. Ask them, in one short line, what they want run in parallel.";
+ }
+diff --git a/server/burst/manager.test.ts b/server/burst/manager.test.ts
+index 0b8bcfe..5f399a0 100644
+--- a/server/burst/manager.test.ts
++++ b/server/burst/manager.test.ts
+@@ -102,7 +102,7 @@ describe("a burst", () => {
+     expect(manager.propose({ botId: "bot", threadId: "parent", task: "x", instructions: "", items: ["only one"], model: { instanceId: "i", model: "m" }, modelName: "m" })).toHaveProperty("refused");
+     const { burstId } = propose(items(2));
+     manager.run(burstId);
+-    expect(manager.run(burstId)).toEqual({ refused: "This burst has already started." });
++    expect(manager.run(burstId)).toEqual({ refused: "This swarm has already started." });
+   });
+ });
+ 
+diff --git a/server/burst/manager.ts b/server/burst/manager.ts
+index 1e69153..ae2ca51 100644
+--- a/server/burst/manager.ts
++++ b/server/burst/manager.ts
+@@ -75,7 +75,7 @@ const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+ const reasonOf = (text: string, fallback: string) => clip(oneLine(text) || fallback, REASON_MAX);
+ 
+ export function childOpening(burst: Pick<BurstRecord, "instructions" | "task">, child: Pick<BurstChild, "seq" | "item">, total: number): string {
+-  return `[Part ${child.seq + 1} of ${total} of a burst you run for this request: ${oneLine(burst.task)}. It is your own words, not the person's. Work on this part only and end with a clear result, since it will be merged with the others. Do not ask questions: if something is unclear, make a sensible choice and say so. Do not open other threads.]\n\n${burst.instructions}\n\nThis part: ${child.item}`;
++  return `[Part ${child.seq + 1} of ${total} of a swarm you run for this request: ${oneLine(burst.task)}. It is your own words, not the person's. Work on this part only and end with a clear result, since it will be merged with the others. Do not ask questions: if something is unclear, make a sensible choice and say so. Do not open other threads.]\n\n${burst.instructions}\n\nThis part: ${child.item}`;
+ }
+ 
+ export function mergePrompt(burst: Pick<BurstRecord, "task">, done: readonly BurstChild[], failed: readonly BurstChild[], cancelled: number): string {
+@@ -83,7 +83,7 @@ export function mergePrompt(burst: Pick<BurstRecord, "task">, done: readonly Bur
+   const parts = done.map((child) => `## ${child.title}\n${clip(child.result ?? "", each)}`);
+   const failures = failed.map((child) => `- ${child.title}: ${child.error ?? "it did not finish"}`);
+   const left = cancelled > 0 ? ` ${cancelled} more were cancelled.` : "";
+-  return `[The burst you ran for this request has finished: ${oneLine(burst.task)}. ${done.length} parts are done and ${failed.length} failed.${left} Write one merged result for the person here, in your own words, from the parts below: do not repeat the work or open threads. Then name every part that failed, and say why. Keep it as short as the result allows.]\n\n${parts.join("\n\n")}${failures.length ? `\n\nParts that failed:\n${failures.join("\n")}` : ""}`;
++  return `[The swarm you ran for this request has finished: ${oneLine(burst.task)}. ${done.length} parts are done and ${failed.length} failed.${left} Write one merged result for the person here, in your own words, from the parts below: do not repeat the work or open threads. Then name every part that failed, and say why. Keep it as short as the result allows.]\n\n${parts.join("\n\n")}${failures.length ? `\n\nParts that failed:\n${failures.join("\n")}` : ""}`;
+ }
+ 
+ type Slot = { burst: BurstRecord; child: BurstChild };
+@@ -264,8 +264,8 @@ export function createBurstManager(deps: BurstManagerDeps) {
+     propose(input: BurstProposal): BurstCardData | BurstRefusal {
+       const task = clip(oneLine(input.task), 500);
+       const items = input.items.map((item) => clip(item.trim(), ITEM_MAX)).filter(Boolean);
+-      if (!task) return { refused: "A burst needs a task." };
+-      if (items.length < 2) return { refused: "A burst needs at least two items. One item runs fine in this chat." };
++      if (!task) return { refused: "A swarm needs a task." };
++      if (items.length < 2) return { refused: "A swarm needs at least two items. One item runs fine in this chat." };
+       const kept = allowed(items);
+       const burst = store.create({ id: randomUUID(), botId: input.botId, threadId: input.threadId, task, instructions: input.instructions.trim().slice(0, INSTRUCTIONS_MAX),
+         model: input.model, modelName: input.modelName, requested: items.length, createdAt: now(), items: kept });
+@@ -274,10 +274,10 @@ export function createBurstManager(deps: BurstManagerDeps) {
+     /** Saves a change to a preview. Only a preview changes. */
+     edit(id: string, plan: { instructions?: string; items?: readonly string[] }): BurstCardData | BurstRefusal {
+       const burst = store.get(id);
+-      if (!burst) return { refused: "That burst is gone." };
+-      if (burst.phase !== "preview") return { refused: "This burst already ran." };
++      if (!burst) return { refused: "That swarm is gone." };
++      if (burst.phase !== "preview") return { refused: "This swarm already ran." };
+       const items = plan.items?.map((item) => clip(item.trim(), ITEM_MAX)).filter(Boolean);
+-      if (items && items.length < 2) return { refused: "A burst needs at least two items." };
++      if (items && items.length < 2) return { refused: "A swarm needs at least two items." };
+       const instructions = plan.instructions?.trim().slice(0, INSTRUCTIONS_MAX);
+       const next = store.replacePlan(id, { ...(instructions !== undefined ? { instructions } : {}), ...(items ? { items: allowed(items), requested: items.length } : {}) }) ?? burst;
+       return card(draw(next));
+@@ -285,8 +285,8 @@ export function createBurstManager(deps: BurstManagerDeps) {
+     /** Only a person's press reaches this. The plan is read again here, not taken from the preview. */
+     run(id: string): BurstCardData | BurstRefusal {
+       let burst = store.get(id);
+-      if (!burst) return { refused: "That burst is gone." };
+-      if (burst.phase !== "preview") return { refused: "This burst has already started." };
++      if (!burst) return { refused: "That swarm is gone." };
++      if (burst.phase !== "preview") return { refused: "This swarm has already started." };
+       const limit = deps.limits().maxTasks;
+       if (burst.counts.queued > limit) burst = store.replacePlan(id, { items: store.childrenIn(id, "queued").slice(0, limit).map((child) => child.item) }) ?? burst;
+       const running = store.update(id, { phase: "running" }) ?? burst;
+@@ -299,7 +299,7 @@ export function createBurstManager(deps: BurstManagerDeps) {
+     /** Cancel on the preview, or Cancel all once running. */
+     cancel(id: string): BurstCardData | BurstRefusal {
+       const burst = store.get(id);
+-      if (!burst) return { refused: "That burst is gone." };
++      if (!burst) return { refused: "That swarm is gone." };
+       if (burst.phase === "done" || burst.phase === "cancelled") return card(burst);
+       store.cancelQueued(id);
+       const stopping = store.childrenIn(id, "running");
+@@ -311,7 +311,7 @@ export function createBurstManager(deps: BurstManagerDeps) {
+     /** Failed parts run again, and the result is merged again. */
+     retryFailed(id: string): BurstCardData | BurstRefusal {
+       const burst = store.get(id);
+-      if (!burst) return { refused: "That burst is gone." };
++      if (!burst) return { refused: "That swarm is gone." };
+       if (burst.phase !== "running" && burst.phase !== "done") return { refused: "Nothing to retry right now." };
+       if (store.requeueFailed(id).length === 0) return { refused: "Nothing failed." };
+       const running = store.update(id, { phase: "running" }) ?? burst;
+diff --git a/server/commands-while-working.e2e.test.ts b/server/commands-while-working.e2e.test.ts
+new file mode 100644
+index 0000000..356fb91
+--- /dev/null
++++ b/server/commands-while-working.e2e.test.ts
+@@ -0,0 +1,97 @@
++// A command sent while the bot works runs as that command once the turn ends. Each case holds the first turn open on a
++// gate file, so the send always lands inside a running turn that takes steering.
++import { existsSync, readFileSync, writeFileSync } from "node:fs";
++import { join } from "node:path";
++import { afterAll, beforeAll, expect, it } from "vitest";
++
++import { launchVerificationServer, runControlOmb, type VerificationServer } from "../scripts/control-omb.ts";
++import { request } from "../scripts/mcp-server.ts";
++import { hostTimeout } from "./testing/host-timeout.ts";
++
++let session: VerificationServer;
++beforeAll(async () => { session = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, { scripted: true }); }, hostTimeout(60_000));
++afterAll(async () => { await session?.close(); });
++
++const cli = (...args: string[]) => runControlOmb(args, { env: { OPENMAUSBOT_URL: session.info.url } }) as Promise<any>;
++const api = (method: string, path: string, body?: unknown) =>
++  request(path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }, session.info.url) as Promise<any>;
++
++async function workingBot(name: string) {
++  const bot = (await cli("new-bot", "--name", name)).bot;
++  const threadId: string = bot.activeTaskId;
++  const ready = join(session.info.dataDir, `${name}.ready`), gate = join(session.info.dataDir, `${name}.gate`);
++  writeFileSync(join(session.info.dataDir, "room-plan.json"), JSON.stringify({ [bot.id]: { script: [
++    { key: "FIRST", match: ["FIRST-JOB"], reply: "First done.", readyFile: ready, gateFile: gate, echoSteered: true },
++    { key: "SWARM", match: ["The person used /swarm for this request: TWO-PARTS"], reply: "Press Run.",
++      steps: [{ tool: "swarm", arguments: { task: "Two parts", instructions: "Do it.", items: ["One", "Two"] } }] },
++    { key: "OTHER", match: [], repeat: true, reply: "Read as ordinary text." },
++  ] } }));
++  const send = (text: string, extra: Record<string, unknown> = {}) => api("POST", `/api/bots/${bot.id}/messages`, { text, threadId, ...extra });
++  const rows = async () => (await api("GET", `/api/threads/${threadId}/messages?limit=100`)).messages as any[];
++  await send("FIRST-JOB");
++  await expect.poll(() => existsSync(ready), { timeout: hostTimeout(20_000) }).toBe(true);
++  const finish = () => writeFileSync(gate, "finish");
++  const swarmCard = () => expect.poll(async () => (await rows()).filter((row) => row.kind === "burst").map((row) => row.burst.task),
++    { timeout: hostTimeout(20_000) }).toEqual(["Two parts"]);
++  /** What the engine was handed for each turn that has ended. */
++  const prompts = () => readFileSync(join(session.info.dataDir, "room-plan.json.evidence.jsonl"), "utf8").trim().split("\n")
++    .map((line) => JSON.parse(line)).filter((turn) => turn.botId === bot.id).map((turn) => ({ prompt: JSON.stringify(turn.prompt), system: String(turn.system) }));
++  return { bot, threadId, send, rows, finish, swarmCard, prompts };
++}
++
++it.each(["swarm", "burst"])("runs /%s after the turn it was sent into, instead of steering it as text", async (command) => {
++  const { send, rows, finish, swarmCard } = await workingBot(`Sent ${command}`);
++  const receipt = await send(`/${command} TWO-PARTS`, { followUp: "steer" });
++  expect(receipt.queued).toBe(true);
++  expect(receipt.steered).toBeUndefined();
++  finish();
++  await swarmCard();
++  const texts = (await rows()).filter((row) => row.kind === "text").map((row) => row.text);
++  expect(texts).toContain("First done.");
++  expect(texts.filter((text) => text === `/${command} TWO-PARTS`)).toHaveLength(1);
++}, hostTimeout(90_000));
++
++it("still steers an ordinary message into the running turn", async () => {
++  const { send, rows, finish } = await workingBot("Ordinary");
++  expect((await send("one more thing", { followUp: "steer" })).steered).toBe(true);
++  finish();
++  await expect.poll(async () => (await rows()).some((row) => row.role === "bot" && row.text === "First done. + steered: one more thing"),
++    { timeout: hostTimeout(20_000) }).toBe(true);
++}, hostTimeout(90_000));
++
++it("keeps a queued command apart from the messages queued around it", async () => {
++  const { send, finish, swarmCard } = await workingBot("Neighbours");
++  await send("hello there", { followUp: "queue" });
++  await send("/swarm TWO-PARTS", { followUp: "queue" });
++  await send("thanks", { followUp: "queue" });
++  finish();
++  await swarmCard();
++}, hostTimeout(90_000));
++
++it("runs a queued command that replies to an earlier message", async () => {
++  const { send, rows, finish, swarmCard, prompts } = await workingBot("Reply");
++  const first = (await rows()).find((row) => row.text === "FIRST-JOB");
++  await send("/swarm TWO-PARTS", { replyToId: first.id, followUp: "queue" });
++  finish();
++  await swarmCard();
++  await expect.poll(() => prompts().length, { timeout: hostTimeout(20_000) }).toBe(2);
++  expect(prompts()[1]!.prompt).toContain("quoted excerpt");
++}, hostTimeout(90_000));
++
++it("coaches a /setup sent while the bot works, once its own turn starts", async () => {
++  const { send, finish, prompts } = await workingBot("Setup");
++  expect((await send("/setup sort my inbox", { followUp: "steer" })).queued).toBe(true);
++  finish();
++  await expect.poll(() => prompts().length, { timeout: hostTimeout(20_000) }).toBe(2);
++  expect(prompts()[1]!.prompt).toContain("Set yourself up for this job: sort my inbox");
++}, hostTimeout(90_000));
++
++it("keeps a queued command queued when it is asked to join the running turn", async () => {
++  const { bot, threadId, send, finish, swarmCard } = await workingBot("Join");
++  const { queueId } = await send("/swarm TWO-PARTS", { followUp: "queue" });
++  const joined = await api("POST", `/api/bots/${bot.id}/queue/${queueId}/steer`, { threadId });
++  expect(joined.queued).toBe(true);
++  expect(joined.steered).toBeUndefined();
++  finish();
++  await swarmCard();
++}, hostTimeout(90_000));
+diff --git a/server/config.test.ts b/server/config.test.ts
+index ee550f5..cb91fc5 100644
+--- a/server/config.test.ts
++++ b/server/config.test.ts
+@@ -13,6 +13,7 @@ import { cacheUntilConfigChanges,
+   changedInstanceIds,
+   customMcpServers,
+   engineLaunches,
++  CONFIG_PATCH_FIELDS,
+   DATA_DIR,
+   ensureDirs,
+   instanceConfigs,
+@@ -897,6 +898,101 @@ describe("saving the newer sections", () => {
+     }
+   });
+ 
++  it("persists the swarm parallelism so a reload reads it back", () => {
++    const path = join(DATA_DIR, "config.json");
++    mkdirSync(DATA_DIR, { recursive: true });
++    writeFileSync(path, JSON.stringify({ language: "en" }));
++    try {
++      saveConfig({ burst: { maxParallel: 5 } });
++      const disk = JSON.parse(readFileSync(path, "utf8"));
++      expect(disk).toEqual({ language: "en", burst: { maxParallel: 5 } });
++      expect(loadConfig().burst).toEqual({ maxParallel: 5 });
++      saveConfig({ burst: { maxParallel: 7 } });
++      expect(loadConfig().burst).toEqual({ maxParallel: 7 });
++      expect(JSON.parse(readFileSync(path, "utf8")).language).toBe("en");
++    } finally {
++      rmSync(path, { force: true });
++    }
++  });
++
++  it("persists every patchable section so a reload reads it back, whatever else the file holds", () => {
++    // One sample per field a config patch may carry, keyed by the patch schema itself: a new section
++    // has no sample here until someone adds one, and a section the save path forgets to write (burst
++    // was one) fails below instead of silently dropping what a person saved.
++    const samples: Record<keyof typeof CONFIG_PATCH_FIELDS, unknown> = {
++      signIn: { admins: ["admin@example.com"] },
++      defaultModelSelection: { instanceId: "codex", model: "fixture-model" },
++      automaticRecovery: { enabled: false },
++      cacheKeepWarm: { enabled: true, windowMinutes: 30 },
++      newBotDefaults: { profile: { name: "Fixture Bot" } },
++      newBots: { effort: "high" },
++      mistral: { key: "mistral-fixture" },
++      cerebras: { key: "cerebras-fixture" },
++      treg: { key: "treg-fixture" },
++      postiz: { key: "postiz-fixture" },
++      groq: { key: "groq-fixture" },
++      greenference: { key: "greenference-fixture" },
++      modelgo: { key: "modelgo-fixture" },
++      meta: { key: "meta-fixture" },
++      deepseek: { key: "deepseek-fixture" },
++      xai: { key: "xai-fixture" },
++      anthropic: { key: "anthropic-fixture" },
++      openai: { key: "openai-fixture" },
++      openrouter: { key: "openrouter-fixture" },
++      budgets: { monthlyUsd: 25 },
++      usageCaps: { server: { dailyUsd: 5 } },
++      billing: { currency: "EUR" },
++      openaiCompat: { key: "compat-fixture" },
++      composio: { apiKey: "composio-fixture" },
++      box: { token: "box-fixture" },
++      vps: { sshAlias: "fixture-vps" },
++      vpsServers: [{ name: "Fixture VPS", sshAlias: "fixture-vps" }],
++      opencodeGo: { apiKey: "opencode-fixture" },
++      tts: { key: "tts-fixture" },
++      decider: { key: "decider-fixture" },
++      live: { key: "live-fixture" },
++      imageGen: { key: "image-fixture" },
++      everyBotRules: "Be kind.",
++      profile: { name: "Fixture Person" },
++      language: "fr",
++      computerName: "fixture-box",
++      rooms: { turnTimeoutMinutes: 7 },
++      mcp: { callTimeoutMinutes: 12 },
++      context: { compactAt: 123456 },
++      memory: { tidyHour: 3 },
++      threads: { maxConcurrentPerBot: 3 },
++      burst: { maxParallel: 5 },
++      decisions: { retentionDays: 90 },
++      loopGuard: { enabled: true },
++      safetyFloor: { enabled: true },
++      localVm: { maxInstances: 2 },
++      features: { showToolCalls: true },
++      onboarding: { version: 3 },
++      browserEngine: { attachCdpUrl: "http://127.0.0.1:9222" },
++      browserProfiles: [{ id: "fixture", name: "Fixture" }],
++    };
++    const path = join(DATA_DIR, "config.json");
++    mkdirSync(DATA_DIR, { recursive: true });
++    // Env wins over the file for credentials and a few settings, so clear the ambient ones while
++    // checking what the file alone reloads to, and put them back after.
++    const ambient = Object.entries(process.env).filter(([name]) =>
++      name.startsWith("OMB_") || name.startsWith("OPENAI_COMPAT_") || name.endsWith("_API_KEY") || name === "BOX_TOKEN");
++    for (const [name] of ambient) delete process.env[name];
++    try {
++      for (const key of Object.keys(CONFIG_PATCH_FIELDS) as Array<keyof typeof CONFIG_PATCH_FIELDS>) {
++        expect(samples[key], key).toBeDefined();
++        const seed = key === "language" ? { computerName: "seed-box" } : { language: "en" };
++        writeFileSync(path, JSON.stringify(seed));
++        saveConfig({ [key]: samples[key] } as Parameters<typeof saveConfig>[0]);
++        expect(JSON.parse(readFileSync(path, "utf8")), key).toMatchObject({ ...seed, [key]: samples[key] });
++        expect(loadConfig(), key).toMatchObject({ ...seed, [key]: samples[key] });
++      }
++    } finally {
++      for (const [name, value] of ambient) process.env[name] = value;
++      rmSync(path, { force: true });
++    }
++  });
++
+   it("clears a thread event-log knob with null while other keys survive", () => {
+     const path = join(DATA_DIR, "config.json");
+     mkdirSync(DATA_DIR, { recursive: true });
+diff --git a/server/config.ts b/server/config.ts
+index 1ab9e5d..4b6e624 100644
+--- a/server/config.ts
++++ b/server/config.ts
+@@ -386,7 +386,7 @@ const appConfigSchema = z.object({
+     /** Local hour (0-23) after which the nightly tidy-up runs. */
+     tidyHour: z.number().int().min(0).max(23).optional(),
+   }).strict().optional(),
+-  threads: threadsConfigSchema.optional(), /** Burst mode on an open-source install; a Cloud's plan sets it instead. `maxParallel`: burst threads running at once (default 10). */ burst: z.object({ maxParallel: z.number().int().min(1).max(100).optional() }).strict().optional(),
++  threads: threadsConfigSchema.optional(), /** Swarm mode (its key keeps the earlier name, burst) on an open-source install; a Cloud's plan sets it instead. `maxParallel`: swarm threads running at once (default 10). */ burst: z.object({ maxParallel: z.number().int().min(1).max(100).optional() }).strict().optional(),
+   /** Minimum days of decision-log month files kept; OMB_DECISION_RETENTION_DAYS wins. */
+   decisions: z.object({ retentionDays: z.number().int().min(1).max(3650).optional() }).strict().optional(),
+   loopGuard: loopGuardConfigSchema.optional(),
+@@ -890,7 +890,7 @@ export function saveConfig(
+   const keepImageModels = keepKeysOutOfImageModels(disk, checkedPatch.imageGen);
+   const storedProfiles = storedBrowserProfilesSchema.safeParse(disk.browserProfiles);
+   if (storedProfiles.success) disk.browserProfiles = storedProfiles.data;
+-  for (const key of ["xai", "anthropic", "mistral", "cerebras", "treg", "postiz", "groq", "greenference", "modelgo", "meta", "deepseek", "openai", "openrouter", "openaiCompat", "composio", "box", "opencodeGo", "tts", "decider", "imageGen", "live", "profile", "rooms", "mcp", "threads", "context", "memory", "localVm", "features", "budgets", "billing", "decisions", "loopGuard", "onboarding", "browserEngine", "newBots", "safetyFloor"] as const) {
++  for (const key of ["xai", "anthropic", "mistral", "cerebras", "treg", "postiz", "groq", "greenference", "modelgo", "meta", "deepseek", "openai", "openrouter", "openaiCompat", "composio", "box", "opencodeGo", "tts", "decider", "imageGen", "live", "profile", "rooms", "mcp", "threads", "burst", "context", "memory", "localVm", "features", "budgets", "billing", "decisions", "loopGuard", "onboarding", "browserEngine", "newBots", "safetyFloor"] as const) {
+     const section = checkedPatch[key];
+     if (!section) continue;
+     const current = jsonObjectSchema.safeParse(disk[key]);
+diff --git a/server/drivers/agents-aliases.test.ts b/server/drivers/agents-aliases.test.ts
+index 37a979d..f3d4a75 100644
+--- a/server/drivers/agents-aliases.test.ts
++++ b/server/drivers/agents-aliases.test.ts
+@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
+ 
+ import { isOutboundTool } from "../../shared/outbound.ts";
+ import { WIDGET_SAMPLES } from "../../shared/widget-samples.ts";
+-import { AGENTS_ACTION_TOOLS, AGENTS_TOOL_ALIASES, agentsCallIdentities, agentsCallMember, resolveAgentsCall } from "../../shared/agents-tool-names.ts";
++import { AGENTS_ACTION_TOOLS, AGENTS_TOOL_ALIASES, agentsCallIdentities, agentsCallMember, RENAMED_AGENTS_TOOLS, resolveAgentsCall } from "../../shared/agents-tool-names.ts";
+ import { allowsTool } from "../../shared/tool-scope.ts";
+ import { isReadOnlyAgentTool } from "../agent-tool-policy.ts";
+ import { callTool, type ToolCallContext } from "./agents-call.ts";
+@@ -46,9 +46,9 @@ async function run(name: string, args: Json) {
+ }
+ 
+ describe("the agents tools' aliases", () => {
+-  it("cover every member of every action tool that is not listed under its own name, and nothing else", () => {
++  it("cover every member of every action tool that is not listed under its own name, and every earlier tool name, and nothing else", () => {
+     const members = [...new Set(Object.values(AGENTS_ACTION_TOOLS).flatMap((tool) => tool.members))].filter((member) => !LISTED.has(member));
+-    expect(Object.keys(AGENTS_TOOL_ALIASES).sort()).toEqual(members.sort());
++    expect(Object.keys(AGENTS_TOOL_ALIASES).sort()).toEqual([...members, ...Object.keys(RENAMED_AGENTS_TOOLS)].sort());
+     expect(Object.keys(CALLS).sort()).toEqual(members.sort());
+     for (const [alias, { tools }] of Object.entries(AGENTS_TOOL_ALIASES)) {
+       expect(LISTED.has(alias), alias).toBe(false);
+@@ -84,6 +84,19 @@ describe("the agents tools' aliases", () => {
+     expect((await run("manage_trigger", { ...deleted, changes: { name: "A" } })).result).toEqual({ text: "delete_trigger takes only trigger_id and for_bot_id.", isError: true });
+   });
+ 
++  it("answer burst, the swarm tool's earlier name, as swarm, and a selection naming either governs both", async () => {
++    const args = { task: "Research", instructions: "Find when each was founded.", items: ["Acme", "Globex"] };
++    expect(LISTED.has("swarm")).toBe(true);
++    expect(resolveAgentsCall("burst", args)).toEqual({ name: "swarm", arguments: args });
++    expect(await run("burst", args)).toEqual(await run("swarm", args));
++    for (const selector of ["mcp:agents:burst", "mcp:agents:swarm"]) {
++      for (const name of ["burst", "swarm"]) {
++        expect(allowsTool({ deny: [selector] }, { kind: "mcp", server: "agents", name }, args), `${selector} ${name}`).toBe(false);
++        expect(allowsTool({ allow: [selector] }, { kind: "mcp", server: "agents", name }), `${selector} ${name}`).toBe(true);
++      }
++    }
++  });
++
+   it("run only where the action tool is listed, as the proxy's unknown-tool check sees them", async () => {
+     const call = (env: Record<string, string>, name: string) => agentsMcp({ ...EVERYTHING, OMB_HARNESS_URL: "http://127.0.0.1:9", ...env })(
+       { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: CALLS[name] } } as Json,
+diff --git a/server/drivers/agents-burst-tool.ts b/server/drivers/agents-burst-tool.ts
+index 8191909..fc61620 100644
+--- a/server/drivers/agents-burst-tool.ts
++++ b/server/drivers/agents-burst-tool.ts
+@@ -4,9 +4,9 @@ export async function callBurstTool(args: Record<string, unknown>, api: BurstApi
+   const task = String(args.task ?? "").trim();
+   const instructions = String(args.instructions ?? "").trim();
+   const items = Array.isArray(args.items) ? args.items.map((item) => String(item ?? "").trim()).filter(Boolean) : [];
+-  if (!task || !instructions || items.length === 0) return { text: "burst needs task, instructions and items, one item per part.", isError: true };
++  if (!task || !instructions || items.length === 0) return { text: "swarm needs task, instructions and items, one item per part.", isError: true };
+   const r = await api("/api/internal/bursts", { method: "POST", body: JSON.stringify({ task, instructions, items }) });
+-  if (r.error) return { text: `Couldn't propose that burst: ${String(r.error)}`, isError: true };
++  if (r.error) return { text: `Couldn't propose that swarm: ${String(r.error)}`, isError: true };
+   const cut = Number(r.requested) > Number(r.total) ? ` The plan runs ${String(r.total)} of the ${String(r.requested)} you listed.` : "";
+-  return { text: `Burst proposed: ${String(r.total)} parts, ${String(r.parallel)} at once, on ${String(r.modelName)}.${cut} A card with Run, Edit and Cancel is in the chat. Nothing runs until the person presses Run: say so in one short line and end your turn; do not do the work here.` };
++  return { text: `Swarm proposed: ${String(r.total)} parts, ${String(r.parallel)} at once, on ${String(r.modelName)}.${cut} A card with Run, Edit and Cancel is in the chat. Nothing runs until the person presses Run: say so in one short line and end your turn; do not do the work here.` };
+ }
+diff --git a/server/drivers/agents-call.ts b/server/drivers/agents-call.ts
+index 8795b95..00ac7ca 100644
+--- a/server/drivers/agents-call.ts
++++ b/server/drivers/agents-call.ts
+@@ -544,7 +544,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
+       text: `${opened}${timing}${approval} Its result will be delivered to this conversation automatically (assignment id: ${assignmentId || "unknown"}). Acknowledge it, mention it to the person as #${threadTitle}, and finish your turn; do not check or wait for it in this turn.`,
+     };
+   }
+-  if (name === "burst") return callBurstTool(args, api);
++  if (name === "swarm") return callBurstTool(args, api);
+   if (name === "list_models") {
+     const search = typeof args.search === "string" ? args.search.trim() : "";
+     const r = await api(`/api/internal/models${search ? `?search=${encodeURIComponent(search)}` : ""}`);
+diff --git a/server/drivers/agents-catalog-goldens/antigravity-cli.tools-list.json b/server/drivers/agents-catalog-goldens/antigravity-cli.tools-list.json
+index f348fa3..828df6c 100644
+--- a/server/drivers/agents-catalog-goldens/antigravity-cli.tools-list.json
++++ b/server/drivers/agents-catalog-goldens/antigravity-cli.tools-list.json
+@@ -335,7 +335,7 @@
+       }
+     },
+     {
+-      "name": "burst",
++      "name": "swarm",
+       "inputSchema": {
+         "type": "object",
+         "additionalProperties": false,
+diff --git a/server/drivers/agents-catalog-goldens/bridged.profiles.json b/server/drivers/agents-catalog-goldens/bridged.profiles.json
+index f7d6438..b60b298 100644
+--- a/server/drivers/agents-catalog-goldens/bridged.profiles.json
++++ b/server/drivers/agents-catalog-goldens/bridged.profiles.json
+@@ -1,7 +1,7 @@
+ {
+   "default": {
+     "bytes": 18281,
+-    "sha256": "5e741f8e7c43d364a2fdcfb74db95a07e132e289fb4c4355f52d37ba9141fc60",
++    "sha256": "5801c4d742ea5a248d8fea3d9841a9887e75d329453a280fa245c7a74da1dad9",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -25,7 +25,7 @@
+   },
+   "voice": {
+     "bytes": 19062,
+-    "sha256": "231447fd9e8c183cab6ccc5ec23c054fd49cf6af06417e0db90769ed40620e09",
++    "sha256": "721062b0b9623afdb43704760581601efd2e0f526437449ca6d4a99810b68bd5",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -50,7 +50,7 @@
+   },
+   "shared": {
+     "bytes": 18321,
+-    "sha256": "dea50cfeca9af60dcdd7f725a2d2600ac81506fe659df6cddc96f84892ab33d5",
++    "sha256": "b5c7230c680e481522d3d626f8daf4619265f510668a3a41966606b2370b669e",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -74,7 +74,7 @@
+   },
+   "shared+voice": {
+     "bytes": 19102,
+-    "sha256": "4b9b3cb684a2c437e713067c2668385538e323721e54197a8bb9b11cc7615f7b",
++    "sha256": "88c2a110f7e6e5b8eb6a341f4790501830cb78d016397d364b7175ec8349b33c",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -99,7 +99,7 @@
+   },
+   "skills": {
+     "bytes": 18308,
+-    "sha256": "f058340ca1527a92181ccca875f56dc5e3abdc513f080683e2b616ab9db9e2b6",
++    "sha256": "4b61ffc4cf192abccf17456bc42f7a41a694c507a5f20411121f16bcc2b88614",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -123,7 +123,7 @@
+   },
+   "skills+voice": {
+     "bytes": 19089,
+-    "sha256": "06fb5686a3238d963b2e60c81f92f68a9499d6a200160bacdc6134b9337f69d9",
++    "sha256": "967ffd68110fcd97de09d4a9f88c6c2888969d168a0c655e36be3a80a4d7f647",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -148,7 +148,7 @@
+   },
+   "skills+shared": {
+     "bytes": 18348,
+-    "sha256": "aafbf025c2cc3fe5fdf46132ba892c630d8a01f31fd4ddfad54cd67cf75e3ce4",
++    "sha256": "a8557e2cc4aeb5e3b8e96c418a2254b141d0c35cf8089df8f74f3968158d5265",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -172,7 +172,7 @@
+   },
+   "skills+shared+voice": {
+     "bytes": 19129,
+-    "sha256": "94d38a70b96bd7ecf2542620efb4829672322c2c910423211754e7848f82e1ce",
++    "sha256": "80e0cd668bd86414ff5497cafe799399f198239ba682d92d57299ed594fcd490",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -197,7 +197,7 @@
+   },
+   "non-chief": {
+     "bytes": 18164,
+-    "sha256": "68599ac925b9cd8be361979c04585ded4b593af4a6e9421a86ff774bee2a0d53",
++    "sha256": "8fd65993374c54f1e331f90e1f9b0a848fa6fbb66ed6bba558bc8c21da4dab35",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -221,7 +221,7 @@
+   },
+   "voice+non-chief": {
+     "bytes": 18945,
+-    "sha256": "a39db0808f32be84e34d24f3690fbf98ccddee55beeb00597832873974c1e021",
++    "sha256": "dcacc42bc0ab98077ed2300745ea3ee1c4b0f17c1da38ce84d068720cac553b0",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -246,7 +246,7 @@
+   },
+   "shared+non-chief": {
+     "bytes": 18204,
+-    "sha256": "9b024520d0386e560497efd648333b3f709e312283e0532fec6286281a5214df",
++    "sha256": "12695b0fae8bb328e7a4b718436e0f4ac4ea65face79e719af28878915eb583a",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -270,7 +270,7 @@
+   },
+   "shared+voice+non-chief": {
+     "bytes": 18985,
+-    "sha256": "609912c0fe726a1d6d48310fbb7ac0adc720a15db00bcb96d0ad0657d3119288",
++    "sha256": "a01e1297bb4303d06b93377c776797269e0f7b1839d9e2c013b967b75b3df44b",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -295,7 +295,7 @@
+   },
+   "skills+non-chief": {
+     "bytes": 18191,
+-    "sha256": "8487fd9cc785eef7b9422bb9bb6b861467e5dbada5eb40d2d94622623db685db",
++    "sha256": "1a18cf3a7e6a9cc7050861fdc216332a5fdc435cfb15abe2a2c9b80aa082081d",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -319,7 +319,7 @@
+   },
+   "skills+voice+non-chief": {
+     "bytes": 18972,
+-    "sha256": "f907946c2bd7f0f3aaa6670155c0472e0f5458781c2b2f7d6d4d5135492c1d43",
++    "sha256": "008519554ee3e18d7c9ddb54777aff2b0efd360a80fd0734c9e7deb8e90c49cf",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -344,7 +344,7 @@
+   },
+   "skills+shared+non-chief": {
+     "bytes": 18231,
+-    "sha256": "5f15770a16aa4113fb10fcf65c9dfe6833452136e702d7ee9b2ce69b61c1fe58",
++    "sha256": "923e4f634b17e7f3c06cfd97ab6b0c5663a40e5f899647cb1871992b4792c02a",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -368,7 +368,7 @@
+   },
+   "skills+shared+voice+non-chief": {
+     "bytes": 19012,
+-    "sha256": "d4c524a9301069a7b3b9eb9ede762d192754e980c24c5791595cfb327b5188ec",
++    "sha256": "b073f5545e28af47e16af26bf1805b143d0e69907d0cfeefd8bdbb34c7e83a49",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -393,7 +393,7 @@
+   },
+   "skills+shared+voice+cloud-home": {
+     "bytes": 19145,
+-    "sha256": "3a979e271cf4d3b55b16abdf3092e5b915adcc7eecce234d63e84a854e703a82",
++    "sha256": "edddf6e21e923597b0b2bc4cfb3118034bc9f0972c7f918e3df39acd288f56cb",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -418,7 +418,7 @@
+   },
+   "skills+shared+voice+non-chief+cloud-home": {
+     "bytes": 19028,
+-    "sha256": "5c059108ea9e7fb3935fc2dc94fa0db5401ae75e20062615973934d476546fd9",
++    "sha256": "0853e6a887fb0d827e41d4a4d7ab93169188b05a7dd2152a95a432f592db71be",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -443,7 +443,7 @@
+   },
+   "skills+shared+voice+x": {
+     "bytes": 19190,
+-    "sha256": "4fb77d3ddbd0cbc91770be2cfd68a74eee4ed070d6d99aa6faaea37e8340efef",
++    "sha256": "a73d662b0e251a82f82d7423a3bc0467173de9f7eedb5e5fc75da70fc2eb4320",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -468,7 +468,7 @@
+   },
+   "skills+shared+voice+x+team": {
+     "bytes": 19190,
+-    "sha256": "4fb77d3ddbd0cbc91770be2cfd68a74eee4ed070d6d99aa6faaea37e8340efef",
++    "sha256": "a73d662b0e251a82f82d7423a3bc0467173de9f7eedb5e5fc75da70fc2eb4320",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -493,7 +493,7 @@
+   },
+   "skills+shared+voice+x+team+images": {
+     "bytes": 19218,
+-    "sha256": "63f0e12d6a3c4411bf9cf759538db05d62680d7784df64d4168879ffe89f0c50",
++    "sha256": "c4a3b1dc03c56522212b959da94a95f0ffd4d73cd83579ff5a47bbfae9278d52",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -518,7 +518,7 @@
+   },
+   "default+legacy-switches": {
+     "bytes": 18281,
+-    "sha256": "5e741f8e7c43d364a2fdcfb74db95a07e132e289fb4c4355f52d37ba9141fc60",
++    "sha256": "5801c4d742ea5a248d8fea3d9841a9887e75d329453a280fa245c7a74da1dad9",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -542,7 +542,7 @@
+   },
+   "default+mausbot": {
+     "bytes": 18333,
+-    "sha256": "74afb4711492b354c5befc25f1935ee169d12018268bf6c813961baabfe0d0c1",
++    "sha256": "2a0f995e12c6fa3b30482d0a57c20542b3ceb879410a644b385f0393f85852f2",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -566,7 +566,7 @@
+   },
+   "skills+shared+voice+mausbot": {
+     "bytes": 19181,
+-    "sha256": "da497c7a652da897bf2ed49a556cf8b51a2dc897dc91ce1418178747f7462324",
++    "sha256": "30e7b367a3fc246ca868c5934a4f6acc6076446f9d5bc2a0a7912fbfd8c5ff53",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -591,7 +591,7 @@
+   },
+   "default+no-computer-pick": {
+     "bytes": 17069,
+-    "sha256": "fa2753ff477ad1f16346377be2bf4c7af37c893aef048814e541177768622d54",
++    "sha256": "b83e4e9c48b6eb089385685f3b0c35efa4ee3f7c07b5e481632624dd5cfa5322",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -660,7 +660,7 @@
+   },
+   "default+images": {
+     "bytes": 18309,
+-    "sha256": "91f326eced21b776dad9c515d55efc294a7c609ccbf0d5fa355aa3bec4840902",
++    "sha256": "9f4faa9e585514ce9643952f685b7aa0b7f8642f816811bda266a4d3e11b3304",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -684,7 +684,7 @@
+   },
+   "skills+shared+voice+x+team+images+hosting": {
+     "bytes": 20420,
+-    "sha256": "7148d194895cc61f2285a7a624e7e5139675332df8b2e1754aac31e72500a6c8",
++    "sha256": "6c9b114af710296b1e02fb7314231f1f85d7ce5f9625d7e0558eabb34d517592",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -710,7 +710,7 @@
+   },
+   "default+hosting": {
+     "bytes": 19483,
+-    "sha256": "c52784e659ac13c986880440967db1266a584fc2c93921410c17d5de446f515d",
++    "sha256": "9e848070dbca80c54fd5d556d19c97ceaacfa09243961fff54c4770ecbef76ac",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -735,7 +735,7 @@
+   },
+   "skills+shared+voice+x+team+board": {
+     "bytes": 19227,
+-    "sha256": "99deeeb83f491cd534ae3c39d0f40e5a60bc9c7e654436733a9bd2362558291b",
++    "sha256": "b54cfe652facfccddd09595bfce8dc67d5e48f03c5cda253ceb4bc865c2745e2",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -783,7 +783,7 @@
+   },
+   "default+tools-off": {
+     "bytes": 16624,
+-    "sha256": "96666d110e788cd9595f4b07e5b552516575cddc330f9274552421ba6b7b5915",
++    "sha256": "d7019ad505c3d03481fd7c843c3637bd9d7dc7cf6fd290ea4adeaa28886174c5",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+diff --git a/server/drivers/agents-catalog-goldens/bridged.tools-list.json b/server/drivers/agents-catalog-goldens/bridged.tools-list.json
+index 51769d3..aa6ab34 100644
+--- a/server/drivers/agents-catalog-goldens/bridged.tools-list.json
++++ b/server/drivers/agents-catalog-goldens/bridged.tools-list.json
+@@ -571,7 +571,7 @@
+     },
+     {
+       "name": "find_tool",
+-      "description": "Find an OpenMausBot tool that is not in your tool list. Say what you want to do in a few words, or give the tool's name. Each match comes back with its description and exact input schema; run one with use_tool. Tools reached this way: list_shared_computers, shared_computer, assignment_status, usage_limits, list_threads, close_thread, rename_thread, run_workflow, workflow_edit, start_thread, burst, list_models, vm_exec, show_widget, show_html, unpublish_page, create_bot, list_team_setup, list_team_library, propose_team_setup, propose_bot_deletion, manage_room, x_search, research_search, research_endpoint, research_call, decide, extract, what_changed, edit_image, generate_image, report_bug, check_app_hosting, retry_thread, memory_log, session_search, trigger_info, trigger, delete_trigger, wait_until, list_waits, cancel_wait, check_back, propose_profile, propose_model, propose_team_memory, skills_list, skill_manage, mcp_server, app_settings.",
++      "description": "Find an OpenMausBot tool that is not in your tool list. Say what you want to do in a few words, or give the tool's name. Each match comes back with its description and exact input schema; run one with use_tool. Tools reached this way: list_shared_computers, shared_computer, assignment_status, usage_limits, list_threads, close_thread, rename_thread, run_workflow, workflow_edit, start_thread, swarm, list_models, vm_exec, show_widget, show_html, unpublish_page, create_bot, list_team_setup, list_team_library, propose_team_setup, propose_bot_deletion, manage_room, x_search, research_search, research_endpoint, research_call, decide, extract, what_changed, edit_image, generate_image, report_bug, check_app_hosting, retry_thread, memory_log, session_search, trigger_info, trigger, delete_trigger, wait_until, list_waits, cancel_wait, check_back, propose_profile, propose_model, propose_team_memory, skills_list, skill_manage, mcp_server, app_settings.",
+       "inputSchema": {
+         "type": "object",
+         "additionalProperties": false,
+diff --git a/server/drivers/agents-catalog-goldens/full.tools-list.json b/server/drivers/agents-catalog-goldens/full.tools-list.json
+index c51934f..91af731 100644
+--- a/server/drivers/agents-catalog-goldens/full.tools-list.json
++++ b/server/drivers/agents-catalog-goldens/full.tools-list.json
+@@ -508,15 +508,15 @@
+       }
+     },
+     {
+-      "name": "burst",
+-      "description": "Propose running many independent parts of one job in parallel threads of yours, with one merged result back here. Use it when the person says to burst something, or a request is clearly many independent items. Split the job into items yourself unless they gave a list. A card shows the plan; nothing runs until the person presses Run, so end your turn after calling this.",
++      "name": "swarm",
++      "description": "Propose a swarm: many independent parts of one job run in parallel threads of yours, with one merged result back here. Use it when the person asks for a swarm, or a request is clearly many independent items. Split the job into items yourself unless they gave a list. A card shows the plan; nothing runs until the person presses Run, so end your turn after calling this.",
+       "inputSchema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+           "task": {
+             "type": "string",
+-            "description": "What this burst is for, one short line."
++            "description": "What this swarm is for, one short line."
+           },
+           "instructions": {
+             "type": "string",
+diff --git a/server/drivers/agents-catalog-goldens/profiles.json b/server/drivers/agents-catalog-goldens/profiles.json
+index e0c650b..50d3269 100644
+--- a/server/drivers/agents-catalog-goldens/profiles.json
++++ b/server/drivers/agents-catalog-goldens/profiles.json
+@@ -1,7 +1,7 @@
+ {
+   "default": {
+-    "bytes": 61994,
+-    "sha256": "632109724ffc047c471481005284852eed9b93f3795bc0d7ae0ce4cfbf9a1fcf",
++    "bytes": 61992,
++    "sha256": "3770d7de4fd7240bbac77bd942a7289c7cda959d29a7b527e2b6182a9ca95a3d",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -17,7 +17,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
+@@ -61,8 +61,8 @@
+     ]
+   },
+   "voice": {
+-    "bytes": 62775,
+-    "sha256": "26b5d9cff70d6ecd9acf2d44abbe9e36282a2c306d59d1a003114992b3033b34",
++    "bytes": 62773,
++    "sha256": "7b2ada772f8f5dcfcb2ea4740348afd2d2db2baf1bcc58f4a7a732bfa6ab1663",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -78,7 +78,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
+@@ -123,8 +123,8 @@
+     ]
+   },
+   "shared": {
+-    "bytes": 64259,
+-    "sha256": "d6ceadc56f13eaffae3bad690cca8c1e406746ed15ea1349272dc390a211ca47",
++    "bytes": 64257,
++    "sha256": "1b364b06d23208aab4cb11bc38552d085f506f5a344ac76699eeb27dfeb33b6e",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -142,7 +142,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
+@@ -186,8 +186,8 @@
+     ]
+   },
+   "shared+voice": {
+-    "bytes": 65040,
+-    "sha256": "3546f9b39ac141fe8f0023e7db78fc4c41ab1ef5f6075333a77450b744e166ed",
++    "bytes": 65038,
++    "sha256": "96b66ecbb8951c7c76625d9ae28a37907879b919d9fe07f0a18ccd7e434198ec",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -205,7 +205,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
+@@ -250,8 +250,8 @@
+     ]
+   },
+   "skills": {
+-    "bytes": 64417,
+-    "sha256": "cfc947dbd6064137008c2590848a37815566ac0a9d15c1197d20ba655a5c42b0",
++    "bytes": 64415,
++    "sha256": "938bb64db7f20ac4c5914196ae685c9705fbca9ced3fd313b0ec893c38c081b5",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -267,7 +267,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
+@@ -313,8 +313,8 @@
+     ]
+   },
+   "skills+voice": {
+-    "bytes": 65198,
+-    "sha256": "6c5fe48281009d06df460e1451c2c7a36c11c9a11dd556b1a02aafa9d26433a2",
++    "bytes": 65196,
++    "sha256": "b885993d04c7ad5a060d82f848f59368be3215fec0451c040ca97ad2baf2732e",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -330,7 +330,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
+@@ -377,8 +377,8 @@
+     ]
+   },
+   "skills+shared": {
+-    "bytes": 66682,
+-    "sha256": "0446dd9d6d51a9d3a8bcb6e2d85531724a4d771fae25be4e23063ce1273df55b",
++    "bytes": 66680,
++    "sha256": "2daeb63a7b7d803e60c38756714a9fd9967a50522cc0991780768d4f69b87b29",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -396,7 +396,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
+@@ -442,8 +442,8 @@
+     ]
+   },
+   "skills+shared+voice": {
+-    "bytes": 67463,
+-    "sha256": "cd65c7a6648993ab334fb805c1c8936c1aeee62943f75e61c02b898745254f27",
++    "bytes": 67461,
++    "sha256": "b55d0ad54c36cd4a31afcd46c05dd0e48c2d56e64a724fd072fe2d19b70ce680",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -461,7 +461,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
+@@ -508,8 +508,8 @@
+     ]
+   },
+   "non-chief": {
+-    "bytes": 53472,
+-    "sha256": "fb14f8adb8842b66a01ad0f7e0760e9893946d8b470cf7efb352eccf8cbb4779",
++    "bytes": 53470,
++    "sha256": "50c4972bdf1028d1922b471c8598b8862c6924844f3a7afd7c3af0fe5cc46ff9",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -525,7 +525,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
+@@ -562,8 +562,8 @@
+     ]
+   },
+   "voice+non-chief": {
+-    "bytes": 54253,
+-    "sha256": "a775880f4cd17a040a71df8cef34e67ca777b851b9c4cf8d422dcdbbd2bfaed0",
++    "bytes": 54251,
++    "sha256": "a8b1e3c8e76335b3a045449f6ad83fc95e6cf0b4e5a54a360087a71d5cb39de9",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -579,7 +579,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
+@@ -617,8 +617,8 @@
+     ]
+   },
+   "shared+non-chief": {
+-    "bytes": 55737,
+-    "sha256": "7212e5cbeb2d3c7b78b3935c93fe5e60b724a959e427a5b31b26faa8abec0f7b",
++    "bytes": 55735,
++    "sha256": "69347e777a380a04d28566cb88d976c5e54091b82758d9ce09548393e5f69cac",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -636,7 +636,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
+@@ -673,8 +673,8 @@
+     ]
+   },
+   "shared+voice+non-chief": {
+-    "bytes": 56518,
+-    "sha256": "85e71ebb5757fa44a8e375f719ddcd7713366a775d27d23a5be56fd2504a341a",
++    "bytes": 56516,
++    "sha256": "b62bba6ad5133de92b65ad209f59d2a0409f43a732096b304057868fda707a50",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -692,7 +692,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
+@@ -730,8 +730,8 @@
+     ]
+   },
+   "skills+non-chief": {
+-    "bytes": 55895,
+-    "sha256": "36c455d1249cac80befbee8ef197236dc2e6e5a42fc6e1669c7cb973b53820f1",
++    "bytes": 55893,
++    "sha256": "34d9ad72dba378655e10b1395bd23964bd2714c5fff5720f02ad939ce5c80dfb",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -747,7 +747,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
+@@ -786,8 +786,8 @@
+     ]
+   },
+   "skills+voice+non-chief": {
+-    "bytes": 56676,
+-    "sha256": "c36da9482e03380fe22a400543a3441f765cd12ae582f5c4d29f180bd5a2f0fd",
++    "bytes": 56674,
++    "sha256": "86d6b369682d544d4a376f47a83b2fd49dd35b3bbc24bfdbacde56c3ad4fd760",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -803,7 +803,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
+@@ -843,8 +843,8 @@
+     ]
+   },
+   "skills+shared+non-chief": {
+-    "bytes": 58160,
+-    "sha256": "031c5c3a3fd18441b829cf414f3535502e92a3e660b47a05beef54804a7aba97",
++    "bytes": 58158,
++    "sha256": "8bf2425294fbcbb1cda207b0e2f72ba602b3c93943f22d46185fedab7d552b11",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -862,7 +862,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
+@@ -901,8 +901,8 @@
+     ]
+   },
+   "skills+shared+voice+non-chief": {
+-    "bytes": 58941,
+-    "sha256": "a063086babae807ced2a9e72bcb488e1034f6b71192e05489016a2f30a05c742",
++    "bytes": 58939,
++    "sha256": "a5ade82fc9bdbc3b3cce167455c3061e837683d3e46774c4ef39aebafe6167a6",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -920,7 +920,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
+@@ -960,8 +960,8 @@
+     ]
+   },
+   "skills+shared+voice+cloud-home": {
+-    "bytes": 67219,
+-    "sha256": "7096140e5d770434ba91c7ffb70905ed1b249f713f6e5a52b44c38ebf2171141",
++    "bytes": 67217,
++    "sha256": "c2e347a2887b438aa67a017307e01d2e76849cebde0ba2a61f4cd2375d2d682e",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -979,7 +979,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "attach_file",
+       "show_widget",
+@@ -1026,8 +1026,8 @@
+     ]
+   },
+   "skills+shared+voice+non-chief+cloud-home": {
+-    "bytes": 58697,
+-    "sha256": "33b3b9dc99281046a44bf49463b4e1cca696322daa59e4e33e5662278006fb4b",
++    "bytes": 58695,
++    "sha256": "1c6079d498c4b5bd1212b17f627110319db3fc7acf08be826ec1d5180e016fa7",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -1045,7 +1045,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "attach_file",
+       "show_widget",
+@@ -1085,8 +1085,8 @@
+     ]
+   },
+   "skills+shared+voice+x": {
+-    "bytes": 71302,
+-    "sha256": "658253c6f7abb96bc80eab176c5ff6314ad067fc7cbb04fd9b0605480daf07f5",
++    "bytes": 71300,
++    "sha256": "8a60559810e8bee92659ae49284890e9c3f8a6f69629bd15c092b850a84dd6ca",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -1104,7 +1104,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
+@@ -1155,8 +1155,8 @@
+     ]
+   },
+   "skills+shared+voice+x+team": {
+-    "bytes": 71302,
+-    "sha256": "658253c6f7abb96bc80eab176c5ff6314ad067fc7cbb04fd9b0605480daf07f5",
++    "bytes": 71300,
++    "sha256": "8a60559810e8bee92659ae49284890e9c3f8a6f69629bd15c092b850a84dd6ca",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -1174,7 +1174,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
+@@ -1225,8 +1225,8 @@
+     ]
+   },
+   "skills+shared+voice+x+team+images": {
+-    "bytes": 73249,
+-    "sha256": "013dfbb41374f9793209f2acc09e02f813784d486ca57c250247e66f2f65668d",
++    "bytes": 73247,
++    "sha256": "55f56f28e4098c9803d8cc2915281e9e8ea35e31d65dcd2b3a1124b193299cc5",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -1244,7 +1244,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
+@@ -1297,8 +1297,8 @@
+     ]
+   },
+   "default+legacy-switches": {
+-    "bytes": 61994,
+-    "sha256": "632109724ffc047c471481005284852eed9b93f3795bc0d7ae0ce4cfbf9a1fcf",
++    "bytes": 61992,
++    "sha256": "3770d7de4fd7240bbac77bd942a7289c7cda959d29a7b527e2b6182a9ca95a3d",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -1314,7 +1314,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
+@@ -1358,8 +1358,8 @@
+     ]
+   },
+   "default+mausbot": {
+-    "bytes": 62645,
+-    "sha256": "9fc89044107867df73d4bbe27263563cf3cefef7ac337764cd7eabc2168636bf",
++    "bytes": 62643,
++    "sha256": "8371e29003cf642be8cd68d006f691bcfa26eefc660eb459a355844cbeea308b",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -1375,7 +1375,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
+@@ -1421,8 +1421,8 @@
+     ]
+   },
+   "skills+shared+voice+mausbot": {
+-    "bytes": 68114,
+-    "sha256": "e34218cabd7ad2db79aae82201db626a80f9e55f902b0f9e42604e4a15679644",
++    "bytes": 68112,
++    "sha256": "874d593109126a6abc28b913914540357d54f423925edac1b196e92866453d72",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -1440,7 +1440,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
+@@ -1489,8 +1489,8 @@
+     ]
+   },
+   "default+no-computer-pick": {
+-    "bytes": 60782,
+-    "sha256": "93a45d32c7e9c8d2d0a075d788e9fd78bf6b11b96745c10774d5c8a653537693",
++    "bytes": 60780,
++    "sha256": "cc8640b7c07fd945353b5b8dc800b8cfc3b9dda5bcc27f5760cda7a7eef85711",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -1505,7 +1505,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
+@@ -1650,8 +1650,8 @@
+     ]
+   },
+   "default+images": {
+-    "bytes": 63941,
+-    "sha256": "78dfdfc310648f79a953e3744f8af8393397dce629442fdf397192cbbb5f3840",
++    "bytes": 63939,
++    "sha256": "7cc5c7c8a827aaa7fce1e300e6c610c26859a209c3b80961fd009b5e1f7ef1d1",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -1667,7 +1667,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
+@@ -1713,8 +1713,8 @@
+     ]
+   },
+   "skills+shared+voice+x+team+images+hosting": {
+-    "bytes": 75112,
+-    "sha256": "411d1c73418d38c728e019b4c88b6f7aea623b8d20a53c7a2d34c060b35dffa7",
++    "bytes": 75110,
++    "sha256": "7b6810ccd73e5406f8fd7bd59331976cf0f72d82e4dec9ab4900b7eb6479eae8",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -1732,7 +1732,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
+@@ -1787,8 +1787,8 @@
+     ]
+   },
+   "default+hosting": {
+-    "bytes": 63857,
+-    "sha256": "4fea7bcdf838c955bb71604badbf6c48d51cce8657e77d5e9d64228b80fe75bb",
++    "bytes": 63855,
++    "sha256": "34025fb48ee9b4869a2a8065b2d38419e2b9f3fcda6286f5414649594d6bcd18",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -1804,7 +1804,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
+@@ -1850,8 +1850,8 @@
+     ]
+   },
+   "skills+shared+voice+x+team+board": {
+-    "bytes": 73357,
+-    "sha256": "11a5eb90b78c09f390bdc90ee8c44b396a228764118d3fe8fec0450054d51e76",
++    "bytes": 73355,
++    "sha256": "c7b3de57396da10d2a59456907a1bbf0dd53c9ce18bdf47f1c0594dde6d6f6a6",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -1869,7 +1869,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
+@@ -1980,8 +1980,8 @@
+     ]
+   },
+   "default+tools-off": {
+-    "bytes": 57677,
+-    "sha256": "4b732f63aea58fda9f077f9ed4338d1e22928e16faf32060ba876fe59e399bdb",
++    "bytes": 57675,
++    "sha256": "e90066e1ef8285c37876231600f87ed2bb4f971e70c31d9c3f46585de05ebbf8",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -1997,7 +1997,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
+diff --git a/server/drivers/agents-catalog-wire.test.ts b/server/drivers/agents-catalog-wire.test.ts
+index 3ea56aa..6289b7a 100644
+--- a/server/drivers/agents-catalog-wire.test.ts
++++ b/server/drivers/agents-catalog-wire.test.ts
+@@ -370,7 +370,7 @@ describe("agents proxy tools/list golden", () => {
+     const names = (name: string) => toolsOf(wires[name]!).map((tool) => tool.name);
+     expect(names("default+no-computer-pick")).toEqual(names("default").filter((tool) => tool !== "select_computer"));
+     for (const name of ["default", "non-chief"]) {
+-      expect(names(`${name}+room`), name).toEqual(names(name).filter((tool) => !["select_computer", "wait_until", "list_waits", "cancel_wait", "check_back", "burst", "rename_thread"].includes(tool)));
++      expect(names(`${name}+room`), name).toEqual(names(name).filter((tool) => !["select_computer", "wait_until", "list_waits", "cancel_wait", "check_back", "swarm", "rename_thread"].includes(tool)));
+     }
+     for (const [name, profile] of Object.entries(PROFILES)) {
+       expect(names(name).includes("select_computer"), name).toBe(profile.env.OMB_COMPUTER_SELECTION === "1");
+diff --git a/server/drivers/agents-catalog.ts b/server/drivers/agents-catalog.ts
+index 210fed2..291c21d 100644
+--- a/server/drivers/agents-catalog.ts
++++ b/server/drivers/agents-catalog.ts
+@@ -280,13 +280,13 @@ const TOOL_DEFINITIONS = withBatchToolSchemas([
+     },
+   },
+   {
+-    name: "burst",
+-    description: "Propose running many independent parts of one job in parallel threads of yours, with one merged result back here. Use it when the person says to burst something, or a request is clearly many independent items. Split the job into items yourself unless they gave a list. A card shows the plan; nothing runs until the person presses Run, so end your turn after calling this.",
++    name: "swarm",
++    description: "Propose a swarm: many independent parts of one job run in parallel threads of yours, with one merged result back here. Use it when the person asks for a swarm, or a request is clearly many independent items. Split the job into items yourself unless they gave a list. A card shows the plan; nothing runs until the person presses Run, so end your turn after calling this.",
+     inputSchema: {
+       type: "object",
+       additionalProperties: false,
+       properties: {
+-        task: { type: "string", description: "What this burst is for, one short line." },
++        task: { type: "string", description: "What this swarm is for, one short line." },
+         instructions: { type: "string", description: "Complete instructions every part gets; a part does not see this conversation." },
+         items: { type: "array", items: { type: "string" }, minItems: 2, description: "One entry per part: its slice of the job." },
+       },
+@@ -822,7 +822,7 @@ const WATCHER_TOOL_NAMES = new Set(["create_options_card"]);
+ 
+ const LOCAL_VM_TOOL_NAMES = new Set(["vm_exec"]);
+ /** Refused in a room's thread (routes/waits.ts), and list_waits, since a room holds no wait. */
+-const ROOM_REFUSED_TOOL_NAMES = new Set([...WAIT_TOOL_NAMES, ...CHECK_BACK_TOOL_NAMES, "burst", "rename_thread"]);
++const ROOM_REFUSED_TOOL_NAMES = new Set([...WAIT_TOOL_NAMES, ...CHECK_BACK_TOOL_NAMES, "swarm", "rename_thread"]);
+ const CLOUD_HOME_SURFACE = {
+   type: "string", enum: ["auto", "cloud", "browser"],
+   description: "auto = suitable configured computer, cloud = the bot's cloud computer, browser = built-in browser. Omit to list. This server runs in the cloud: the user's own computer and a Local VM are not places here.",
+diff --git a/server/drivers/agents-proxy.test.ts b/server/drivers/agents-proxy.test.ts
+index 0b7792e..d59c451 100644
+--- a/server/drivers/agents-proxy.test.ts
++++ b/server/drivers/agents-proxy.test.ts
+@@ -657,7 +657,7 @@ describe("agents-proxy MCP surface", () => {
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
+@@ -709,7 +709,7 @@ describe("agents-proxy MCP surface", () => {
+     expect(coordinate.inputSchema.properties.reply.description).toContain("one-way notice");
+     expect(coordinate.inputSchema.properties.consult.description).toContain("acting on nothing");
+     expect(Object.keys(coordinate.inputSchema.properties)).toEqual(["group_id", "bot_ids", "message", "reason", "rework", "thread", "title", "in_my_folder", "reply", "consult", "done_when", "answers", "files"]);
+-    expect(coordinate.inputSchema.properties.thread).toEqual({ type: "string", description: expect.stringContaining("new (its own history and run)") });
++    expect(coordinate.inputSchema.properties.thread).toEqual({ type: "string", description: expect.stringContaining("new for a fresh parallel thread") });
+     expect(coordinate.inputSchema.properties.reply.enum).toEqual(["resume", "none"]);
+     expect(coordinate.inputSchema.properties.consult.type).toBe("boolean");
+     const status = tool("assignment_status");
+@@ -1550,7 +1550,7 @@ describe("agents-proxy MCP surface", () => {
+     const list = await rpc("tools/list");
+     const tool = list.result.tools.find((t: { name: string }) => t.name === "session_search");
+     expect(tool.inputSchema.required).toBeUndefined();
+-    expect(Object.keys(tool.inputSchema.properties)).toEqual(["query", "since", "until", "limit", "scope", "thread_id", "message_id"]);
++    expect(Object.keys(tool.inputSchema.properties)).toEqual(["query", "since", "until", "limit", "scope", "thread_id", "message_id", "queries"]);
+     expect(tool.description).toContain("OWN earlier conversations");
+ 
+     const res = await callTool("session_search", { query: "audit broken links", limit: 5 });
+diff --git a/server/drivers/agents-tool-groups.ts b/server/drivers/agents-tool-groups.ts
+index 4fc2bd7..5bdd715 100644
+--- a/server/drivers/agents-tool-groups.ts
++++ b/server/drivers/agents-tool-groups.ts
+@@ -28,7 +28,7 @@ export const OWN_SWITCH_TOOLS: Readonly<Record<"memory" | "research", ReadonlySe
+ export const CORE_TOOLS: ReadonlySet<string> = new Set([
+   "tool_result_read", "list_shared_computers", "shared_computer", "ask_for_computer", "list_room_targets", "coordinate_bots",
+   "assignment_status", "list_bots", "usage_limits", "list_rooms", "select_computer", "reset_cloud_computer", "list_threads",
+-  "close_thread", "rename_thread", "start_thread", "burst", "list_models", "vm_exec", "attach_file", "show_widget", "create_options_card",
++  "close_thread", "rename_thread", "start_thread", "swarm", "list_models", "vm_exec", "attach_file", "show_widget", "create_options_card",
+   "post_to_room", "post_to_thread", "create_bot", "list_team_setup", "list_team_library", "propose_team_setup",
+   "propose_bot_deletion", "manage_room", "request_credential", "request_sign_in", "fill_login", "send_voice_note", "decide",
+   "extract", "what_changed", "message_person", "report_bug", "retry_thread", "session_search", "trigger_info", "trigger", "delete_trigger",
+diff --git a/server/host/burst-host.test.ts b/server/host/burst-host.test.ts
+index 6bcf36a..3f7386f 100644
+--- a/server/host/burst-host.test.ts
++++ b/server/host/burst-host.test.ts
+@@ -39,10 +39,10 @@ describe("burst host", () => {
+     const card = propose(made, Array.from({ length: 20 }, (_, i) => `Item ${i}`)) as BurstCardData;
+     expect(card).toMatchObject({ total: 10, requested: 20, parallel: 2, taskLimit: 10, smallPlan: true });
+     expect([...messages.values()]).toHaveLength(1);
+-    expect(messages.get("m-0")).toMatchObject({ kind: "burst", role: "bot", burst: { total: 10 }, text: "Burst ready: 10 tasks. Press Run on its card to start." });
++    expect(messages.get("m-0")).toMatchObject({ kind: "burst", role: "bot", burst: { total: 10 }, text: "Swarm ready: 10 tasks. Press Run on its card to start." });
+     made.cancel(card.burstId);
+     expect([...messages.values()]).toHaveLength(1);
+-    expect(messages.get("m-0")).toMatchObject({ burst: { phase: "cancelled" }, text: "Burst cancelled." });
++    expect(messages.get("m-0")).toMatchObject({ burst: { phase: "cancelled" }, text: "Swarm cancelled." });
+   });
+ 
+   it("gives an open-source install its own number with no plan check", () => {
+diff --git a/server/host/burst-host.ts b/server/host/burst-host.ts
+index 037268c..a6c85fe 100644
+--- a/server/host/burst-host.ts
++++ b/server/host/burst-host.ts
+@@ -95,7 +95,7 @@ export function createBurstHost(deps: BurstHostDeps): BurstManager & { model(bot
+         onSettled: (result) => { done(outcomeOf(result)); }, onDispatchError: (message) => { done({ ok: false, text: message }); } }).then(() => undefined);
+     },
+     stopChild(burst, child) {
+-      if (child.threadId) deps.stop(burst.botId, child.threadId, "The person cancelled this burst.");
++      if (child.threadId) deps.stop(burst.botId, child.threadId, "The person cancelled this swarm.");
+     },
+     async startMerge(burst, text, done) {
+       if (!store.bot(burst.botId)) throw new Error("The bot is no longer here.");
+@@ -151,8 +151,8 @@ export function burstDefaultModel(input: { own: ModelSelection; catalog(instance
+   return input.usable(selection) ? selection : input.own;
+ }
+ 
+-export const BURST_ROOM_REFUSAL = "A burst runs from a bot's own chat, not a room. Ask the person to start it there.";
+-export const BURST_OUTSIDE_REFUSAL = "This work came in from outside, so it can't open a burst. Finish it here.";
++export const BURST_ROOM_REFUSAL = "A swarm runs from a bot's own chat, not a room. Ask the person to start it there.";
++export const BURST_OUTSIDE_REFUSAL = "This work came in from outside, so it can't open a swarm. Finish it here.";
+ 
+ /** Who may open a burst: a person's own request in the bot's own chat, the same rule as opening a thread on yourself. */
+ export function burstProposalRefusal(input: { owner: { group?: unknown } | null | undefined; outside: boolean; self: string | undefined }): string | null {
+diff --git a/server/index.ts b/server/index.ts
+index 4a8e27e..6a501ec 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -400,7 +400,7 @@ import { skillExport } from "./skill-export.ts";
+ import { pickBotName } from "./names.ts";
+ import { botSkillTemplateSchema, newBotApproval, newBotDefaultsSchema } from "./new-bot-defaults.ts";
+ import { expandLearnTurnText, learnSource } from "./skill-learn.ts";
+-import { connectedAppsForSetup, expandSetupTurnText, setupModeActive, setupSystemPrompt, type SetupConnectedApps } from "./setup-mode.ts"; import { forgetSetupPresser, setupPresser, setupTurnText, takeSetupRequest } from "./setup-request.ts"; import { setupSuggestionsFor } from "./setup-suggestions.ts"; import { createSetupRequestRoutes } from "./routes/setup-request.ts";
++import { connectedAppsForSetup, setupModeActive, setupSystemPrompt, type SetupConnectedApps } from "./setup-mode.ts"; import { forgetSetupPresser, setupPresser, setupTurnText, takeSetupRequest } from "./setup-request.ts"; import { setupSuggestionsFor } from "./setup-suggestions.ts"; import { createSetupRequestRoutes } from "./routes/setup-request.ts";
+ import { isSkillSwitchAction, type SkillRequestCardData } from "../shared/skill-request.ts"; import { createSkillSwitchHost } from "./host/skill-switch-host.ts";
+ import { checkSoulDrift, readSoulDrift, soulFile, writeSoulMirror } from "./bot-folder.ts";
+ import {
+@@ -609,7 +609,7 @@ import { createTrustAnswers } from "./host/trust-answers.ts";
+ import { createInternalThreadRoutes } from "./routes/internal-threads.ts";
+ import { createBrowserEvidenceRoutes } from "./routes/browser-evidence.ts";
+ import { createSignInCardRoutes } from "./routes/sign-in-cards.ts";
+-import { createInternalChiefTeamRoutes } from "./routes/internal-chief-team.ts"; import { createInternalModelRoutes } from "./routes/internal-models.ts"; import { createOwnThreads } from "./host/own-threads.ts"; import { createEngineHints } from "./host/engine-hints.ts"; import { burstDefaultModel, burstProposalRefusal, createBurstHost } from "./host/burst-host.ts"; import { expandBurstTurnText } from "./burst/command.ts"; import { createBurstProposalRoutes, createBurstRoutes } from "./routes/burst.ts"; import { createCheckBacks } from "./host/check-backs.ts"; import { createTeamBoard } from "./board/wiring.ts"; import { writeCheckBackLine } from "./host/check-back-host.ts"; import { checkBackRefusal, createCheckBackRoutes, createCheckBackToolRoutes } from "./routes/check-backs.ts"; import { createHandoffStatus } from "./host/handoff-status.ts";
++import { createInternalChiefTeamRoutes } from "./routes/internal-chief-team.ts"; import { createInternalModelRoutes } from "./routes/internal-models.ts"; import { createOwnThreads } from "./host/own-threads.ts"; import { createEngineHints } from "./host/engine-hints.ts"; import { burstDefaultModel, burstProposalRefusal, createBurstHost } from "./host/burst-host.ts"; import { expandTurnCommand, isTurnCommand } from "./turn-commands.ts"; import { createBurstProposalRoutes, createBurstRoutes } from "./routes/burst.ts"; import { createCheckBacks } from "./host/check-backs.ts"; import { createTeamBoard } from "./board/wiring.ts"; import { writeCheckBackLine } from "./host/check-back-host.ts"; import { checkBackRefusal, createCheckBackRoutes, createCheckBackToolRoutes } from "./routes/check-backs.ts"; import { createHandoffStatus } from "./host/handoff-status.ts";
+ import { createRoomHoldRoutes } from "./routes/room-holds.ts";
+ import { checkedGroupResponder, createGroupRoutes } from "./routes/groups.ts";
+ import { createChannelRoutes } from "./routes/channels.ts";
+@@ -7709,6 +7709,7 @@ async function acceptDirectSend(
+           pendingComputerSelection: Boolean(computerSelectionTurns.get(threadId)?.selected),
+           engineCanSteer: Boolean(instance?.adapter.capabilities.queueing && instance.adapter.steer),
+           followUp,
++          ownTurn: instance?.adapter.capabilities.agentsMcp === true && isTurnCommand(text),
+         });
+         // A chosen wait (queue, or restart's Stop) is never cut short by person-first.
+         const chose = busyAdmission.action === "queue" ? busyAdmission.chose : undefined;
+@@ -8093,6 +8094,14 @@ async function beginTurn(
+         : undefined);
+   const route = routeDirectTurn(bot, task, store.activePath(threadId), resolvedImages, instance, automated, quickFallback.refused(instance.instanceId), mechanicalKind);
+   const { model, effort, variant } = route;
++  // What the turn runs on when this key may not use its small model: the bot's own model, or for a swarm part the model of the chat that asked.
++  const swarmChat = opts?.peerAsk && task.openedBy?.burstId ? task.openedBy.threadId : undefined;
++  const chatModel = swarmChat ? botForThread(bot.id, swarmChat)?.modelSelection : undefined;
++  const retryOn = route.quickModel
++    ? bot.modelSelection
++    : chatModel?.instanceId === instance.instanceId && chatModel.model !== model
++      ? chatModel
++      : undefined;
+   assertModelVariantSupported({ variant, effort }, instance.adapter.capabilities);
+   if (effort && !offeredEffortLevels(instance, model).includes(effort)) {
+     throw Object.assign(
+@@ -8267,9 +8276,8 @@ async function beginTurn(
+       const skillCommandText = supportsWorkspaceFiles(instance.driverKind)
+         ? skillsHost.expandSkillCommand(bot, threadId, providerText, instance, personLine ? activeMessages.filter((line) => skipTranscript.has(line.id)) : [], (personLine && !userMessage.relayed && !startedOutside(threadId)) || ["schedule", "manual", "startup"].includes(opts?.automationSource ?? ""), cloudGuestOpened(threadId) || botApiThread(threadId))
+         : providerText;
+-      const setupText = agentsMounted ? expandBurstTurnText(expandSetupTurnText(skillCommandText)) : skillCommandText;
+       const userTurnText = (opts?.app?.context ?? "") + (opts?.cardContinuation ? "" : routineRunNote(threadId, opts?.automationSource)) + labelledLine(personLine && !opts?.excludeMessageIds ? userMessage : {}, withReactionNotes(promptWithReply(
+-        skillAuthoring ? expandLearnTurnText(setupText) : setupText,
++        agentsMounted ? expandTurnCommand(skillCommandText, personLine ? userMessage.text : undefined, skillAuthoring) : skillCommandText,
+         opts?.replyTo,
+         userNameFor(threadId),
+       ), personLine ? activeMessages : [], skipTranscript, userNameFor(threadId)), lineLabels(threadId));
+@@ -8728,11 +8736,12 @@ async function beginTurn(
+       const liveBot = store.bot(bot.id);
+       const setupMode =
+         agentsMounted &&
+-        setupModeActive({
++        // A line that waited in the queue can have a quote or a label before its command, so its own words count too.
++        [providerText, personLine ? userMessage.text ?? "" : ""].some((line) => setupModeActive({
+           soul: liveBot?.soul ?? bot.soul,
+           description: liveBot?.description ?? bot.description,
+-          text: providerText,
+-        });
++          text: line,
++        }));
+       if (liveBot && instance.adapter.capabilities.dataMcp === true) {
+         const data = dataIntegration(bot.id, { threadId, generation: dispatchClaimId });
+         if (data) integrations.data = data;
+@@ -8894,7 +8903,10 @@ async function beginTurn(
+         ...skillsHost.turnSettings(bot, threadId, instance, managedPolicy.restrictsMcp(), cwd, turnSkillContext),
+         cwd, ...(worksInWorkspace || guestConfined || cloudGuestOpened(threadId) ? {} : { toolResultFolder: messageFileRootsForThread(bot.id, threadId).find((root) => root !== ATTACHMENTS_DIR) }),
+         botSettingsFile: botSettingsFile(bot),
+-      }), (input) => quickFallback.sendTurn(instance, enginePrestart.note(instance.instanceId, input, personLine && !automated), route.quickModel ? { model, own: bot.modelSelection, onFallback: () => store.patchMessage(threadId, userMessage.id, { quickModel: undefined }) } : undefined))), () => companyShutdown || !directTurnClaimExists(bot.id, dispatchClaimId, threadId), async () => {
++      }), (input) => quickFallback.sendTurn(instance, enginePrestart.note(instance.instanceId, input, personLine && !automated), retryOn ? { model, own: retryOn, onFallback: () => {
++        if (route.quickModel) store.patchMessage(threadId, userMessage.id, { quickModel: undefined });
++        else store.switchTaskModel(bot.id, threadId, retryOn, false, false);
++      } } : undefined))), () => companyShutdown || !directTurnClaimExists(bot.id, dispatchClaimId, threadId), async () => {
+         await (runningTurnEngines.get(threadId) ?? instance).adapter.interruptTurn(threadId).catch(() => {});
+       });
+       if (dispatch.cancelled) {
+diff --git a/server/routes/bot-messages.ts b/server/routes/bot-messages.ts
+index 9141365..8aaffeb 100644
+--- a/server/routes/bot-messages.ts
++++ b/server/routes/bot-messages.ts
+@@ -43,6 +43,7 @@ import { parseMentionPicks } from "../../shared/room-mentions.ts";
+ import { parseValidatedThreadId } from "../conversation-kernel.ts";
+ import { pinnedClientThreadGuard } from "./pinned-client-thread.ts";
+ import { refusalBody, refusalText, userError } from "../user-errors.ts";
++import { isTurnCommand } from "../turn-commands.ts";
+ import { PASS, type RouteHandler } from "./table.ts";
+ 
+ type RunningInstance = ReturnType<ProviderRegistry["get"]>;
+@@ -411,6 +412,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler
+         carriesImages: !steerInput || steerInput.images.length > 0,
+         engineCanSteerImages: Boolean(steerInput) && engineSteersImages(instance),
+         engineCanSteer,
++        ownTurn: instance?.adapter.capabilities.agentsMcp === true && held.items.some((item) => !item.peerAsk && isTurnCommand(item.text)),
+       });
+       if (steerAdmission.action === "queue" && steerAdmission.blockedBy) {
+         restoreHeldSteeredQueue(held);
+diff --git a/server/routes/burst.test.ts b/server/routes/burst.test.ts
+index 472cb9c..acf7658 100644
+--- a/server/routes/burst.test.ts
++++ b/server/routes/burst.test.ts
+@@ -47,8 +47,8 @@ describe("burst card routes", () => {
+ 
+   it("sends a refusal back as a conflict", async () => {
+     const { context, sent } = ctx("/api/bursts/b1/run", "POST");
+-    await createBurstRoutes(deps({ run: () => ({ refused: "This burst has already started." }) }))(context);
+-    expect(sent).toEqual({ status: 409, body: { error: "This burst has already started." } });
++    await createBurstRoutes(deps({ run: () => ({ refused: "This swarm has already started." }) }))(context);
++    expect(sent).toEqual({ status: 409, body: { error: "This swarm has already started." } });
+   });
+ 
+   it("validates an edit", async () => {
+@@ -83,7 +83,7 @@ describe("the burst tool's route", () => {
+ 
+   it("refuses a room or a hand-off", async () => {
+     const { context, sent } = ctx("/api/internal/bursts", "POST");
+-    await createBurstProposalRoutes({ ...base, refusal: () => "A burst runs from a bot's own chat, not a room." })(context);
++    await createBurstProposalRoutes({ ...base, refusal: () => "A swarm runs from a bot's own chat, not a room." })(context);
+     expect(sent.status).toBe(403);
+   });
+ 
+diff --git a/server/routes/burst.ts b/server/routes/burst.ts
+index 7a21422..b689710 100644
+--- a/server/routes/burst.ts
++++ b/server/routes/burst.ts
+@@ -31,7 +31,7 @@ export function createBurstRoutes(deps: BurstRoutesDeps): RouteHandler {
+     if (!match) return PASS;
+     const [, id, action] = match;
+     const owner = deps.owner(id!);
+-    if (!owner || !deps.sees(auth, owner.threadId)) return json(res, 404, { error: "That burst is gone." });
++    if (!owner || !deps.sees(auth, owner.threadId)) return json(res, 404, { error: "That swarm is gone." });
+     if (!action) {
+       if (method !== "GET") return json(res, 405, { error: "method not allowed" });
+       return json(res, 200, deps.view(id!));
+@@ -76,7 +76,7 @@ export function createBurstProposalRoutes(deps: BurstProposalDeps): RouteHandler
+     const refused = deps.refusal();
+     if (refused) return json(res, 403, { error: refused });
+     const parsed = proposalSchema.safeParse(await deps.readBody());
+-    if (!parsed.success) return json(res, 400, { error: "A burst needs a task, instructions and a list of items." });
++    if (!parsed.success) return json(res, 400, { error: "A swarm needs a task, instructions and a list of items." });
+     const model = deps.model();
+     const card = deps.propose({ ...parsed.data, model: model.selection, modelName: model.name });
+     return "refused" in card ? json(res, 400, { error: card.refused }) : json(res, 201, card);
+diff --git a/server/steer-queue.ts b/server/steer-queue.ts
+index eb5a1aa..8efaa57 100644
+--- a/server/steer-queue.ts
++++ b/server/steer-queue.ts
+@@ -7,6 +7,7 @@ import { spokenLineFields } from "./live-call-record.ts";
+ import { workOriginSchema, type WorkOrigin } from "./peer-provenance.ts";
+ import type { BotQueuedMessages, ResolvedSender, SteerQueueReason } from "../shared/wire.ts";
+ import type { BotRecord, Message } from "./store.ts";
++import { isTurnCommand } from "./turn-commands.ts";
+ import type { UsageTrigger } from "./usage-ledger.ts";
+ 
+ export interface SteerStore {
+@@ -261,6 +262,8 @@ function coalesceIdentity(item: QueueEntry["items"][number]): string {
+   if (item.peerAsk?.incident) return "incident";
+   if (item.peerAsk) return `peer:${item.peerAsk.botId}:${item.unattended === true ? "unattended" : "attended"}:${JSON.stringify(item.origin ?? null)}`;
+   if (item.unattended === true) return "unattended";
++  // Joined to other lines, a command is no longer one.
++  if (isTurnCommand(item.text)) return `command:${item.messageId}`;
+   const person = item.sender ? `person:${item.sender.id ?? item.sender.name}` : "person:local";
+   return item.via === "call" ? `call:${item.callId ?? ""}|${person}` : person;
+ }
+diff --git a/server/system-prompt.ts b/server/system-prompt.ts
+index 9c1824b..620cfe7 100644
+--- a/server/system-prompt.ts
++++ b/server/system-prompt.ts
+@@ -324,7 +324,7 @@ export function longCommandsPrompt(computer: ComputerPromptKind | null): string
+   return LONG_COMMANDS_TEXT + (computer === "vm-private" || computer === "vm-shared" ? VM_LONG_COMMANDS_TEXT : "");
+ }
+ export const THREADS_PROMPT =
+-  " A thread is one conversation with its own history and run, a row under its bot; several can run at once. start_thread opens one on yourself for separate work; coordinate_bots with thread \"new\" gives a teammate a job in a fresh one; list_threads shows how yours are going. Write a thread's title as #Title so it links. Never use a ticket comment, note or room post as a stand-in for a thread. When the person says to burst something, or a request is clearly many independent items in parallel, use burst: it shows a card, nothing runs until they press Run, and results come back here as one merged reply.";
++  " A thread is one conversation with its own history and run, a row under its bot; several can run at once. start_thread opens one on yourself for separate work; coordinate_bots with thread \"new\" gives a teammate a job in a fresh one; list_threads shows how yours are going. Write a thread's title as #Title so it links. Never use a ticket comment, note or room post as a stand-in for a thread. When the person asks for a swarm, or a request is clearly many independent items in parallel, use swarm: it shows a card, nothing runs until they press Run, and results come back here as one merged reply.";
+ export const WIDGET_PROMPT =
+   " Unless the person asked (here or in your instructions) to check with them first, ask only what you cannot find or sensibly default, one thing at a time. For a pick among a few options (a time, a day, a choice), use show_widget: a Card with a Row of Buttons, one per option, whose onClickAction sends that option in one tap, at most six; the caption may say they can also type. To change something that exists (routine, reminder, booking, setting), show a form prefilled with its current values (each field's defaultValue), captioned as the current setting, with a confirm button that saves the change. Use a multi-field form only for that or when several required details truly cannot be defaulted. A plain yes or no needs no widget: ask in one short sentence; a word or 👍/👎 on your message comes back as their reply. Data and comparisons go in a markdown table, not a widget.";
+ const APPLIED_RESULT_PROMPT =
+diff --git a/server/turn-commands.test.ts b/server/turn-commands.test.ts
+new file mode 100644
+index 0000000..2641d2e
+--- /dev/null
++++ b/server/turn-commands.test.ts
+@@ -0,0 +1,28 @@
++import { describe, expect, it } from "vitest";
++
++import { SAVE_RUN_AS_SKILL_LINE } from "../shared/learn-request.ts";
++import { expandTurnCommand, isTurnCommand } from "./turn-commands.ts";
++
++describe("commands that start a turn of their own", () => {
++  it("knows the app's commands from ordinary words", () => {
++    for (const text of ["/swarm two parts", "/burst two parts", "/setup", " /setup my inbox", "/learn save this workflow", SAVE_RUN_AS_SKILL_LINE]) expect(isTurnCommand(text), text).toBe(true);
++    for (const text of ["swarm this", "please /swarm this", "/swarming", "/standup", "hello"]) expect(isTurnCommand(text), text).toBe(false);
++  });
++
++  it("expands a command at the start, and one behind a queued line's quote or label", () => {
++    expect(expandTurnCommand("/burst X", undefined, false)).toContain("The person used /swarm for this request: X");
++    const quoted = expandTurnCommand("Quoted: /swarm X\nCurrent message:\n/swarm X", "/swarm X", false);
++    expect(quoted).toMatch(/^Quoted: \/swarm X\nCurrent message:\nThe person used \/swarm for this request: X/);
++    expect(expandTurnCommand("[From Ada]\n/setup my inbox", "/setup my inbox", false)).toBe("[From Ada]\nSet yourself up for this job: my inbox");
++  });
++
++  it("leaves text alone when the person's own line is no command", () => {
++    expect(expandTurnCommand("Report:\n/swarm X", undefined, true)).toBe("Report:\n/swarm X");
++    expect(expandTurnCommand("Report:\n/swarm X", "what is this?", true)).toBe("Report:\n/swarm X");
++  });
++
++  it("offers the save-as-skill rewrite only where skills can be saved", () => {
++    expect(expandTurnCommand(SAVE_RUN_AS_SKILL_LINE, SAVE_RUN_AS_SKILL_LINE, false)).toBe(SAVE_RUN_AS_SKILL_LINE);
++    expect(expandTurnCommand(SAVE_RUN_AS_SKILL_LINE, SAVE_RUN_AS_SKILL_LINE, true)).toContain("[/learn]");
++  });
++});
+diff --git a/server/turn-commands.ts b/server/turn-commands.ts
+new file mode 100644
+index 0000000..308df4e
+--- /dev/null
++++ b/server/turn-commands.ts
+@@ -0,0 +1,29 @@
++// The app's own commands rewrite the text of the turn they start (/swarm and /burst, /setup, saving a run as a skill). A
++// running turn read its text long ago, so a command sent meanwhile waits for a turn of its own instead of being steered
++// into this one, where the engine would read it as ordinary words.
++import { expandBurstTurnText, parseBurstCommand } from "./burst/command.ts";
++import { expandSetupTurnText, parseSetupCommand } from "./setup-mode.ts";
++import { expandLearnTurnText, parseLearnCommand, parseSaveRunRequest } from "./skill-learn.ts";
++
++export function isTurnCommand(text: string): boolean {
++  return (
++    parseBurstCommand(text) !== null ||
++    parseSetupCommand(text) !== null ||
++    parseLearnCommand(text) !== null ||
++    parseSaveRunRequest(text) !== null
++  );
++}
++
++/** What the engine reads for a turn that starts with a command. `line`: the person's own words for this turn. A line that
++ * waited in the queue comes with its reply quote or sender label in front, so the command is not at the start of `prompt`. */
++export function expandTurnCommand(prompt: string, line: string | undefined, saveRun: boolean): string {
++  const expand = (text: string) => {
++    const expanded = expandBurstTurnText(expandSetupTurnText(text));
++    return saveRun ? expandLearnTurnText(expanded) : expanded;
++  };
++  const leading = expand(prompt);
++  if (leading !== prompt) return leading;
++  const typed = line?.trim() ?? "";
++  const at = typed && isTurnCommand(typed) ? prompt.lastIndexOf(typed) : -1;
++  return at < 0 ? prompt : prompt.slice(0, at) + expand(typed) + prompt.slice(at + typed.length);
++}
+diff --git a/server/user-errors.ts b/server/user-errors.ts
+index 26eb2c6..1aa80e9 100644
+--- a/server/user-errors.ts
++++ b/server/user-errors.ts
+@@ -105,7 +105,7 @@ export const USER_ERROR = {
+   "serverError.backup.dataQueryRunning": "{bot}'s Data query is still running and did not stop when asked. Fully quit and reopen OpenMausBot (or restart the hosted server) to stop it, then try again.",
+   "serverError.backup.dataCloseFailed": "{bot}'s Data tables could not be closed for the backup ({detail}). Fully quit and reopen OpenMausBot (or restart the hosted server), then try again.",
+   "serverError.backup.tooLargeData": "This installation exceeds the 10 GB backup limit; {size} of it is bots' Data tables.",
+-  "serverError.backup.legacyBursts": "This backup's burst records (bursts.db) are damaged, so nothing was restored and nothing here changed. Make a new backup where it came from.",
++  "serverError.backup.legacyBursts": "This backup's swarm records (bursts.db) are damaged, so nothing was restored and nothing here changed. Make a new backup where it came from.",
+   "serverError.setup.noTools": "This bot's AI can't set it up by itself. Tell the bot what you'd like it to do instead.",
+   "serverError.setup.missingConversation": "There is no such conversation.",
+   "serverError.setup.stopOwner": "Only the person who pressed Set me up, or an owner or admin, can stop it.",
+diff --git a/server/workspace-backup-databases.test.ts b/server/workspace-backup-databases.test.ts
+index 7f244f6..bb9c3b4 100644
+--- a/server/workspace-backup-databases.test.ts
++++ b/server/workspace-backup-databases.test.ts
+@@ -326,7 +326,7 @@ describe("backups older releases made", () => {
+     writeFileSync(join(target, "notes.md"), "here");
+     const staged = await stageWorkspaceBackup(target, backup, { password: PASSWORD });
+     expect(() => commitPendingWorkspaceRestore(target, staged.id)).toThrow(expect.objectContaining({ errorKey: "serverError.backup.legacyBursts",
+-      message: "This backup's burst records (bursts.db) are damaged, so nothing was restored and nothing here changed. Make a new backup where it came from." }));
++      message: "This backup's swarm records (bursts.db) are damaged, so nothing was restored and nothing here changed. Make a new backup where it came from." }));
+     expect(applyPendingWorkspaceRestore(target)).toEqual({ restored: false });
+     expect(readFileSync(join(target, "notes.md"), "utf8")).toBe("here");
+   }, TIMEOUT_MS);
+diff --git a/server/workspace-backup-databases.ts b/server/workspace-backup-databases.ts
+index 61262e0..6ea3e72 100644
+--- a/server/workspace-backup-databases.ts
++++ b/server/workspace-backup-databases.ts
+@@ -17,7 +17,7 @@ import { userErrorThrown } from "./user-errors.ts";
+ export const SNAPSHOT_DATABASES: Record<string, string> = { "messages.db": "messages-snapshot.db", "runtime.db": "runtime-snapshot.db", "bursts.db": "bursts-snapshot.db" };
+ /** The pages a snapshot copies in one step: every page, as a positive Int32, which is all Node accepts. */
+ export const ONE_STEP = 2_147_483_647;
+-const LABELS: Record<string, string> = { "messages.db": "message", "runtime.db": "runtime", "bursts.db": "burst" };
++const LABELS: Record<string, string> = { "messages.db": "message", "runtime.db": "runtime", "bursts.db": "swarm" };
+ 
+ /** The live WAL and shared-memory files of the snapshotted databases. */
+ export const LIVE_DATABASE_SIDECARS = new Set(Object.keys(SNAPSHOT_DATABASES).flatMap((name) => [`${name}-wal`, `${name}-shm`]));
+diff --git a/shared/skill-command.ts b/shared/skill-command.ts
+index 5b85952..aa6dfca 100644
+--- a/shared/skill-command.ts
++++ b/shared/skill-command.ts
+@@ -9,7 +9,7 @@ import { isSkillName } from "./skill-md.ts";
+ 
+ /** Commands the app already owns. A skill with one of these names keeps
+  * working through the prompt index, but `/name` stays the built-in. */
+-export const BUILT_IN_SLASH_COMMANDS: readonly string[] = ["goal", "learn", "setup", "burst"];
++export const BUILT_IN_SLASH_COMMANDS: readonly string[] = ["goal", "learn", "setup", "swarm", "burst"];
+ 
+ export interface SkillCommand {
+   name: string;
+diff --git a/src/components/BurstCard.test.ts b/src/components/BurstCard.test.ts
+index af5fe48..2af31b5 100644
+--- a/src/components/BurstCard.test.ts
++++ b/src/components/BurstCard.test.ts
+@@ -18,7 +18,7 @@ const render = (data: BurstCardData) => renderToStaticMarkup(createElement(Burst
+ describe("BurstCard preview", () => {
+   it("offers Run, Edit and Cancel, with the plan and a sample of the tasks", () => {
+     const markup = render(card());
+-    expect(markup).toContain("Burst: Research these companies");
++    expect(markup).toContain("Swarm: Research these companies");
+     expect(markup).toContain("20 tasks");
+     expect(markup).toContain("10 at once");
+     expect(markup).toContain("about 6 min");
+diff --git a/src/components/Composer.slash.test.ts b/src/components/Composer.slash.test.ts
+index 4e40fd2..768066b 100644
+--- a/src/components/Composer.slash.test.ts
++++ b/src/components/Composer.slash.test.ts
+@@ -4,20 +4,12 @@ import { createElement } from "react";
+ import { flushSync } from "react-dom";
+ import { createRoot, type Root } from "react-dom/client";
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+-import type { Bot } from "@/state/store";
++import { initialState, type Bot } from "@/state/store";
++import { StoreContext, type StoreValue } from "@/state/store-context";
+ import { restoreComposerDraft } from "@/lib/drafts";
+ 
+ const dispatch = vi.hoisted(() => vi.fn());
+ const ENGINE = "claude-3f0c2b1e-9d1a-4c55-8a51-0a3a6f1e2b7c";
+-vi.mock("@/state/store", async (importOriginal) => {
+-  const original = await importOriginal<typeof import("@/state/store")>();
+-  return { ...original, useStore: () => ({
+-    state: { ...original.initialState, bots: [bot], instances: [{
+-      instanceId: ENGINE, driverKind: "claudeAgent", displayName: "Claude", capabilities: { agentsMcp: true },
+-    }] },
+-    dispatch,
+-  }) };
+-});
+ vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
+ // The model picker in Advanced mode's footer reads a store this file does not build.
+ vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
+@@ -44,12 +36,31 @@ describe("the / menu in the composer", () => {
+   beforeEach(() => {
+     dispatch.mockClear();
+     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
++    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("[]", { status: 200 }));
+     vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
+     restoreComposerDraft(draftId, { text: "", attachments: [] });
+     container = document.createElement("div");
+     document.body.append(container);
++    const storeValue: StoreValue = {
++      state: {
++        ...initialState,
++        bots: [bot],
++        instances: [{
++          instanceId: ENGINE,
++          driverKind: "claudeAgent",
++          displayName: "Claude",
++          capabilities: { agentsMcp: true },
++          models: { default: "fake", options: [] },
++          snapshot: { state: "available" },
++        }],
++      },
++      dispatch,
++      flushBotPatches: async () => null,
++      refreshInstances: async () => {},
++      refreshModels: async () => {},
++    };
+     root = createRoot(container);
+-    flushSync(() => root.render(createElement(Composer, { bot })));
++    flushSync(() => root.render(createElement(StoreContext.Provider, { value: storeValue }, createElement(Composer, { bot }))));
+   });
+ 
+   afterEach(() => {
+@@ -73,7 +84,14 @@ describe("the / menu in the composer", () => {
+ 
+   it("offers the built-in commands and skills at the start of a message", () => {
+     fill("/");
+-    expect(labels()).toEqual(["/goal", "/learn", "/setup", "/burst", "/fork", "/fork-release", "/standup"]);
++    expect(labels()).toEqual(["/goal", "/learn", "/setup", "/swarm", "/fork", "/fork-release", "/standup"]);
++  });
++
++  it("lists /swarm and never /burst, its earlier name, which still works when typed", () => {
++    fill("/sw");
++    expect(labels()).toEqual(["/swarm"]);
++    fill("/burst");
++    expect(labels()).toEqual([]);
+   });
+ 
+   it("submits a complete /fork as a fork action instead of a message", () => {
+diff --git a/src/components/Composer.tsx b/src/components/Composer.tsx
+index f3a3fce..b0f8ef2 100644
+--- a/src/components/Composer.tsx
++++ b/src/components/Composer.tsx
+@@ -395,7 +395,7 @@ export const Composer = memo(function Composer({
+       id: "setup",
+       label: "/setup",
+       description: t("composer.command.setupDesc"),
+-    }, { kind: "command", id: "burst", label: "/burst", description: t("composer.command.burstDesc") });
++    }, { kind: "command", id: "swarm", label: "/swarm", description: t("composer.command.burstDesc") });
+     if (builtIns && forkOwnerId) available.push({ kind: "command", id: "fork", label: "/fork", description: t("composer.command.forkDesc") });
+     available.push(...skillSlashCommands(slashSkills).filter((command) => !(builtIns && forkOwnerId && command.id === "fork")));
+     return available.filter((command) => slashCommandMatches(command, slash.query));
+diff --git a/src/lib/composer-commands.test.ts b/src/lib/composer-commands.test.ts
+index d640b9f..1840b78 100644
+--- a/src/lib/composer-commands.test.ts
++++ b/src/lib/composer-commands.test.ts
+@@ -117,9 +117,9 @@ describe("composer slash commands", () => {
+   });
+ });
+ 
+-describe("burst", () => {
+-  it("leaves /burst in the composer for the person to finish, and /goal only flips the mode", () => {
+-    expect(builtInCommandText("burst")).toBe("/burst ");
++describe("swarm", () => {
++  it("leaves /swarm in the composer for the person to finish, and /goal only flips the mode", () => {
++    expect(builtInCommandText("swarm")).toBe("/swarm ");
+     expect(builtInCommandText("learn")).toBe("/learn ");
+     expect(builtInCommandText("setup")).toBe("/setup ");
+     expect(builtInCommandText("goal")).toBe("");
+diff --git a/src/lib/composer-commands.ts b/src/lib/composer-commands.ts
+index 618f6a8..b2c183e 100644
+--- a/src/lib/composer-commands.ts
++++ b/src/lib/composer-commands.ts
+@@ -1,6 +1,6 @@
+ import { blankCode, offersSkillCommand } from "../../shared/skill-command";
+ 
+-export type ComposerSlashCommandId = "goal" | "learn" | "setup" | "burst" | "fork";
++export type ComposerSlashCommandId = "goal" | "learn" | "setup" | "swarm" | "fork";
+ 
+ export type ComposerSlashCommand =
+   | { kind: "command"; id: ComposerSlashCommandId; label: `/${ComposerSlashCommandId}`; description: string }
+diff --git a/src/lib/usage-trace.test.ts b/src/lib/usage-trace.test.ts
+index 4f23b23..8bdb581 100644
+--- a/src/lib/usage-trace.test.ts
++++ b/src/lib/usage-trace.test.ts
+@@ -78,6 +78,7 @@ describe("trace helpers", () => {
+     expect(traceRows([chief], new Set(["w-g1"]), T0).map((row) => row.node.id)).toContain("w-b3");
+     expect(toolLabel({ name: "mcp__browser__agent_browser_type", icon: "browser" })).toBe("Type");
+     expect(toolLabel({ name: "mcp__browser__agent_browser_frobnicate_widget", icon: "browser" })).toBe("Frobnicate widget");
++    expect(["mcp__agents__swarm", "mcp__agents__burst"].map((name) => toolLabel({ name, icon: "app" }))).toEqual(["Swarm", "Swarm"]);
+     expect(["mcp__agents__x_search", "mcp__agents__research_call", "mcp__agents__use_tool", "mcp__agents__list_bots"].map((name) => toolLabel({ name, icon: "app" })))
+       .toEqual(["X search", "Research call", "Use tool", toolStepLabel({ name: "mcp__agents__list_bots", summary: undefined })]);
+     setLocale("pt-br");
+diff --git a/src/lib/usage-trace.ts b/src/lib/usage-trace.ts
+index 443c333..7774ba1 100644
+--- a/src/lib/usage-trace.ts
++++ b/src/lib/usage-trace.ts
+@@ -182,7 +182,8 @@ export function toolLabel(tool: Pick<TraceTool, "name" | "icon">): string {
+   const step = toolStepLabel({ name: tool.name, summary: undefined });
+   const agents = /^mcp__agents__([a-z0-9_]+)$/.exec(tool.name)?.[1];
+   if (!agents || step !== sentence(agents.replace(/_+/g, " "))) return step;
+-  const key = `activity.tool.team.${agents.replace(/_([a-z0-9])/g, (_, letter: string) => letter.toUpperCase())}`;
++  // The swarm tool's label kept the key of its earlier name, burst.
++  const key = `activity.tool.team.${(agents === "swarm" ? "burst" : agents).replace(/_([a-z0-9])/g, (_, letter: string) => letter.toUpperCase())}`;
+   return Object.hasOwn(en, key) ? t(key as LocaleKey) : step;
+ }
+ 
+diff --git a/src/locales/de.json b/src/locales/de.json
+index 78acfac..0a3da5d 100644
+--- a/src/locales/de.json
++++ b/src/locales/de.json
+@@ -310,13 +310,13 @@
+   "server.teammates.teammateWork": "Arbeit für ein Teammitglied",
+   "server.teammates.goalCoordinating": "{bot} koordiniert dieses Ziel.",
+   "server.teammates.goal.working": "Ziel in Arbeit: {detail}",
+-  "server.burst.preview": "Burst bereit: {count} Aufgaben. Tippe auf der Karte auf Starten, um loszulegen.",
+-  "server.burst.running": "Burst läuft: {done} von {total} fertig, {failed} fehlgeschlagen.",
+-  "server.burst.merging": "Burst fertig: Ein Ergebnis wird geschrieben.",
+-  "server.burst.done": "Burst fertig: {done} von {total} erledigt, {failed} fehlgeschlagen.",
+-  "server.burst.cancelled": "Burst abgebrochen.",
++  "server.burst.preview": "Schwarm bereit: {count} Aufgaben. Tippe auf der Karte auf Starten, um loszulegen.",
++  "server.burst.running": "Schwarm läuft: {done} von {total} fertig, {failed} fehlgeschlagen.",
++  "server.burst.merging": "Schwarm fertig: Ein Ergebnis wird geschrieben.",
++  "server.burst.done": "Schwarm fertig: {done} von {total} erledigt, {failed} fehlgeschlagen.",
++  "server.burst.cancelled": "Schwarm abgebrochen.",
+   "server.burst.partFailed": "nicht fertig geworden ({reason})",
+-  "server.burst.partsHeader": "Die Teile dieses Bursts, wie sie kamen: {task}",
++  "server.burst.partsHeader": "Die Teile dieses Schwarms, wie sie kamen: {task}",
+   "server.teammates.goal.completed": "Ziel erreicht: {detail}",
+   "server.teammates.goal.needsInput": "Ziel braucht deine Eingabe: {detail}",
+   "server.teammates.goal.blocked": "Ziel blockiert: {detail}",
+diff --git a/src/locales/en.json b/src/locales/en.json
+index faabc91..45d7a38 100644
+--- a/src/locales/en.json
++++ b/src/locales/en.json
+@@ -456,13 +456,13 @@
+   "server.teammates.teammateWork": "Teammate work",
+   "server.teammates.goalCoordinating": "{bot} is coordinating this goal.",
+   "server.teammates.goal.working": "Goal in progress: {detail}",
+-  "server.burst.preview": "Burst ready: {count} tasks. Press Run on its card to start.",
+-  "server.burst.running": "Burst running: {done} of {total} done, {failed} failed.",
+-  "server.burst.merging": "Burst finished: writing one result.",
+-  "server.burst.done": "Burst finished: {done} of {total} done, {failed} failed.",
+-  "server.burst.cancelled": "Burst cancelled.",
++  "server.burst.preview": "Swarm ready: {count} tasks. Press Run on its card to start.",
++  "server.burst.running": "Swarm running: {done} of {total} done, {failed} failed.",
++  "server.burst.merging": "Swarm finished: writing one result.",
++  "server.burst.done": "Swarm finished: {done} of {total} done, {failed} failed.",
++  "server.burst.cancelled": "Swarm cancelled.",
+   "server.burst.partFailed": "did not finish ({reason})",
+-  "server.burst.partsHeader": "The parts of this burst, as they came: {task}",
++  "server.burst.partsHeader": "The parts of this swarm, as they came: {task}",
+   "server.teammates.goal.completed": "Goal completed: {detail}",
+   "server.teammates.goal.needsInput": "Goal needs your input: {detail}",
+   "server.teammates.goal.blocked": "Goal blocked: {detail}",
+@@ -3046,10 +3046,10 @@
+   "composer.command.setupDesc": "Have this bot interview you and set itself up",
+   "composer.command.burstDesc": "Run many parts of a job at once, then merge the results",
+   "composer.command.forkDesc": "Fork from the latest text message",
+-  "burst.title": "Burst: {task}",
++  "burst.title": "Swarm: {task}",
+   "burst.plan": "{count} tasks · {model} · {parallel} at once · about {minutes} min",
+   "burst.moreItems": "+{count} more",
+-  "burst.limitCut": "{total} of the {requested} tasks will run: this plan runs up to {limit} per burst.",
++  "burst.limitCut": "{total} of the {requested} tasks will run: this plan runs up to {limit} per swarm.",
+   "burst.morePlan": "Pro runs more at once.",
+   "burst.run": "Run",
+   "burst.edit": "Edit",
+@@ -3071,7 +3071,7 @@
+   "burst.editItems": "One task per line",
+   "burst.save": "Save",
+   "burst.back": "Back",
+-  "burst.statusLabel": "Burst: {status}",
++  "burst.statusLabel": "Swarm: {status}",
+   "burst.status.queued": "Waiting",
+   "burst.status.running": "Running",
+   "burst.status.done": "Done",
+@@ -9664,7 +9664,7 @@
+   "activity.tool.team.skillManage": "Skill manage",
+   "activity.tool.team.skillsList": "Skills list",
+   "activity.tool.team.startThread": "Start thread",
+-  "activity.tool.team.burst": "Burst",
++  "activity.tool.team.burst": "Swarm",
+   "activity.tool.team.toolResultRead": "Tool result read",
+   "activity.tool.team.unpublishPage": "Unpublish page",
+   "activity.tool.team.updateHtml": "Update html",
+@@ -10099,7 +10099,7 @@
+   "serverError.backup.dataQueryRunning": "{bot}'s Data query is still running and did not stop when asked. Fully quit and reopen OpenMausBot (or restart the hosted server) to stop it, then try again.",
+   "serverError.backup.dataCloseFailed": "{bot}'s Data tables could not be closed for the backup ({detail}). Fully quit and reopen OpenMausBot (or restart the hosted server), then try again.",
+   "serverError.backup.tooLargeData": "This installation exceeds the 10 GB backup limit; {size} of it is bots' Data tables.",
+-  "serverError.backup.legacyBursts": "This backup's burst records (bursts.db) are damaged, so nothing was restored and nothing here changed. Make a new backup where it came from.",
++  "serverError.backup.legacyBursts": "This backup's swarm records (bursts.db) are damaged, so nothing was restored and nothing here changed. Make a new backup where it came from.",
+   "chat.notice.exportedGoal.working": "{before}[Goal: working]{content}",
+   "chat.notice.exportedGoal.completed": "{before}[Goal: completed]{content}",
+   "chat.notice.exportedGoal.needs-input": "{before}[Goal: needs-input]{content}",
+diff --git a/src/locales/it.json b/src/locales/it.json
+index 5b67a84..54eb925 100644
+--- a/src/locales/it.json
++++ b/src/locales/it.json
+@@ -456,13 +456,13 @@
+   "server.teammates.teammateWork": "Lavoro di un compagno di squadra",
+   "server.teammates.goalCoordinating": "{bot} sta coordinando questo obiettivo.",
+   "server.teammates.goal.working": "Obiettivo in corso: {detail}",
+-  "server.burst.preview": "Burst pronto: {count} attività. Premi Esegui sulla scheda per iniziare.",
+-  "server.burst.running": "Burst in esecuzione: {done} di {total} completate, {failed} non riuscite.",
+-  "server.burst.merging": "Burst completato: scrittura del risultato in corso.",
+-  "server.burst.done": "Burst completato: {done} di {total} completate, {failed} non riuscite.",
+-  "server.burst.cancelled": "Burst annullato.",
++  "server.burst.preview": "Sciame pronto: {count} attività. Premi Esegui sulla scheda per iniziare.",
++  "server.burst.running": "Sciame in esecuzione: {done} di {total} completate, {failed} non riuscite.",
++  "server.burst.merging": "Sciame completato: scrittura del risultato in corso.",
++  "server.burst.done": "Sciame completato: {done} di {total} completate, {failed} non riuscite.",
++  "server.burst.cancelled": "Sciame annullato.",
+   "server.burst.partFailed": "non completata ({reason})",
+-  "server.burst.partsHeader": "Le parti di questo burst, come sono arrivate: {task}",
++  "server.burst.partsHeader": "Le parti di questo sciame, come sono arrivate: {task}",
+   "server.teammates.goal.completed": "Obiettivo raggiunto: {detail}",
+   "server.teammates.goal.needsInput": "L'obiettivo aspetta una tua risposta: {detail}",
+   "server.teammates.goal.blocked": "Obiettivo bloccato: {detail}",
+@@ -3036,10 +3036,10 @@
+   "composer.command.setupDesc": "Questo bot ti intervista e si configura da solo",
+   "composer.command.burstDesc": "Esegui molte parti di un lavoro insieme, poi unisci i risultati",
+   "composer.command.forkDesc": "Crea un fork dall'ultimo messaggio di testo",
+-  "burst.title": "Burst: {task}",
++  "burst.title": "Sciame: {task}",
+   "burst.plan": "{count} attività · {model} · {parallel} alla volta · circa {minutes} min",
+   "burst.moreItems": "+altre {count}",
+-  "burst.limitCut": "Verranno eseguite {total} delle {requested} attività: questo piano ne esegue fino a {limit} per burst.",
++  "burst.limitCut": "Verranno eseguite {total} delle {requested} attività: questo piano ne esegue fino a {limit} per sciame.",
+   "burst.morePlan": "Pro ne esegue di più contemporaneamente.",
+   "burst.run": "Esegui",
+   "burst.edit": "Modifica",
+@@ -3061,7 +3061,7 @@
+   "burst.editItems": "Un'attività per riga",
+   "burst.save": "Salva",
+   "burst.back": "Indietro",
+-  "burst.statusLabel": "Burst: {status}",
++  "burst.statusLabel": "Sciame: {status}",
+   "burst.status.queued": "In attesa",
+   "burst.status.running": "In esecuzione",
+   "burst.status.done": "Fatto",
+@@ -9615,7 +9615,7 @@
+   "activity.tool.team.skillManage": "Gestisci abilità",
+   "activity.tool.team.skillsList": "Elenca abilità",
+   "activity.tool.team.startThread": "Avvia conversazione",
+-  "activity.tool.team.burst": "Burst",
++  "activity.tool.team.burst": "Sciame",
+   "activity.tool.team.toolResultRead": "Lettura risultato strumento",
+   "activity.tool.team.unpublishPage": "Rimuovi pubblicazione pagina",
+   "activity.tool.team.updateHtml": "Aggiorna HTML",
+@@ -10048,7 +10048,7 @@
+   "serverError.backup.dataQueryRunning": "La query Dati di {bot} è ancora in esecuzione e non si è interrotta alla richiesta. Chiudi del tutto e riapri OpenMausBot (o riavvia il server ospitato) per interromperla, poi riprova.",
+   "serverError.backup.dataCloseFailed": "Impossibile chiudere le tabelle Dati di {bot} per il backup ({detail}). Chiudi del tutto e riapri OpenMausBot (o riavvia il server ospitato), poi riprova.",
+   "serverError.backup.tooLargeData": "Questa installazione supera il limite di backup di 10 GB; {size} è dovuto alle tabelle Dati dei bot.",
+-  "serverError.backup.legacyBursts": "I record dei burst di questo backup (bursts.db) sono danneggiati, quindi non è stato ripristinato nulla e nulla qui è cambiato. Crea un nuovo backup dalla sorgente.",
++  "serverError.backup.legacyBursts": "I record degli sciami di questo backup (bursts.db) sono danneggiati, quindi non è stato ripristinato nulla e nulla qui è cambiato. Crea un nuovo backup dalla sorgente.",
+   "chat.notice.exportedGoal.working": "{before} [Goal: working]{content}",
+   "chat.notice.exportedGoal.completed": "{before} [Dio: completato]{content}",
+   "chat.notice.exportedGoal.needs-input": "{before} [Goal: bisogno-input]{content}",
+diff --git a/src/locales/pt-br.json b/src/locales/pt-br.json
+index bbea514..a91b45f 100644
+--- a/src/locales/pt-br.json
++++ b/src/locales/pt-br.json
+@@ -437,13 +437,13 @@
+   "server.teammates.teammateWork": "Trabalho do colega",
+   "server.teammates.goalCoordinating": "{bot} está coordenando este objetivo.",
+   "server.teammates.goal.working": "Objetivo em andamento: {detail}",
+-  "server.burst.preview": "Burst pronto: {count} tarefas. Toque em Executar no cartão para começar.",
+-  "server.burst.running": "Burst em andamento: {done} de {total} concluídas, {failed} com falha.",
+-  "server.burst.merging": "Burst terminado: escrevendo um único resultado.",
+-  "server.burst.done": "Burst terminado: {done} de {total} concluídas, {failed} com falha.",
+-  "server.burst.cancelled": "Burst cancelado.",
++  "server.burst.preview": "Enxame pronto: {count} tarefas. Toque em Executar no cartão para começar.",
++  "server.burst.running": "Enxame em andamento: {done} de {total} concluídas, {failed} com falha.",
++  "server.burst.merging": "Enxame terminado: escrevendo um único resultado.",
++  "server.burst.done": "Enxame terminado: {done} de {total} concluídas, {failed} com falha.",
++  "server.burst.cancelled": "Enxame cancelado.",
+   "server.burst.partFailed": "não terminou ({reason})",
+-  "server.burst.partsHeader": "As partes deste burst, como vieram: {task}",
++  "server.burst.partsHeader": "As partes deste enxame, como vieram: {task}",
+   "server.teammates.goal.completed": "Objetivo concluído: {detail}",
+   "server.teammates.goal.needsInput": "O objetivo precisa da sua resposta: {detail}",
+   "server.teammates.goal.blocked": "Objetivo bloqueado: {detail}",
+@@ -2841,10 +2841,10 @@
+   "composer.command.setupDesc": "Pedir a este bot que entreviste você e se configure sozinho",
+   "composer.command.burstDesc": "Executar muitas partes de um trabalho ao mesmo tempo e juntar os resultados",
+   "composer.command.forkDesc": "Criar uma bifurcação a partir da mensagem de texto mais recente",
+-  "burst.title": "Burst: {task}",
++  "burst.title": "Enxame: {task}",
+   "burst.plan": "{count} tarefas · {model} · {parallel} ao mesmo tempo · cerca de {minutes} min",
+   "burst.moreItems": "+{count} a mais",
+-  "burst.limitCut": "{total} das {requested} tarefas serão executadas: este plano executa até {limit} por burst.",
++  "burst.limitCut": "{total} das {requested} tarefas serão executadas: este plano executa até {limit} por enxame.",
+   "burst.morePlan": "O Pro executa mais ao mesmo tempo.",
+   "burst.run": "Executar",
+   "burst.edit": "Editar",
+@@ -2866,7 +2866,7 @@
+   "burst.editItems": "Uma tarefa por linha",
+   "burst.save": "Salvar",
+   "burst.back": "Voltar",
+-  "burst.statusLabel": "Burst: {status}",
++  "burst.statusLabel": "Enxame: {status}",
+   "burst.status.queued": "Na fila",
+   "burst.status.running": "Em execução",
+   "burst.status.done": "Concluída",
+@@ -9584,7 +9584,7 @@
+   "activity.tool.team.skillManage": "Gerenciar habilidade",
+   "activity.tool.team.skillsList": "Listar habilidades",
+   "activity.tool.team.startThread": "Iniciar conversa",
+-  "activity.tool.team.burst": "Burst",
++  "activity.tool.team.burst": "Enxame",
+   "activity.tool.team.toolResultRead": "Ler resultado de ferramenta",
+   "activity.tool.team.unpublishPage": "Despublicar página",
+   "activity.tool.team.updateHtml": "Atualizar HTML",
+@@ -10013,7 +10013,7 @@
+   "serverError.backup.dataQueryRunning": "A consulta de Dados de {bot} ainda está em execução e não parou quando pedido. Feche totalmente e abra de novo o OpenMausBot (ou reinicie o servidor hospedado) para pará-la e tente de novo.",
+   "serverError.backup.dataCloseFailed": "Não foi possível fechar as tabelas de Dados de {bot} para o backup ({detail}). Feche totalmente e abra de novo o OpenMausBot (ou reinicie o servidor hospedado) e tente de novo.",
+   "serverError.backup.tooLargeData": "Esta instalação passa do limite de 10 GB do backup; {size} disso são tabelas de Dados dos bots.",
+-  "serverError.backup.legacyBursts": "Os registros de bursts deste backup (bursts.db) estão danificados, então nada foi restaurado e nada mudou aqui. Faça um novo backup onde ele foi criado.",
++  "serverError.backup.legacyBursts": "Os registros de enxames deste backup (bursts.db) estão danificados, então nada foi restaurado e nada mudou aqui. Faça um novo backup onde ele foi criado.",
+   "chat.notice.exportedGoal.working": "{before}[Objetivo: em andamento]{content}",
+   "chat.notice.exportedGoal.completed": "{before}[Objetivo: concluído]{content}",
+   "chat.notice.exportedGoal.needs-input": "{before}[Objetivo: aguardando resposta]{content}",
+diff --git a/src/locales/source-hashes.json b/src/locales/source-hashes.json
+index 1e1f6ff..96455ff 100644
+--- a/src/locales/source-hashes.json
++++ b/src/locales/source-hashes.json
+@@ -3368,13 +3368,13 @@
+       "server.runOwner.onlyAskerRetries": "d484d96fcb6a67c571cccb47ec50b631f17253f7ab1261c929bb7e91571f6c82",
+       "server.mcp.alsoOn": "a7717d98c90c14e338a9e5d265c8f4c8f8c3d5ea4eb197a93705b868bc5f0dc7",
+       "server.rooms.chiefRetargeted": "2f8fbfd73503b5871395ef76bc69b867583dae6b03003099d551a7f019a070fb",
+-      "server.burst.preview": "71bf5ed62dde5f9243e0a0fa9424256286de9cc21f4de9f23d25336df2f70592",
+-      "server.burst.running": "53d59d9d040fd98b57f805e37ff9cb41145a78c58b5b5ce135d6b839e42a7f76",
+-      "server.burst.merging": "c7c5ede08049d9dc07dd7a03a88f51d9f2b3b9dbf7b1953aef5521202ba9376d",
+-      "server.burst.done": "5891775ff0c4c6b3321bd0bc0770f15072f9cda93b5e5b8ff349e4c4588f7b87",
+-      "server.burst.cancelled": "c52ff759eeea9dda78421e319479d764bbfbf56979ecb1c3c9484b146c961d9d",
++      "server.burst.preview": "a961f8edb90e6726d44eeed8b77b390e677dd8024314bd4d368ca5ae5d6b818d",
++      "server.burst.running": "2ff6ff014ec983f3be1526e76e19b0c2ab09cf081af01d07cf3496133651c16f",
++      "server.burst.merging": "19860ca50ca74364508b3bce6d3c04305286d5f86b3c128ec15da99a029d14d2",
++      "server.burst.done": "ea5bc446f24a8f0fc7ca29bb44307dbc5bdd51bfe5bd18366035f95cdb4f6046",
++      "server.burst.cancelled": "96bcf7b49ba4aab5cfd975355056d388e530630d772a2e82fc638cd3645b683f",
+       "server.burst.partFailed": "150a954f38a188525cabed20503a44266def58af019a9554685d66d8546474b5",
+-      "server.burst.partsHeader": "9c7ffb44cfb7dad1b14e022df57856e22839fcbdcd605ac0822dd974ebf57485",
++      "server.burst.partsHeader": "1bcc0cc20e7c120958709a0a0093d6f5a085b099dce38208b5fe314674e05041",
+       "server.teammates.stillWaiting": "f5d915f496a35993463feaa0359a3e77ac14e224f3b365646c097ecd3d026d66",
+       "server.teammates.stillWaitingCard": "e47736ead3eacf2f055b30756720eb908b5ef888f688a85d73c08d84b3fcad0e",
+       "server.teammates.approvalAsk.one": "ef2fee818f0c92dda506eb0fef3bb8ef5afdda656ca4269707fe0cb89d12aefc",
+@@ -37386,13 +37386,13 @@
+       "browser.extensions.empty": "85494666424df419c354a92e4f107aebcfe4a636a3e54ff7ea3914284313c31e",
+       "browser.extensions.takeControl": "e8357ac6462e969a5a75175e9d79ed5030939cca831b530fd6a4472276264f16",
+       "serverError.chat.busyFresh": "46c60722ffc0ccb52f387d58f962168a3f091f5af50e9049ef4ff932b2ccba4d",
+-      "server.burst.preview": "71bf5ed62dde5f9243e0a0fa9424256286de9cc21f4de9f23d25336df2f70592",
+-      "server.burst.running": "53d59d9d040fd98b57f805e37ff9cb41145a78c58b5b5ce135d6b839e42a7f76",
+-      "server.burst.merging": "c7c5ede08049d9dc07dd7a03a88f51d9f2b3b9dbf7b1953aef5521202ba9376d",
+-      "server.burst.done": "5891775ff0c4c6b3321bd0bc0770f15072f9cda93b5e5b8ff349e4c4588f7b87",
+-      "server.burst.cancelled": "c52ff759eeea9dda78421e319479d764bbfbf56979ecb1c3c9484b146c961d9d",
++      "server.burst.preview": "a961f8edb90e6726d44eeed8b77b390e677dd8024314bd4d368ca5ae5d6b818d",
++      "server.burst.running": "2ff6ff014ec983f3be1526e76e19b0c2ab09cf081af01d07cf3496133651c16f",
++      "server.burst.merging": "19860ca50ca74364508b3bce6d3c04305286d5f86b3c128ec15da99a029d14d2",
++      "server.burst.done": "ea5bc446f24a8f0fc7ca29bb44307dbc5bdd51bfe5bd18366035f95cdb4f6046",
++      "server.burst.cancelled": "96bcf7b49ba4aab5cfd975355056d388e530630d772a2e82fc638cd3645b683f",
+       "server.burst.partFailed": "150a954f38a188525cabed20503a44266def58af019a9554685d66d8546474b5",
+-      "server.burst.partsHeader": "9c7ffb44cfb7dad1b14e022df57856e22839fcbdcd605ac0822dd974ebf57485",
++      "server.burst.partsHeader": "1bcc0cc20e7c120958709a0a0093d6f5a085b099dce38208b5fe314674e05041",
+       "server.teammates.stillWaiting": "f5d915f496a35993463feaa0359a3e77ac14e224f3b365646c097ecd3d026d66",
+       "server.teammates.stillWaitingCard": "e47736ead3eacf2f055b30756720eb908b5ef888f688a85d73c08d84b3fcad0e",
+       "server.teammates.approvalAsk.one": "ef2fee818f0c92dda506eb0fef3bb8ef5afdda656ca4269707fe0cb89d12aefc",
+@@ -37435,10 +37435,10 @@
+       "cloudSend.move.checkingChatsNamed": "333bb88c0bd0fc8fcc8a4e0d294efa090ce0b0fe9ccc0ce785b48e7a163f55e6",
+       "cloudSend.move.slowNamed": "7f955b749d66029055e627b98de27e88ba32d610a87ceb86943058379d7200d2",
+       "composer.command.burstDesc": "64960ee3c299bb588aabe7923edfd1f025f8066e30b937c9f97939fbfccfe9f0",
+-      "burst.title": "b33f72b32ca20dd1fc4a325726e7298915311f221e765f6531a06a0ad5f81d71",
++      "burst.title": "850f874511831d7b41adf90d0a98329abededce62a6d972e499b843c922ab611",
+       "burst.plan": "08c0a2853e1117b0fa331e96c463f91d21091db3fdc278ec7f8804028f7e0814",
+       "burst.moreItems": "ecccea94c62457a718fff608b635a8fdeb2a9d43b60a9db2680fa35e800b5dd6",
+-      "burst.limitCut": "17aa947582b96693956cae44225b34258b71a1e7837971e6cac7a67312d8ac4d",
++      "burst.limitCut": "70f9e1234467f4d793cd8c502254d85805b1343b2cc73b0bec1277a91c8ea836",
+       "burst.morePlan": "d3b38262e9e2f438058459c31a766ec3cc4c2f942556f7b0f4c57400bae00a66",
+       "burst.run": "00d60e31a4e6b8344d4201f25a6a7dee770713107f6d097abb01559d32b17f26",
+       "burst.edit": "464c4ffd019e1e9691dcf0537c797353ef2b1c1d4833d3d463e5b74ae4547344",
+@@ -37460,7 +37460,7 @@
+       "burst.editItems": "8dc9a2fae5cc0ef4d6358ab613a7f8ab6f8a2028faea768b3632c290401076c9",
+       "burst.save": "1509f561f2416598629b886ad7d3c05a7e221e4e0675c84bbff4ee6d9e03913d",
+       "burst.back": "76900f1bfd16c8d4dd3d25e6f46638d7165aee23883ccea6bfe071c514421769",
+-      "burst.statusLabel": "a06b6e6b1520b1d17408f0b9ab778717c1e7751dd70222f7c595ffe99fa40c6b",
++      "burst.statusLabel": "59f8a7787bc02bc358bbbe264d58a94017382e84c8e763c2f87b8132e9a029b8",
+       "burst.status.queued": "6e293a8c009e001103199768f7bcbea1729c59f9fc1ef2748958757f47ab99ed",
+       "burst.status.running": "f4ccae29e1bb0c20a124570a1b43f4347ea94bba9f84ffdfddd9c7445b126128",
+       "burst.status.done": "11a6767d5674c7e45f7e00dc525762275b3a48491ad6045427d2609cc496c516",
+@@ -37514,7 +37514,7 @@
+       "teamSide.hint": "64dd9a9681ea8f8c6e511afe79d71c366b52704ae1962a89ebe02d512a230b7a",
+       "teamSide.groupAudience": "f0d55d87471a27f0d59e0a301b4d6b8e3f63e2a69224b3fa7fcd43931036e8f9",
+       "keys.purpose.ollama": "4dadd70e79b5273bc71e3e821d777e2106aef766a39ea637ed51391492f1f27b",
+-      "activity.tool.team.burst": "a428ef884fef890152ff2d92cdf967e73f5198522e9e6aa1a7bc25c1c55857d7",
++      "activity.tool.team.burst": "8c13f73ba145c6268d87f4ca5499e61d189bece0085616d8488926f403646e8f",
+       "native.connect.tailscaleOff": "78b5243321d281db590d4c13d1311dcca52476f8c7873db5e6fc4d4f9f94a019",
+       "native.connect.otherTailnet": "b731a77e94185e01c76ef4fa3dbee6d4eb0c13db17f12e46107130278749ae6f",
+       "native.connect.tailnetBlocked": "ef085b316019979302cf1167148eb9ca8f2312eb12403d6f3590f711300950a3",
+@@ -38825,7 +38825,7 @@
+       "serverError.backup.dataQueryRunning": "b412ac7ec19b026c4677d0f5697a2e1e74256a2f51cbeacd2b109c30bc696faf",
+       "serverError.backup.dataCloseFailed": "de031917c6f9b852e0941933ab277d9be4a7a677d04c5dfcff17501f1fe71d5e",
+       "serverError.backup.tooLargeData": "71d051039603fac5c541ff4c7eefbe1defdfc96948efc52860a7e59ba84f8752",
+-      "serverError.backup.legacyBursts": "3cad10f97da5ce398204d1e6e483537605b1e874f4147a7e92e1e7263b5ae830",
++      "serverError.backup.legacyBursts": "14350672a080e109e44ff647c4275eff8d401d6b9cf2c90c622ee4874d032670",
+       "browser.cookieImport.menu": "393a0a0bd0eba38d5aea0fb392d54ea177c5cb56de4fa12f86d1eb077c252c27",
+       "browser.cookieImport.title": "688a8f9fd53e9ab8e96db962b701f756c592f6c1794d4d03642ca20e78b3db36",
+       "browser.cookieImport.looking": "59ef175b95db3ee77778799a1f91fe85945500425946502e894594063f74505b",
+@@ -49537,18 +49537,18 @@
+       "botIdentity.ai.openImageSettings": "2ea2e5c8b7a855d5df52664a4d4c7178266afef14dba4cc58c5208d91cc140f9",
+       "imageGen.key.xai": "a0e3fcfec16e8ce6b63f370d15d185f7503f5fe7f141cbe2490ee41d9d32f8ee",
+       "imageGen.key.openrouter": "89616b71606749cb60ff685a8d3a659868399545345331bed992a755e5c9e2c4",
+-      "server.burst.preview": "71bf5ed62dde5f9243e0a0fa9424256286de9cc21f4de9f23d25336df2f70592",
+-      "server.burst.running": "53d59d9d040fd98b57f805e37ff9cb41145a78c58b5b5ce135d6b839e42a7f76",
+-      "server.burst.merging": "c7c5ede08049d9dc07dd7a03a88f51d9f2b3b9dbf7b1953aef5521202ba9376d",
+-      "server.burst.done": "5891775ff0c4c6b3321bd0bc0770f15072f9cda93b5e5b8ff349e4c4588f7b87",
+-      "server.burst.cancelled": "c52ff759eeea9dda78421e319479d764bbfbf56979ecb1c3c9484b146c961d9d",
++      "server.burst.preview": "a961f8edb90e6726d44eeed8b77b390e677dd8024314bd4d368ca5ae5d6b818d",
++      "server.burst.running": "2ff6ff014ec983f3be1526e76e19b0c2ab09cf081af01d07cf3496133651c16f",
++      "server.burst.merging": "19860ca50ca74364508b3bce6d3c04305286d5f86b3c128ec15da99a029d14d2",
++      "server.burst.done": "ea5bc446f24a8f0fc7ca29bb44307dbc5bdd51bfe5bd18366035f95cdb4f6046",
++      "server.burst.cancelled": "96bcf7b49ba4aab5cfd975355056d388e530630d772a2e82fc638cd3645b683f",
+       "server.burst.partFailed": "150a954f38a188525cabed20503a44266def58af019a9554685d66d8546474b5",
+-      "server.burst.partsHeader": "9c7ffb44cfb7dad1b14e022df57856e22839fcbdcd605ac0822dd974ebf57485",
++      "server.burst.partsHeader": "1bcc0cc20e7c120958709a0a0093d6f5a085b099dce38208b5fe314674e05041",
+       "composer.command.burstDesc": "64960ee3c299bb588aabe7923edfd1f025f8066e30b937c9f97939fbfccfe9f0",
+-      "burst.title": "b33f72b32ca20dd1fc4a325726e7298915311f221e765f6531a06a0ad5f81d71",
++      "burst.title": "850f874511831d7b41adf90d0a98329abededce62a6d972e499b843c922ab611",
+       "burst.plan": "08c0a2853e1117b0fa331e96c463f91d21091db3fdc278ec7f8804028f7e0814",
+       "burst.moreItems": "ecccea94c62457a718fff608b635a8fdeb2a9d43b60a9db2680fa35e800b5dd6",
+-      "burst.limitCut": "17aa947582b96693956cae44225b34258b71a1e7837971e6cac7a67312d8ac4d",
++      "burst.limitCut": "70f9e1234467f4d793cd8c502254d85805b1343b2cc73b0bec1277a91c8ea836",
+       "burst.morePlan": "d3b38262e9e2f438058459c31a766ec3cc4c2f942556f7b0f4c57400bae00a66",
+       "burst.run": "00d60e31a4e6b8344d4201f25a6a7dee770713107f6d097abb01559d32b17f26",
+       "burst.edit": "464c4ffd019e1e9691dcf0537c797353ef2b1c1d4833d3d463e5b74ae4547344",
+@@ -49570,14 +49570,14 @@
+       "burst.editItems": "8dc9a2fae5cc0ef4d6358ab613a7f8ab6f8a2028faea768b3632c290401076c9",
+       "burst.save": "1509f561f2416598629b886ad7d3c05a7e221e4e0675c84bbff4ee6d9e03913d",
+       "burst.back": "76900f1bfd16c8d4dd3d25e6f46638d7165aee23883ccea6bfe071c514421769",
+-      "burst.statusLabel": "a06b6e6b1520b1d17408f0b9ab778717c1e7751dd70222f7c595ffe99fa40c6b",
++      "burst.statusLabel": "59f8a7787bc02bc358bbbe264d58a94017382e84c8e763c2f87b8132e9a029b8",
+       "burst.status.queued": "6e293a8c009e001103199768f7bcbea1729c59f9fc1ef2748958757f47ab99ed",
+       "burst.status.running": "f4ccae29e1bb0c20a124570a1b43f4347ea94bba9f84ffdfddd9c7445b126128",
+       "burst.status.done": "11a6767d5674c7e45f7e00dc525762275b3a48491ad6045427d2609cc496c516",
+       "burst.status.failed": "031a8f0f659df890dfd53c92e45295b0f14c997185bae46e168831e403b273f7",
+       "burst.status.cancelled": "d353a99eb4556847ceeb3c306ac886cf6b4fa13043eb1864b9aeb0607fd5f2cc",
+       "burst.error.action": "eaabdae7501a97bffb6edc4d169c0ed1001cacf054a540b800269b5a5dc71d9f",
+-      "activity.tool.team.burst": "a428ef884fef890152ff2d92cdf967e73f5198522e9e6aa1a7bc25c1c55857d7",
++      "activity.tool.team.burst": "8c13f73ba145c6268d87f4ca5499e61d189bece0085616d8488926f403646e8f",
+       "settings.experimental.usbPhoneTakeover": "831cdc89b2e989e104bbdd7985875e02a7b0b93c5efe095f265832af5f1e130e",
+       "settings.experimental.usbPhoneTakeoverShort": "888f5cd74903ff3df2d68e1026cf6cb0bafbf8275156c3b1ec0e4133b873fd7a",
+       "settings.experimental.usbPhoneTakeoverDetail": "5eb3537bc77eb35417bee4ba9fb4acc94c0bd2be31a30a5a8c7f8d6cd5e0395e",
+@@ -60138,18 +60138,18 @@
+       "inbox.markAllRead": "d7592650e1c90a85fc6151e5454c57227d9474f1ce9fdbf184178bea34974c44",
+       "defaultBot.demote": "fda808f10af0d461174c2c5740fcc981ede71c37ce27719e86eb1eee2931e592",
+       "defaultBot.demoteHint": "1db5e6931e4fd99cccdd7c54134199a32b9cc29fc5aaee717826ae164de2960b",
+-      "server.burst.preview": "71bf5ed62dde5f9243e0a0fa9424256286de9cc21f4de9f23d25336df2f70592",
+-      "server.burst.running": "53d59d9d040fd98b57f805e37ff9cb41145a78c58b5b5ce135d6b839e42a7f76",
+-      "server.burst.merging": "c7c5ede08049d9dc07dd7a03a88f51d9f2b3b9dbf7b1953aef5521202ba9376d",
+-      "server.burst.done": "5891775ff0c4c6b3321bd0bc0770f15072f9cda93b5e5b8ff349e4c4588f7b87",
+-      "server.burst.cancelled": "c52ff759eeea9dda78421e319479d764bbfbf56979ecb1c3c9484b146c961d9d",
++      "server.burst.preview": "a961f8edb90e6726d44eeed8b77b390e677dd8024314bd4d368ca5ae5d6b818d",
++      "server.burst.running": "2ff6ff014ec983f3be1526e76e19b0c2ab09cf081af01d07cf3496133651c16f",
++      "server.burst.merging": "19860ca50ca74364508b3bce6d3c04305286d5f86b3c128ec15da99a029d14d2",
++      "server.burst.done": "ea5bc446f24a8f0fc7ca29bb44307dbc5bdd51bfe5bd18366035f95cdb4f6046",
++      "server.burst.cancelled": "96bcf7b49ba4aab5cfd975355056d388e530630d772a2e82fc638cd3645b683f",
+       "server.burst.partFailed": "150a954f38a188525cabed20503a44266def58af019a9554685d66d8546474b5",
+-      "server.burst.partsHeader": "9c7ffb44cfb7dad1b14e022df57856e22839fcbdcd605ac0822dd974ebf57485",
++      "server.burst.partsHeader": "1bcc0cc20e7c120958709a0a0093d6f5a085b099dce38208b5fe314674e05041",
+       "composer.command.burstDesc": "64960ee3c299bb588aabe7923edfd1f025f8066e30b937c9f97939fbfccfe9f0",
+-      "burst.title": "b33f72b32ca20dd1fc4a325726e7298915311f221e765f6531a06a0ad5f81d71",
++      "burst.title": "850f874511831d7b41adf90d0a98329abededce62a6d972e499b843c922ab611",
+       "burst.plan": "08c0a2853e1117b0fa331e96c463f91d21091db3fdc278ec7f8804028f7e0814",
+       "burst.moreItems": "ecccea94c62457a718fff608b635a8fdeb2a9d43b60a9db2680fa35e800b5dd6",
+-      "burst.limitCut": "17aa947582b96693956cae44225b34258b71a1e7837971e6cac7a67312d8ac4d",
++      "burst.limitCut": "70f9e1234467f4d793cd8c502254d85805b1343b2cc73b0bec1277a91c8ea836",
+       "burst.morePlan": "d3b38262e9e2f438058459c31a766ec3cc4c2f942556f7b0f4c57400bae00a66",
+       "burst.run": "00d60e31a4e6b8344d4201f25a6a7dee770713107f6d097abb01559d32b17f26",
+       "burst.edit": "464c4ffd019e1e9691dcf0537c797353ef2b1c1d4833d3d463e5b74ae4547344",
+@@ -60171,14 +60171,14 @@
+       "burst.editItems": "8dc9a2fae5cc0ef4d6358ab613a7f8ab6f8a2028faea768b3632c290401076c9",
+       "burst.save": "1509f561f2416598629b886ad7d3c05a7e221e4e0675c84bbff4ee6d9e03913d",
+       "burst.back": "76900f1bfd16c8d4dd3d25e6f46638d7165aee23883ccea6bfe071c514421769",
+-      "burst.statusLabel": "a06b6e6b1520b1d17408f0b9ab778717c1e7751dd70222f7c595ffe99fa40c6b",
++      "burst.statusLabel": "59f8a7787bc02bc358bbbe264d58a94017382e84c8e763c2f87b8132e9a029b8",
+       "burst.status.queued": "6e293a8c009e001103199768f7bcbea1729c59f9fc1ef2748958757f47ab99ed",
+       "burst.status.running": "f4ccae29e1bb0c20a124570a1b43f4347ea94bba9f84ffdfddd9c7445b126128",
+       "burst.status.done": "11a6767d5674c7e45f7e00dc525762275b3a48491ad6045427d2609cc496c516",
+       "burst.status.failed": "031a8f0f659df890dfd53c92e45295b0f14c997185bae46e168831e403b273f7",
+       "burst.status.cancelled": "d353a99eb4556847ceeb3c306ac886cf6b4fa13043eb1864b9aeb0607fd5f2cc",
+       "burst.error.action": "eaabdae7501a97bffb6edc4d169c0ed1001cacf054a540b800269b5a5dc71d9f",
+-      "activity.tool.team.burst": "a428ef884fef890152ff2d92cdf967e73f5198522e9e6aa1a7bc25c1c55857d7",
++      "activity.tool.team.burst": "8c13f73ba145c6268d87f4ca5499e61d189bece0085616d8488926f403646e8f",
+       "settings.experimental.usbPhoneTakeover": "831cdc89b2e989e104bbdd7985875e02a7b0b93c5efe095f265832af5f1e130e",
+       "settings.experimental.usbPhoneTakeoverShort": "888f5cd74903ff3df2d68e1026cf6cb0bafbf8275156c3b1ec0e4133b873fd7a",
+       "settings.experimental.usbPhoneTakeoverDetail": "5eb3537bc77eb35417bee4ba9fb4acc94c0bd2be31a30a5a8c7f8d6cd5e0395e",
+@@ -99461,13 +99461,13 @@
+       "server.checkBack.started": "65fea36da026916e99f81c23b26bd6204cd870d003bdde01b25e43f0fe8704c3",
+       "server.checkBack.cancelled": "2bc90e45e77b2d3a20a1d8a3bd9c6674080fb2897563103dcfdde6e267a33f22",
+       "server.checkBack.failed": "cab3bc124333339d06dc937a01b485c192040fad067a74e7558db8df3e2b0dda",
+-      "server.burst.preview": "71bf5ed62dde5f9243e0a0fa9424256286de9cc21f4de9f23d25336df2f70592",
+-      "server.burst.running": "53d59d9d040fd98b57f805e37ff9cb41145a78c58b5b5ce135d6b839e42a7f76",
+-      "server.burst.merging": "c7c5ede08049d9dc07dd7a03a88f51d9f2b3b9dbf7b1953aef5521202ba9376d",
+-      "server.burst.done": "5891775ff0c4c6b3321bd0bc0770f15072f9cda93b5e5b8ff349e4c4588f7b87",
+-      "server.burst.cancelled": "c52ff759eeea9dda78421e319479d764bbfbf56979ecb1c3c9484b146c961d9d",
++      "server.burst.preview": "a961f8edb90e6726d44eeed8b77b390e677dd8024314bd4d368ca5ae5d6b818d",
++      "server.burst.running": "2ff6ff014ec983f3be1526e76e19b0c2ab09cf081af01d07cf3496133651c16f",
++      "server.burst.merging": "19860ca50ca74364508b3bce6d3c04305286d5f86b3c128ec15da99a029d14d2",
++      "server.burst.done": "ea5bc446f24a8f0fc7ca29bb44307dbc5bdd51bfe5bd18366035f95cdb4f6046",
++      "server.burst.cancelled": "96bcf7b49ba4aab5cfd975355056d388e530630d772a2e82fc638cd3645b683f",
+       "server.burst.partFailed": "150a954f38a188525cabed20503a44266def58af019a9554685d66d8546474b5",
+-      "server.burst.partsHeader": "9c7ffb44cfb7dad1b14e022df57856e22839fcbdcd605ac0822dd974ebf57485",
++      "server.burst.partsHeader": "1bcc0cc20e7c120958709a0a0093d6f5a085b099dce38208b5fe314674e05041",
+       "server.teammates.stillWaiting": "f5d915f496a35993463feaa0359a3e77ac14e224f3b365646c097ecd3d026d66",
+       "server.teammates.stillWaitingCard": "e47736ead3eacf2f055b30756720eb908b5ef888f688a85d73c08d84b3fcad0e",
+       "server.teammates.approvalAsk.one": "ef2fee818f0c92dda506eb0fef3bb8ef5afdda656ca4269707fe0cb89d12aefc",
+@@ -99991,10 +99991,10 @@
+       "chat.activity.messagePerson": "6c11b4a74ed3ef985e592e79cbd723b2d9178608b02bf9cd434ba43a05921d26",
+       "chat.activity.sizeKb": "d9d1c27eca50964a8a636142d74dcaa709a3fe72f7a89e8c02bea20acb3a21a2",
+       "chat.activity.sizeMb": "b65bb27bce8fdb9d7ff92dcd218da3b13861217b71c7924446fab171f9a7ef8f",
+-      "burst.title": "b33f72b32ca20dd1fc4a325726e7298915311f221e765f6531a06a0ad5f81d71",
++      "burst.title": "850f874511831d7b41adf90d0a98329abededce62a6d972e499b843c922ab611",
+       "burst.plan": "08c0a2853e1117b0fa331e96c463f91d21091db3fdc278ec7f8804028f7e0814",
+       "burst.moreItems": "ecccea94c62457a718fff608b635a8fdeb2a9d43b60a9db2680fa35e800b5dd6",
+-      "burst.limitCut": "17aa947582b96693956cae44225b34258b71a1e7837971e6cac7a67312d8ac4d",
++      "burst.limitCut": "70f9e1234467f4d793cd8c502254d85805b1343b2cc73b0bec1277a91c8ea836",
+       "burst.morePlan": "d3b38262e9e2f438058459c31a766ec3cc4c2f942556f7b0f4c57400bae00a66",
+       "burst.run": "00d60e31a4e6b8344d4201f25a6a7dee770713107f6d097abb01559d32b17f26",
+       "burst.edit": "464c4ffd019e1e9691dcf0537c797353ef2b1c1d4833d3d463e5b74ae4547344",
+@@ -100016,7 +100016,7 @@
+       "burst.editItems": "8dc9a2fae5cc0ef4d6358ab613a7f8ab6f8a2028faea768b3632c290401076c9",
+       "burst.save": "1509f561f2416598629b886ad7d3c05a7e221e4e0675c84bbff4ee6d9e03913d",
+       "burst.back": "76900f1bfd16c8d4dd3d25e6f46638d7165aee23883ccea6bfe071c514421769",
+-      "burst.statusLabel": "a06b6e6b1520b1d17408f0b9ab778717c1e7751dd70222f7c595ffe99fa40c6b",
++      "burst.statusLabel": "59f8a7787bc02bc358bbbe264d58a94017382e84c8e763c2f87b8132e9a029b8",
+       "burst.status.queued": "6e293a8c009e001103199768f7bcbea1729c59f9fc1ef2748958757f47ab99ed",
+       "burst.status.running": "f4ccae29e1bb0c20a124570a1b43f4347ea94bba9f84ffdfddd9c7445b126128",
+       "burst.status.done": "11a6767d5674c7e45f7e00dc525762275b3a48491ad6045427d2609cc496c516",
+@@ -102328,7 +102328,7 @@
+       "activity.tool.team.skillManage": "6716185a8a8dbcd78961f63812ff7f7dce35d749bdab0a74c267123dd362fb1b",
+       "activity.tool.team.skillsList": "d2b2973f40d15850b319b4f80652273369d2743a05c54d13daab6e47b2a9af05",
+       "activity.tool.team.startThread": "71984a2e5a3afb3ccc7bca8e3977ccb78a9296a8e5b6c8c6fc5a301cace67561",
+-      "activity.tool.team.burst": "a428ef884fef890152ff2d92cdf967e73f5198522e9e6aa1a7bc25c1c55857d7",
++      "activity.tool.team.burst": "8c13f73ba145c6268d87f4ca5499e61d189bece0085616d8488926f403646e8f",
+       "activity.tool.team.toolResultRead": "a89078274b81fb0f30432dd4099eca009d395d8e9cb68a6afcbd80b597b683f8",
+       "activity.tool.team.unpublishPage": "f184c8a2f397bfce0ea60eb97d3270ffd49969f4976685698819f5f004f9c4d2",
+       "activity.tool.team.updateHtml": "b250c79d42ce06740efb8eb7552173ac7c5dec01166fb9474e3898dfb57a01b4",
+@@ -103848,7 +103848,7 @@
+       "serverError.backup.dataQueryRunning": "b412ac7ec19b026c4677d0f5697a2e1e74256a2f51cbeacd2b109c30bc696faf",
+       "serverError.backup.dataCloseFailed": "de031917c6f9b852e0941933ab277d9be4a7a677d04c5dfcff17501f1fe71d5e",
+       "serverError.backup.tooLargeData": "71d051039603fac5c541ff4c7eefbe1defdfc96948efc52860a7e59ba84f8752",
+-      "serverError.backup.legacyBursts": "3cad10f97da5ce398204d1e6e483537605b1e874f4147a7e92e1e7263b5ae830",
++      "serverError.backup.legacyBursts": "14350672a080e109e44ff647c4275eff8d401d6b9cf2c90c622ee4874d032670",
+       "activity.tool.team.whatChanged": "1bcbf1dcad4ffe4950cdae6b868f8a81fabe5f9da2d92abc3cef577e25fee639",
+       "native.lendTray.typing": "5bb860619c3695e8804791c205e27ed08ed8e1f833ed0e63ccb4e8e008471f06",
+       "chat.notice.waitingPasswordElsewhere": "97cacd0a74d5204ef08cc8bc8e98a7510c0b4cc40e43a828e09c6ec945f868f2",
+diff --git a/src/locales/zh-tw.json b/src/locales/zh-tw.json
+index ec14d9f..13c0d72 100644
+--- a/src/locales/zh-tw.json
++++ b/src/locales/zh-tw.json
+@@ -10283,13 +10283,13 @@
+   "computer.recovery.restartTitle": "停止並重新啟動這台雲端電腦。開著的程式會被關閉；檔案會保留。",
+   "computer.recovery.replace": "取代電腦",
+   "computer.recovery.replaceTitle": "刪除這台雲端電腦並給機器人一台新的。只存在上面的檔案會遺失。",
+-  "server.burst.preview": "平行處理已就緒：{count} 個任務。按卡片上的「執行」開始。",
+-  "server.burst.running": "平行處理進行中：{total} 個中已完成 {done} 個，失敗 {failed} 個。",
+-  "server.burst.merging": "平行處理已結束：正在彙整成一個結果。",
+-  "server.burst.done": "平行處理已結束：{total} 個中已完成 {done} 個，失敗 {failed} 個。",
+-  "server.burst.cancelled": "平行處理已取消。",
++  "server.burst.preview": "蜂群已就緒：{count} 個任務。按卡片上的「執行」開始。",
++  "server.burst.running": "蜂群進行中：{total} 個中已完成 {done} 個，失敗 {failed} 個。",
++  "server.burst.merging": "蜂群已結束：正在彙整成一個結果。",
++  "server.burst.done": "蜂群已結束：{total} 個中已完成 {done} 個，失敗 {failed} 個。",
++  "server.burst.cancelled": "蜂群已取消。",
+   "server.burst.partFailed": "未完成（{reason}）",
+-  "server.burst.partsHeader": "這次平行處理的各部分結果（依完成順序）：{task}",
++  "server.burst.partsHeader": "這次蜂群的各部分結果（依完成順序）：{task}",
+   "server.reach.runNoTerminal": "這次執行無法執行指令：{model} 在 My Cloud 上沒有終端機。要執行指令，這個例行工作需要有終端機的模型，例如 Claude 或 Codex。",
+   "server.reach.runNoTerminalCloud": "這次執行無法執行指令：{model} 在 My Cloud 上沒有終端機。要執行指令，這個例行工作需要有終端機的模型，例如 Claude 或 Codex，或在雲端桌面上執行。",
+   "server.reach.modelNoTerminal": "{model} 無法單獨在 My Cloud 上執行指令，所以 {bot} 無法再在這裡執行指令碼或程式。",
+@@ -10307,10 +10307,10 @@
+   "composer.command.forkDesc": "從最新一則文字訊息建立分支",
+   "serverError.forkBusy": "請等目前對話執行結束後再建立分支。",
+   "serverError.forkNoText": "目前對話還沒有可用來建立分支的文字訊息。",
+-  "burst.title": "平行處理：{task}",
++  "burst.title": "蜂群：{task}",
+   "burst.plan": "{count} 個任務 · {model} · 同時 {parallel} 個 · 約 {minutes} 分鐘",
+   "burst.moreItems": "還有 {count} 個",
+-  "burst.limitCut": "{requested} 個任務中將執行 {total} 個：目前方案每次平行處理最多 {limit} 個。",
++  "burst.limitCut": "{requested} 個任務中將執行 {total} 個：目前方案每個蜂群最多 {limit} 個。",
+   "burst.morePlan": "Pro 可同時執行更多。",
+   "burst.run": "執行",
+   "burst.edit": "編輯",
+@@ -10332,14 +10332,14 @@
+   "burst.editItems": "每行一個任務",
+   "burst.save": "儲存",
+   "burst.back": "返回",
+-  "burst.statusLabel": "平行處理：{status}",
++  "burst.statusLabel": "蜂群：{status}",
+   "burst.status.queued": "等待中",
+   "burst.status.running": "執行中",
+   "burst.status.done": "完成",
+   "burst.status.failed": "失敗",
+   "burst.status.cancelled": "已取消",
+   "burst.error.action": "操作沒有成功，請稍後再試。",
+-  "activity.tool.team.burst": "平行處理",
++  "activity.tool.team.burst": "蜂群",
+   "devices.computers.pairButton": "配對電腦",
+   "devices.computers.title": "你的其他電腦",
+   "devices.computers.pairTitle": "配對另一台電腦",
+diff --git a/src/locales/zh.json b/src/locales/zh.json
+index 721b36d..6cd9a68 100644
+--- a/src/locales/zh.json
++++ b/src/locales/zh.json
+@@ -10172,21 +10172,21 @@
+   "computer.recovery.restartTitle": "停止并重新启动这台云电脑。打开的程序会被关闭；文件会保留。",
+   "computer.recovery.replace": "替换电脑",
+   "computer.recovery.replaceTitle": "删除这台云电脑并给机器人一台新的。只在上面的文件会丢失。",
+-  "server.burst.preview": "并行处理已就绪：{count} 个任务。按卡片上的“运行”开始。",
+-  "server.burst.running": "并行处理进行中：{total} 个中已完成 {done} 个，失败 {failed} 个。",
+-  "server.burst.merging": "并行处理已结束：正在汇总成一个结果。",
+-  "server.burst.done": "并行处理已结束：{total} 个中已完成 {done} 个，失败 {failed} 个。",
+-  "server.burst.cancelled": "并行处理已取消。",
++  "server.burst.preview": "蜂群已就绪：{count} 个任务。按卡片上的“运行”开始。",
++  "server.burst.running": "蜂群进行中：{total} 个中已完成 {done} 个，失败 {failed} 个。",
++  "server.burst.merging": "蜂群已结束：正在汇总成一个结果。",
++  "server.burst.done": "蜂群已结束：{total} 个中已完成 {done} 个，失败 {failed} 个。",
++  "server.burst.cancelled": "蜂群已取消。",
+   "server.burst.partFailed": "未完成（{reason}）",
+-  "server.burst.partsHeader": "这次并行处理的各部分结果（按完成顺序）：{task}",
++  "server.burst.partsHeader": "这次蜂群的各部分结果（按完成顺序）：{task}",
+   "composer.command.burstDesc": "同时运行一项工作的多个部分，然后汇总结果",
+   "composer.command.forkDesc": "从最新一条文本消息创建分支",
+   "serverError.forkBusy": "请等当前会话运行结束后再创建分支。",
+   "serverError.forkNoText": "当前会话还没有可用来创建分支的文本消息。",
+-  "burst.title": "并行处理：{task}",
++  "burst.title": "蜂群：{task}",
+   "burst.plan": "{count} 个任务 · {model} · 同时 {parallel} 个 · 约 {minutes} 分钟",
+   "burst.moreItems": "还有 {count} 个",
+-  "burst.limitCut": "{requested} 个任务中将运行 {total} 个：当前方案每次并行处理最多 {limit} 个。",
++  "burst.limitCut": "{requested} 个任务中将运行 {total} 个：当前方案每个蜂群最多 {limit} 个。",
+   "burst.morePlan": "Pro 可同时运行更多。",
+   "burst.run": "运行",
+   "burst.edit": "编辑",
+@@ -10208,14 +10208,14 @@
+   "burst.editItems": "每行一个任务",
+   "burst.save": "保存",
+   "burst.back": "返回",
+-  "burst.statusLabel": "并行处理：{status}",
++  "burst.statusLabel": "蜂群：{status}",
+   "burst.status.queued": "等待中",
+   "burst.status.running": "运行中",
+   "burst.status.done": "完成",
+   "burst.status.failed": "失败",
+   "burst.status.cancelled": "已取消",
+   "burst.error.action": "操作没有成功，请稍后再试。",
+-  "activity.tool.team.burst": "并行处理",
++  "activity.tool.team.burst": "蜂群",
+   "devices.computers.pairButton": "配对电脑",
+   "devices.computers.title": "你的其他电脑",
+   "devices.computers.pairTitle": "配对另一台电脑",

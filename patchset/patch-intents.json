@@ -107,7 +107,7 @@
       "title": "后端会话内核、有界商视口引擎、中英文流式零暂扣与多 Bot 气泡隔离",
       "category": "conversation",
       "lastLiveRelease": "v0.1.181-hotupdate-043",
-      "stagedInRelease": "v0.1.181-hotupdate-067",
+      "stagedInRelease": "v0.1.181-hotupdate-089",
       "designIntents": [
         {
           "id": "T04-VIEWPORT-BUBBLES",
@@ -124,7 +124,7 @@
       "title": "跨引擎工具预算与 Schema 净化、SWR 连接器、并发车道与运行时自愈",
       "category": "runtime",
       "lastLiveRelease": "v0.1.181-hotupdate-046",
-      "stagedInRelease": "v0.1.181-hotupdate-068",
+      "stagedInRelease": "v0.1.181-hotupdate-089",
       "designIntents": [
         {
           "id": "T05-ROOM-PARALLEL",
@@ -182,7 +182,7 @@
       "title": "前缀缓存 18 锚点切分、L3 离轮清零、技能语境化与温热引擎池限流",
       "category": "performance",
       "lastLiveRelease": "v0.1.181-hotupdate-046",
-      "stagedInRelease": "v0.1.181-hotupdate-076",
+      "stagedInRelease": "v0.1.181-hotupdate-089",
       "designIntents": [
         {
           "id": "T07-ACP-POOL-CAP",
@@ -298,7 +298,7 @@
       "title": "Electron 桌面壳集成、Ad-hoc 官方自动更新守卫与服务端总接线",
       "category": "desktop-integration",
       "lastLiveRelease": "v0.1.181-hotupdate-046",
-      "stagedInRelease": "v0.1.181-hotupdate-074",
+      "stagedInRelease": "v0.1.181-hotupdate-089",
       "designIntents": [
         {
           "id": "T11-UPDATER-GUARD",
@@ -370,6 +370,23 @@
           "patch": "PATCH-074 / TOPIC-07,11,12,13",
           "title": "Antigravity 回合中途额度耗尽自动交接续跑、恢复会话 step-101 识别、Gemini 子族冷却隔离与 Codex 裸模型兜底",
           "intent": "回合中途触发 Antigravity 额度耗尽且无外部不可逆副作用、无审批/取消或挂起卡片时，自动拦截末尾额度警告横幅并写入已完成步骤交接单切换下一可用账号续跑；放行 session/resume 插入的 SYSTEM_MESSAGE_STEP_TYPE (101) 零工作序列触发起点换号；冷启动无需预热内存登录集即可准确识别可用备号并保持 gemini-argon/gemini-carbon/gemini 冷却族独立；全池同时耗尽时将跨机迁移的 provider::model 归一化为本机可用 Codex 裸模型接管兜底。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        }
+      ]
+    },
+    {
+      "id": "TOPIC-15",
+      "title": "/swarm 多路并发工作流、/burst 静默兼容别名与运行中命令独立排队机制",
+      "category": "runtime",
+      "lastLiveRelease": null,
+      "stagedInRelease": "v0.1.181-hotupdate-089",
+      "designIntents": [
+        {
+          "id": "INTENT-089-SWARM-WORKFLOW-AND-TURN-COMMANDS",
+          "patch": "PATCH-089 / TOPIC-15, TOPIC-04, TOPIC-05, TOPIC-07, TOPIC-11, TOPIC-14",
+          "title": "/swarm 多路并发工作流、/burst 静默向后兼容别名、运行中斜杠命令独立回合排队与小模型 403 拒绝回退",
+          "intent": "用户输入 /swarm（及静默兼容别名 /burst）时在消息气泡生成可审查/编辑并行分片的 Swarm 卡片，点击 Run 后按受控并发扇出并在卡片及合并回复呈示；Agent 工具面导出 swarm 工具并通过 RENAMED_AGENTS_TOOLS 将旧名 burst 静默映射至 swarm（5 份工具目录黄金快照与 55 KB 预算门禁全达标）；会话忙碌期间发送 /swarm、/goal、/learn 等回合级命令经 server/turn-commands.ts (ownTurn + coalesceIdentity) 进入独立排队回合而不被误注入在途回合 steering，且兼容回复引用前缀展开；小模型遭遇 403 模型权限拒绝时自动经 quickFallback 回退至当前会话主模型并同步持久化任务模型；saveConfig() 完整持久化 burst.maxParallel 配置节。",
           "check": "hotupdate_integrity_and_no_restart_drop",
           "blocking": true
         }
@@ -913,6 +930,226 @@
           "blocking": true
         }
       ]
+    },
+    "v0.1.181-hotupdate-081": {
+      "previousReleaseId": "v0.1.181-hotupdate-080",
+      "deltaPatches": [
+        "PATCH-081"
+      ],
+      "summary": "额度中断工作活跃叶节点精准扫描、跨 Bot 父子委派树自底向上原地恢复、例行任务原位重排及双入口扁平一键恢复条（零伪造用户消息）",
+      "designIntents": [
+        {
+          "id": "INTENT-081-NATIVE-QUOTA-INTERRUPTED-WORK-RECOVERY",
+          "patch": "PATCH-081 / TOPIC-03, TOPIC-04, TOPIC-05, TOPIC-11, TOPIC-14",
+          "title": "额度中断工作零伪造消息原生恢复引擎与全局/单会话一键恢复 UI",
+          "intent": "严禁通过批量发送『继续』用户消息恢复中断任务：后端沿 activePath 识别停留在额度耗尽叶节点且未被后续消息推进的单聊、房间、父子委派树与定时例行任务，联动反重力号池 hasReadyAlternative、limitClock 与 limitTakeover 划分 ready/cooling；0 工具调用回合原位复用原 userMessage，中途已执行工具回合自动生成步骤交接单以 cardContinuation 原地续跑并保持原 WorkOrigin/authority；父子委派树严格自底向上先重开失败叶子子任务并将已结算父节点置回 waiting 待子任务完成后经 inbox 自动唤醒；前端在顶栏 strips、收件箱与错误行提供扁平一键恢复及明细直跳入口。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        }
+      ]
+    },
+    "v0.1.181-hotupdate-082": {
+      "previousReleaseId": "v0.1.181-hotupdate-081",
+      "deltaPatches": [
+        "PATCH-082"
+      ],
+      "summary": "宿主机休眠时长单调检测与运行时排队/停滞超时精确扣除、等待态委派父会话失败原因精准提取（不误将首轮正常正文包入红框）、Antigravity 档位后缀模型 ID 反向拼接适配",
+      "designIntents": [
+        {
+          "id": "INTENT-082-HOST-SLEEP-AWAKE-DURATION-DEDUCTION",
+          "patch": "PATCH-082 / TOPIC-05, TOPIC-11",
+          "title": "宿主机休眠时长单调检测扣除与委派树失败卡片原因精准呈示",
+          "intent": "Runtime 通过挂钟与单调时钟偏斜（skew > 5s，有界窗口 256 条）精确扣除 [anchor, now] 内的宿主机休眠时长，防止跨夜合盖休眠唤醒后误将等待子任务的委派树判为 stalled，同时保留真实唤醒态超时门禁；server/index.ts 统一优先展示 child.outcomeDetail 而非首轮正常正文 child.result。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        },
+        {
+          "id": "INTENT-082-ANTIGRAVITY-SUFFIXED-MODEL-ID-REVERSE-MATCH",
+          "patch": "PATCH-082 / TOPIC-07, TOPIC-05",
+          "title": "Antigravity 裸模型 ID + variant 向带档位后缀模型目录的反向适配",
+          "intent": "normalizeAntigravityTurn 在裸模型未直接命中 offeredModels 且无法做后缀拆分时，优先按显式 variant 拼接 rawModel-variant 匹配，无显式 variant 时按 high/medium/low/extra-low 顺位匹配可用后缀模型 ID，消除目录仅声明带档位后缀模型时的 Unknown model ID 报错。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        }
+      ]
+    },
+    "v0.1.181-hotupdate-083": {
+      "previousReleaseId": "v0.1.181-hotupdate-082",
+      "deltaPatches": [
+        "PATCH-083"
+      ],
+      "summary": "根治反重力子进程拉取谷歌云端实时模型目录（loadCodeAssist）遭遇瞬时网络 EOF 导致模型表为空并伪装报出 Unknown model ID 的启动中断：在未发 prompt 零副作用起点自动淘汰空表污染子进程并执行最多 2 次有界退避重连，同时校准无档位未提供裸模型的 Fail-Closed 拒绝契约",
+      "designIntents": [
+        {
+          "id": "INTENT-083-ACP-CATALOG-EOF-SUBPROCESS-EVICTION-AND-BOUNDED-RESPAWN",
+          "patch": "PATCH-083 / TOPIC-05, TOPIC-07",
+          "title": "ACP 已验证目录模型启动前空表拒绝自动淘汰污染子进程与 2 次有界无感重连",
+          "intent": "当请求模型已存在于实例验证目录 catalog.models，但在未发送 prompt 且零输出的纯起点收到子进程 Unknown model ID / model not found / does not advertise model（如 agy acp 调 loadCodeAssist 遭遇瞬时 EOF 致内存模型表为空）时，立即淘汰关闭该污染子进程（stale-models）并按 [350ms, 1000ms] 最多无感重连 2 次（支持 Stop 即时取消）；未在 catalog.models 中的模型保持 0 重试 Fail-Closed。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        }
+      ]
+    },
+    "v0.1.181-hotupdate-084": {
+      "previousReleaseId": "v0.1.181-hotupdate-083",
+      "deltaPatches": [
+        "PATCH-084"
+      ],
+      "summary": "修复由同僚开启后被人工接管发言或执行会话分叉的对话在离开页面后被误折入辅助会话/从侧边栏与页签消失的问题，并在分叉跳转时自动保留原会话与新分叉双页签及展开所属分组",
+      "designIntents": [
+        {
+          "id": "INTENT-084-PERSON-ADOPTED-AND-FORKED-CONVERSATION-VISIBILITY",
+          "patch": "PATCH-084 / TOPIC-03, TOPIC-04, TOPIC-05",
+          "title": "人工发言接管及被分叉源会话常驻显示与分叉双页签保持",
+          "intent": "服务端 toWireTask 在不暴露私有时间戳 askedAt 的前提下派生布尔标记 personAsked: true；前后端通过统一谓词 isPersonAdoptedThread 与 forkSourceThreadIds 将用户发过言或被分叉过的机器人开启会话视为用户自有会话，在高级模式侧边栏、简单模式侧边栏、标准页签、键盘循环切换及删除回退选择中离开当前页后常驻可见（纯后台未接管辅助会话保持自动折叠）；分叉执行时同步将原会话与分叉会话写入会话访问页签并自动展开折叠分组。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        }
+      ]
+    },
+    "v0.1.181-hotupdate-085": {
+      "previousReleaseId": "v0.1.181-hotupdate-084",
+      "deltaPatches": [
+        "PATCH-085"
+      ],
+      "summary": "修复 Antigravity 额度查询超时后 fallback 在已触发 AbortSignal 上遗漏捕获 Promise 拒绝，导致多账号池并发泄漏 TimeoutError 触发 crash-guard STORM_LIMIT=10 连续重启（exit 70）打断对话的问题",
+      "designIntents": [
+        {
+          "id": "INTENT-085-ANTIGRAVITY-QUOTA-TIMEOUT-NO-ORPHAN-REJECTION",
+          "patch": "PATCH-085 / TOPIC-13",
+          "title": "Antigravity 额度查询超时信号已中止时吞掉孤儿 Promise 拒绝并短路 fallback",
+          "intent": "untilAborted 在 signal.aborted 为真时先对传入 work 绑定 void work.catch(() => {}) 再返回 deadline 拒绝，postJson 与 antigravityQuotaWindows 在 signal.aborted 时提前短路不再向两个端点发起必败请求，杜绝网络/代理超时场景下泄漏未捕获 TimeoutError 触发 crash-guard 服务重启。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        }
+      ]
+    },
+    "v0.1.181-hotupdate-086": {
+      "previousReleaseId": "v0.1.181-hotupdate-085",
+      "deltaPatches": [
+        "PATCH-086"
+      ],
+      "summary": "修复 Antigravity 号池在 Claude 等第三方模型上的分模型限额轮换：支持 Third-party quota reached 横幅识别与零感知同轮换号、解析原生 CLI JSON quotaResetTimeStamp、防止 token 加权桶（如 3p-weekly 87% 已触发限额）被实时额度对账误清冷却、按模型族聚合池级额度视图并将冷却账本独立持久化跨重载保留",
+      "designIntents": [
+        {
+          "id": "INTENT-086-ANTIGRAVITY-PER-MODEL-CLAUDE-QUOTA-ROTATION",
+          "patch": "PATCH-086 / TOPIC-07, TOPIC-12, TOPIC-13",
+          "title": "Antigravity 号池 Claude (Third-party) 与 Gemini 分模型独立限额识别、同轮无感轮换与防对账误清",
+          "intent": "ANTIGRAVITY_QUOTA_BANNER 完整覆盖 Third-party/Model/Individual quota reached 横幅，使 Claude 起点限额触发 TurnUsageLimitRefusedError 同轮无感顺位切换至下一有 Claude 额度账号且中途限额横幅不泄漏到聊天流；AccountPoolCooldownLedger 与 LimitTakeover 在上游实际拒绝且同 resetTime 窗口尚未滚动重置（usedPercent > 0）时保持拒绝冷却不被 <99.5% 摘要读数误清，同时保持 Gemini 与 Claude (shared) 冷却互不阻塞，支持独立持久化 account-pool-cooldowns.json 及按模型族聚合 readPoolPlanWindows。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        }
+      ]
+    },
+    "v0.1.181-hotupdate-087": {
+      "previousReleaseId": "v0.1.181-hotupdate-086",
+      "deltaPatches": [
+        "PATCH-087"
+      ],
+      "summary": "根治多机器人房间与对话页实时推送偶发漏显及未读游标滞留：前端 POST /api/events/scope 实行按连接单飞串行化与单调 scopeSeq、服务端拒绝旧序号逆序覆盖、补齐 SIDEBAR_INLINE 断点联动；为可见话题新增 1500ms 宽限期滞后自愈补拉看门狗（实时到达零多余请求、按 expectedAt 防轮询）；修复切回房间话题与窗口重获焦点时自动清未读（严守手动标为未读与 Room Home 边界）。",
+      "designIntents": [
+        {
+          "id": "INTENT-087-SSE-SCOPE-SERIALIZATION-AND-MONOTONIC-SEQ",
+          "patch": "PATCH-087 / TOPIC-04, TOPIC-11",
+          "title": "SSE 视图范围更新单飞串行化、单调 scopeSeq 防乱序覆盖与视口断点联动",
+          "intent": "live-events.ts 按连接单飞串行发送 POST /api/events/scope 并递增 scopeSeq（支持 A->B->A 往返自动重同步与重连重置），服务端 sse-view-scope.ts 与 server/index.ts 通过 shouldApplyScopeSeq 拒绝迟到旧序号覆盖且保持旧客户端 100% 向后兼容；store.tsx 同步订阅 SIDEBAR_INLINE 媒体查询变化刷新视图范围。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        },
+        {
+          "id": "INTENT-087-VISIBLE-THREAD-LAG-SELFHEAL-AND-FOCUS-READ",
+          "patch": "PATCH-087 / TOPIC-04",
+          "title": "可见话题摘要时间领先本地消息 1500ms 自动补拉自愈与切回/聚焦自动清未读",
+          "intent": "held-tails.ts 在可见真实话题（排除 Room Home、空白新对话与加载中分屏）的 lastThreadOrderAt 严格领先本地最新消息且 1500ms 宽限期后仍未追平时，按 expectedAt 单次去重触发 refreshStaleThread 自动补齐漏推消息；read-visible.ts 与 store.tsx 在显式切回房间话题及窗口恢复聚焦时自动同步清未读，同时严格保留手动标为未读（heldUnread/markedUnread）与 Room Home 隔离边界。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        }
+      ]
+    },
+    "v0.1.181-hotupdate-088": {
+      "previousReleaseId": "v0.1.181-hotupdate-087",
+      "deltaPatches": [
+        "PATCH-088"
+      ],
+      "summary": "MacBook (PATCH-087) 与 Mac mini 5 项独有提交（91967f0 / dcfefaa / b300bf7 / f4d1021 / facf4d3）无损合流：房间话题视图保持与聚焦/切页未读同步统一（含 StoreProvider stateBeforeAction 预快照修复）、单专员多派工默认自动并行与显式串行保留、外发工具分类器 ACP 路径/命令展示标题（如 .local/share/）去误判并兼容 MCP Tool/Run 包装外发拦截、IDE Markdown 全屏阅览与单挂载节点零重渲染原生 CSS zoom（50%–250%）视图缩放（接入 Layer modal NativeOcclusionRegistry 并清除未门控 backdrop-blur）。",
+      "designIntents": [
+        {
+          "id": "INTENT-088-ROOM-THREAD-VIEW-PRESERVATION-AND-READ-SYNC",
+          "patch": "PATCH-088 / TOPIC-03, TOPIC-04",
+          "title": "房间话题视图在重选/聚焦同步中保持不误跳主页且 StoreProvider 预快照可靠清未读",
+          "intent": "省略 roomView 的 select 保持当前 roomViewByGroup[room.id] 视图态而不把房间话题踢回主页；StoreProvider 在 rawDispatch 前捕获 stateBeforeAction 使乐观清未读后仍可靠发送 POST /api/{bots,groups}/:id/read；useReadShownChatOnFocus 与 reconcileVisibleReadOnFocus 在 Room Home、房间话题、分屏右栏与手动标为未读场景下严格互补且零重复请求。",
+          "check": "no_tabs_split_regression",
+          "blocking": true
+        },
+        {
+          "id": "INTENT-088-AUTO-PARALLEL-TEAMMATE-DISPATCH-AND-OUTBOUND-GUARD",
+          "patch": "PATCH-088 / TOPIC-05, TOPIC-07, TOPIC-11, TOPIC-13",
+          "title": "单专员多派工默认自动并行（显式 standing 保留串行）与外发工具分类器防 ACP 路径误判",
+          "intent": "同一回合或目标常驻线程忙碌时省略 thread 参数对同一专员多次调用 coordinate_bots 自动分叉并行工作线程/房间车道，显式传入 thread=\"standing\" 或具体 threadId 时严格保持串行排队；isOutboundTool 与 outwardActions 通过标识符门禁与 MCP Tool/Run 前缀解包消除含 .local/share/ 的 ACP 路径/Shell 标题误判，畅通中途切号交接同时拦截真实外发工具。",
+          "check": "room_parallel_lanes",
+          "blocking": true
+        },
+        {
+          "id": "INTENT-088-MARKDOWN-FULLSCREEN-AND-ZERO-RERENDER-CSS-ZOOM",
+          "patch": "PATCH-088 / TOPIC-01, TOPIC-02",
+          "title": "IDE Markdown 全屏阅读器（Layer 原生视图遮挡注册 + 零默认背景模糊）与单节点零重渲染 CSS zoom 缩放",
+          "intent": "IDE Markdown 预览支持 50%–250% 原生 CSS zoom 缩放与全屏阅读（标准/宽屏切换、Esc 逐层退出、双指捏合与快捷键缩放），通过单一持久离屏挂载节点迁移保持 ChatMarkdown 0 重渲染，并经 Layer modal 接入 NativeOcclusionRegistry 且零未门控 backdrop-blur。",
+          "check": "no_ide_regression",
+          "blocking": true
+        }
+      ]
+    },
+    "v0.1.181-hotupdate-089": {
+      "previousReleaseId": "v0.1.181-hotupdate-088",
+      "deltaPatches": [
+        "PATCH-089"
+      ],
+      "summary": "定向回移上游 v0.1.208 /swarm 多路并发工作流（#9893 / #10572 / bb0d8cf3b / #10103）：新增 TOPIC-15（0015-swarm-workflow.patch）并原位刷新 TOPIC-04/05/07/11/14（15 专题 OVERLAPS=0），实现 /swarm 命令与 swarm 工具、/burst 静默向后兼容别名、运行中斜杠命令独立排队（防误走 steering）、小模型 403 拒绝自动回退会话主模型及 burst.maxParallel 配置持久化（已通过 @合契 独立复验 PASS，暂存待统一激活）。",
+      "designIntents": [
+        {
+          "id": "INTENT-089-SWARM-WORKFLOW-AND-TURN-COMMANDS",
+          "patch": "PATCH-089 / TOPIC-15, TOPIC-04, TOPIC-05, TOPIC-07, TOPIC-11, TOPIC-14",
+          "title": "/swarm 多路并发工作流、/burst 静默向后兼容别名、运行中斜杠命令独立回合排队与小模型 403 拒绝回退",
+          "intent": "用户输入 /swarm（及静默兼容别名 /burst）时在消息气泡生成可审查/编辑并行分片的 Swarm 卡片，点击 Run 后按受控并发扇出并在卡片及合并回复呈示；Agent 工具面导出 swarm 工具并通过 RENAMED_AGENTS_TOOLS 将旧名 burst 静默映射至 swarm（5 份工具目录黄金快照与 55 KB 预算门禁全达标）；会话忙碌期间发送 /swarm、/goal、/learn 等回合级命令经 server/turn-commands.ts (ownTurn + coalesceIdentity) 进入独立排队回合而不被误注入在途回合 steering，且兼容回复引用前缀展开；小模型遭遇 403 模型权限拒绝时自动经 quickFallback 回退至当前会话主模型并同步持久化任务模型；saveConfig() 完整持久化 burst.maxParallel 配置节。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        }
+      ]
+    },
+    "v0.1.181-hotupdate-090": {
+      "previousReleaseId": "v0.1.181-hotupdate-089",
+      "deltaPatches": [
+        "PATCH-090"
+      ],
+      "summary": "定向回移并安全加固 Script Skill Burgers 受限脚本工作流运行时（#8736 / psychoscript@0.12.0）：新增 TOPIC-16（0016-script-skill-burgers.patch，21 独占文件）并原位刷新 TOPIC-07/11（16 专题 669 文件 OVERLAPS=0），实现基于 psychoscript 受限 VM 与 HMAC-SHA256 封印快照的可暂停/跨进程恢复脚本技能、R1~R6 六重治理门禁（私有技能限定、context_scope 校验、非 Full Access 禁写、自动提炼禁写 references/script.md、cwd 防符号链接逃逸与密钥脱敏）、@甄技 9,118 历史负例 0% 误注的 12 词触发清单及 D3 轨道 1 免重签 skills/ 叠加全链路验签（@合契 终审 PASS，已正式晋升 updates/）。",
+      "designIntents": [
+        {
+          "id": "INTENT-090-SCRIPT-SKILL-BURGERS-AND-SKILLS-OVERLAY",
+          "patch": "PATCH-090 / TOPIC-16, TOPIC-07, TOPIC-11",
+          "title": "Script Skill Burgers 受限脚本工作流、六重安全治理门禁与轨道 1 内置技能热更叠加验签",
+          "intent": "经审阅启用的私有技能在 references/script.md 声明单个 js 代码块后可通过 run_workflow 按名运行，在 ask.ai/ask.decide 处以 HMAC-SHA256 封印快照暂停并支持跨进程单次恢复与 journal 确定性回放（Antigravity CLI 55 KB 工具预算全档位达标）；强制执行私有技能白名单、context_scope 语境守卫、非 Full Access 拒止 shell/file/写操作 app 步骤、自动复盘禁写 references/script.md 与 cwd 符号链接逃逸拦截；热更包随附 skills/ 并经 build/apply/publish-remote/pull-and-apply 全量 SHA-256 Fail-Closed 验签叠加。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        }
+      ]
+    },
+    "v0.1.181-hotupdate-091": {
+      "previousReleaseId": "v0.1.181-hotupdate-090",
+      "deltaPatches": [
+        "PATCH-091"
+      ],
+      "summary": "定向回移上游 Brave 独立浏览器支持（#10856 / dcae0c03b + 98a34e7cd + 6162db6df）：新增 TOPIC-17（0017-brave-independent-browser.patch，29 独占文件）并原位刷新 TOPIC-05/11/14/15（17 专题 698 文件 OVERLAPS=0），实现跨平台 Brave 自动发现（macOS 单次缓存探测）、@brave / -brave 独立配置目录隔离、browserRetirement 切换与登出优雅退场协调器及设置页 BotBrowserRow 16 语种选择器（@合契 终审 PASS，已正式晋升 updates/）。",
+      "designIntents": [
+        {
+          "id": "INTENT-091-BRAVE-STANDALONE-BROWSER-AND-RETIREMENT",
+          "patch": "PATCH-091 / TOPIC-17, TOPIC-05, TOPIC-11, TOPIC-14, TOPIC-15",
+          "title": "Brave 独立浏览器配置目录隔离、引擎切换退场串行化与设置页 16 语种选择",
+          "intent": "内置浏览器同时支持双引擎（agent-browser 与 ChromeEngine）按 browserEngine.browser 选用本机安装的 Brave（macOS LaunchServices 仅首次启动缓存探测一次，不作周期轮询）；为每个 Bot 与共享配置分配独立于 Chrome 的 Brave 专属 profile（@brave / -brave）并在删除或登出时双端联动清理；切换浏览器或登出期间通过 browserRetirement 等待旧浏览器进程彻底退出并拒绝中途跨浏览器并发写入；设置页提供 16 语种 BotBrowserRow 选择与缺失回落提示。",
+          "check": "hotupdate_integrity_and_no_restart_drop",
+          "blocking": true
+        }
+      ]
     }
-  }
+  },
+  "updatedAt": "2026-12-27T07:05:29.997455+00:00"
 }

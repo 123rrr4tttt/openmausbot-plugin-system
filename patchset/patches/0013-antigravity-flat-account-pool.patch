@@ -1,9 +1,31 @@
+diff --git a/packages/phone-protocol/src/outbound.ts b/packages/phone-protocol/src/outbound.ts
+index a0f57d2..7179e2f 100644
+--- a/packages/phone-protocol/src/outbound.ts
++++ b/packages/phone-protocol/src/outbound.ts
+@@ -90,12 +90,17 @@ export function isReadOnlyTool(name: string): boolean {
+ /** The built-in agents server's X research tools only read X: x_post reads a post, it does not post one. */
+ const AGENTS_X_READS = /^(?:mcp__agents__|agents__|agents_)?x_(?:search|user_posts|post|profile)$/;
+ 
++/** Only real tool identifiers (e.g. GMAIL_SEND_EMAIL, mcp__server__tool, gmail.send) are tokenized as outbound verbs;
++ * free-form display titles such as file paths ("File .../.local/share/...") or shell command lines are never tool IDs. */
++const TOOL_IDENTIFIER = /^[A-Za-z0-9_.:-]+$/;
++
+ /** Does this tool send something to someone, or move money? */
+ export function isOutboundTool(name: string): boolean {
+   // A raw API call from the workbench can do anything an app tool can, and
+   // nothing here can read which; it is treated as a send.
+   if (name === "COMPOSIO_PROXY_EXECUTE" || RAW_API_ACTION.test(name)) return true;
+   if (AGENTS_X_READS.test(name)) return false;
++  if (!TOOL_IDENTIFIER.test(name)) return false;
+   const tokens = actionTokens(name);
+   if (tokens.length === 0) return false;
+   if (isReadOnlyTool(name)) return false;
 diff --git a/server/account-pool-cooldown.ts b/server/account-pool-cooldown.ts
 new file mode 100644
-index 0000000..15ed3b7
+index 0000000..678ea4f
 --- /dev/null
 +++ b/server/account-pool-cooldown.ts
-@@ -0,0 +1,280 @@
+@@ -0,0 +1,425 @@
 +// Decoupled runtime availability & cooldown ledger for flat account pools.
 +//
 +// Design invariant:
@@ -17,14 +39,21 @@ index 0000000..15ed3b7
 +//        earliest-expiring account is still probed so an unannounced upstream reset
 +//        never deadlocks the pool).
 +
++import { readFileSync, statSync } from "node:fs";
++
++import { writeFileAtomic } from "./atomic.ts";
++
 +export type PoolCooldownReason = "quota" | "model" | "credits" | "rate-limit" | "signed-out";
++export type PoolCooldownSource = "refusal" | "meter";
 +
 +export interface PoolCooldownEntry {
 +  poolId: string;
 +  accountId: string;
-+  /** Quota family (e.g. "gemini", "claude") or "*" for account-wide holds (e.g. signed-out). */
++  /** Quota family (e.g. "gemini", "shared") or "*" for account-wide holds (e.g. signed-out). */
 +  family: string;
 +  reason: PoolCooldownReason;
++  /** Whether recorded from an actual turn refusal ("refusal") or proactive live usage meter ("meter"). */
++  source?: PoolCooldownSource;
 +  notedAt: number;
 +  /** Advisory cooldown end timestamp (epoch ms). May be cleared early by live resets. */
 +  until: number;
@@ -41,6 +70,7 @@ index 0000000..15ed3b7
 +
 +export interface MarkCooldownInput {
 +  reason: PoolCooldownReason;
++  source?: PoolCooldownSource;
 +  resetsAt?: number;
 +  /** Fallback duration (ms) when resetsAt is absent or invalid. */
 +  fallbackMs?: number;
@@ -63,6 +93,8 @@ index 0000000..15ed3b7
 +const MAX_COOLDOWN_MS = 7 * 24 * 60 * 60_000;
 +/** Quota usage strictly below this threshold means upstream has available allowance again. */
 +const RESET_AVAILABLE_PERCENT = 99.5;
++/** Tolerance between an upstream refusal's reset timestamp and its live usage window's reset timestamp. */
++const SAME_RESET_MS = 5 * 60_000;
 +
 +export function normalizeQuotaFamily(family: string | undefined | null): string {
 +  const trimmed = (family ?? "").trim().toLowerCase();
@@ -84,16 +116,113 @@ index 0000000..15ed3b7
 +  return `${poolId}\0${accountId}\0${family}`;
 +}
 +
++interface PersistedCooldownFile {
++  version: 1;
++  entries: PoolCooldownEntry[];
++}
++
 +export class AccountPoolCooldownLedger {
 +  private readonly entries = new Map<string, PoolCooldownEntry>();
 +  private readonly now: () => number;
++  private readonly file?: string;
++  private lastFileMtimeMs: number | null = null;
 +
-+  constructor(options?: { now?: () => number }) {
++  constructor(options?: { now?: () => number; file?: string }) {
 +    this.now = options?.now ?? Date.now;
++    this.file = options?.file;
++    if (this.file) this.loadFromDisk();
++  }
++
++  private fileMtime(): number | null {
++    if (!this.file) return null;
++    try {
++      return statSync(this.file).mtimeMs;
++    } catch {
++      return null;
++    }
++  }
++
++  private loadFromDisk(): void {
++    if (!this.file) return;
++    const mtime = this.fileMtime();
++    this.lastFileMtimeMs = mtime;
++    this.entries.clear();
++    if (mtime === null) return;
++    let parsed: PersistedCooldownFile | null = null;
++    try {
++      parsed = JSON.parse(readFileSync(this.file, "utf8")) as PersistedCooldownFile;
++    } catch {
++      return;
++    }
++    const currentNow = this.now();
++    for (const item of Array.isArray(parsed?.entries) ? parsed.entries : []) {
++      if (
++        !item ||
++        typeof item.poolId !== "string" ||
++        typeof item.accountId !== "string" ||
++        typeof item.family !== "string" ||
++        typeof item.reason !== "string" ||
++        item.reason === "signed-out" ||
++        typeof item.until !== "number" ||
++        !Number.isFinite(item.until) ||
++        item.until <= currentNow
++      ) {
++        continue;
++      }
++      const normFamily = normalizeQuotaFamily(item.family);
++      this.entries.set(entryKey(item.poolId, item.accountId, normFamily), {
++        poolId: item.poolId,
++        accountId: item.accountId,
++        family: normFamily,
++        reason: item.reason,
++        ...(item.source === "meter" || item.source === "refusal" ? { source: item.source } : {}),
++        notedAt: typeof item.notedAt === "number" && Number.isFinite(item.notedAt) ? item.notedAt : currentNow,
++        until: item.until,
++        ...(typeof item.resetsAt === "number" && Number.isFinite(item.resetsAt) ? { resetsAt: item.resetsAt } : {}),
++        ...(typeof item.message === "string" && item.message ? { message: item.message } : {}),
++      });
++    }
++  }
++
++  private syncFromDisk(): void {
++    if (!this.file) return;
++    const mtime = this.fileMtime();
++    if (mtime === this.lastFileMtimeMs) return;
++    if (mtime === null) {
++      for (const [key, entry] of this.entries) {
++        if (entry.reason !== "signed-out") this.entries.delete(key);
++      }
++      this.lastFileMtimeMs = null;
++      return;
++    }
++    const signedOutEntries = [...this.entries.entries()].filter(([, e]) => e.reason === "signed-out");
++    this.loadFromDisk();
++    for (const [k, e] of signedOutEntries) this.entries.set(k, e);
++  }
++
++  private saveToDisk(): void {
++    if (!this.file) return;
++    const currentNow = this.now();
++    const persisted: PoolCooldownEntry[] = [];
++    for (const [key, entry] of this.entries) {
++      if (entry.until <= currentNow) {
++        this.entries.delete(key);
++        continue;
++      }
++      if (entry.reason === "signed-out") continue;
++      persisted.push({ ...entry });
++    }
++    try {
++      writeFileAtomic(this.file, JSON.stringify({ version: 1, entries: persisted } satisfies PersistedCooldownFile), { mode: 0o600 });
++      this.lastFileMtimeMs = this.fileMtime();
++    } catch {
++      // Best-effort runtime cache persistence; never fail turn dispatch.
++    }
 +  }
 +
 +  /** Record a transient cooldown for (poolId, accountId, family). Does not mutate static pool config. */
 +  markCooled(poolId: string, accountId: string, family: string, input: MarkCooldownInput): PoolCooldownEntry {
++    this.syncFromDisk();
 +    const currentNow = this.now();
 +    const normFamily = input.reason === "signed-out" ? ALL_FAMILIES : normalizeQuotaFamily(family);
 +    const hasValidReset = typeof input.resetsAt === "number" && Number.isFinite(input.resetsAt) && input.resetsAt > currentNow;
@@ -101,22 +230,26 @@ index 0000000..15ed3b7
 +      ? input.resetsAt!
 +      : currentNow + Math.max(1_000, input.fallbackMs ?? defaultCooldownMs(input.reason));
 +    const until = Math.min(rawUntil, currentNow + MAX_COOLDOWN_MS);
++    const source: PoolCooldownSource = input.source ?? "refusal";
 +    const entry: PoolCooldownEntry = {
 +      poolId,
 +      accountId,
 +      family: normFamily,
 +      reason: input.reason,
++      source,
 +      notedAt: currentNow,
 +      until,
 +      ...(hasValidReset ? { resetsAt: input.resetsAt } : {}),
 +      ...(input.message ? { message: input.message } : {}),
 +    };
 +    this.entries.set(entryKey(poolId, accountId, normFamily), entry);
++    if (input.reason !== "signed-out") this.saveToDisk();
 +    return { ...entry };
 +  }
 +
 +  /** Active cooldown affecting (poolId, accountId, family), auto-evicting expired entries. */
 +  activeCooldown(poolId: string, accountId: string, family: string = ALL_FAMILIES): PoolCooldownEntry | null {
++    this.syncFromDisk();
 +    const currentNow = this.now();
 +    const normFamily = normalizeQuotaFamily(family);
 +    const keysToCheck = normFamily === ALL_FAMILIES
@@ -124,41 +257,50 @@ index 0000000..15ed3b7
 +      : [entryKey(poolId, accountId, ALL_FAMILIES), entryKey(poolId, accountId, normFamily)];
 +
 +    let active: PoolCooldownEntry | null = null;
++    let evicted = false;
 +    for (const key of keysToCheck) {
 +      const entry = this.entries.get(key);
 +      if (!entry) continue;
 +      if (entry.until <= currentNow) {
 +        this.entries.delete(key);
++        if (entry.reason !== "signed-out") evicted = true;
 +        continue;
 +      }
 +      if (!active || entry.until > active.until) active = entry;
 +    }
++    if (evicted) this.saveToDisk();
 +    return active ? { ...active } : null;
 +  }
 +
 +  /** List all currently active cooldowns for an account (or entire pool if accountId omitted). */
 +  listActive(poolId: string, accountId?: string): PoolCooldownEntry[] {
++    this.syncFromDisk();
 +    const currentNow = this.now();
 +    const out: PoolCooldownEntry[] = [];
++    let evicted = false;
 +    for (const [key, entry] of this.entries) {
 +      if (entry.until <= currentNow) {
 +        this.entries.delete(key);
++        if (entry.reason !== "signed-out") evicted = true;
 +        continue;
 +      }
 +      if (entry.poolId !== poolId) continue;
 +      if (accountId !== undefined && entry.accountId !== accountId) continue;
 +      out.push({ ...entry });
 +    }
++    if (evicted) this.saveToDisk();
 +    return out;
 +  }
 +
 +  /** Explicitly clear cooldowns for an account (all families if family omitted). */
 +  clearAccount(poolId: string, accountId: string, family?: string): number {
++    this.syncFromDisk();
 +    if (family !== undefined) {
 +      const normFamily = normalizeQuotaFamily(family);
 +      let removed = 0;
 +      if (this.entries.delete(entryKey(poolId, accountId, normFamily))) removed++;
 +      if (normFamily !== ALL_FAMILIES && this.entries.delete(entryKey(poolId, accountId, ALL_FAMILIES))) removed++;
++      if (removed > 0) this.saveToDisk();
 +      return removed;
 +    }
 +    let removed = 0;
@@ -169,11 +311,13 @@ index 0000000..15ed3b7
 +        removed++;
 +      }
 +    }
++    if (removed > 0) this.saveToDisk();
 +    return removed;
 +  }
 +
 +  /** Explicitly clear all cooldowns for an entire pool. */
 +  clearPool(poolId: string): number {
++    this.syncFromDisk();
 +    let removed = 0;
 +    const prefix = `${poolId}\0`;
 +    for (const key of this.entries.keys()) {
@@ -182,15 +326,18 @@ index 0000000..15ed3b7
 +        removed++;
 +      }
 +    }
++    if (removed > 0) this.saveToDisk();
 +    return removed;
 +  }
 +
 +  /**
 +   * Reconcile runtime cooldowns against live usage windows reported by the provider.
 +   * Because upstream quotas can reset early (or plans can upgrade), any family whose
-+   * live usage windows all show remaining quota (< 99.5% used) immediately clears its cooldown.
++   * live usage windows show remaining quota (< 99.5% used) and whose refusing reset
++   * window has rolled or cleared immediately unlocks its cooldown.
 +   */
 +  reconcileUsage(poolId: string, accountId: string, windows: readonly UsageResetSignal[]): { cleared: string[] } {
++    this.syncFromDisk();
 +    const byFamily = new Map<string, UsageResetSignal[]>();
 +    for (const win of windows) {
 +      const normFamily = normalizeQuotaFamily(win.family);
@@ -200,6 +347,7 @@ index 0000000..15ed3b7
 +    }
 +
 +    const cleared: string[] = [];
++    let mutated = false;
 +    const currentNow = this.now();
 +    const accountHold = this.entries.get(entryKey(poolId, accountId, ALL_FAMILIES));
 +    const accountSignedOut = Boolean(accountHold && accountHold.reason === "signed-out" && accountHold.until > currentNow);
@@ -219,8 +367,21 @@ index 0000000..15ed3b7
 +          const key = entryKey(poolId, accountId, target);
 +          const existing = this.entries.get(key);
 +          if (!existing || existing.reason === "signed-out") continue;
++          // Google's token-weighted buckets (e.g. 3p-weekly for Claude Opus) can refuse a turn with QUOTA_EXHAUSTED
++          // naming that bucket's exact resetTime while retrieveUserQuotaSummary still reports usedPercent < 99.5%
++          // (e.g. 87% used, insufficient remaining allowance for the model). Keep a real turn-refusal cooldown active
++          // while that exact non-empty window has not yet rolled past its reset timestamp.
++          const sameUnresetWindow = existing.source !== "meter"
++            && existing.resetsAt !== undefined
++            && group.some((w) => {
++              if (!Number.isFinite(w.usedPercent) || w.usedPercent <= 0 || !w.resetsAt) return false;
++              const parsed = Date.parse(w.resetsAt);
++              return Number.isFinite(parsed) && Math.abs(parsed - existing.resetsAt!) <= SAME_RESET_MS;
++            });
++          if (sameUnresetWindow) continue;
 +          this.entries.delete(key);
 +          cleared.push(target);
++          mutated = true;
 +        }
 +        continue;
 +      }
@@ -239,14 +400,20 @@ index 0000000..15ed3b7
 +        if (!existing) {
 +          this.markCooled(poolId, accountId, target, {
 +            reason: "quota",
++            source: "meter",
 +            ...(requiredReset !== undefined ? { resetsAt: requiredReset } : {}),
 +          });
 +        } else if (requiredReset !== undefined) {
-+          existing.until = Math.min(requiredReset, currentNow + MAX_COOLDOWN_MS);
-+          existing.resetsAt = requiredReset;
++          const nextUntil = Math.min(requiredReset, currentNow + MAX_COOLDOWN_MS);
++          if (existing.until !== nextUntil || existing.resetsAt !== requiredReset) {
++            existing.until = nextUntil;
++            existing.resetsAt = requiredReset;
++            mutated = true;
++          }
 +        }
 +      }
 +    }
++    if (mutated) this.saveToDisk();
 +    return { cleared };
 +  }
 +
@@ -320,10 +487,10 @@ index 0000000..70aa6d0
 +});
 diff --git a/server/account-pool.test.ts b/server/account-pool.test.ts
 new file mode 100644
-index 0000000..c43cf76
+index 0000000..387ed47
 --- /dev/null
 +++ b/server/account-pool.test.ts
-@@ -0,0 +1,643 @@
+@@ -0,0 +1,767 @@
 +import { mkdtempSync, rmSync } from "node:fs";
 +import { tmpdir } from "node:os";
 +import { join } from "node:path";
@@ -901,6 +1068,130 @@ index 0000000..c43cf76
 +      usedPercent: 100,
 +      resetsAt: new Date(now + 30 * 60_000).toISOString(),
 +    });
++  });
++
++  it("rotates Claude (shared 3p) and Gemini independently across accounts, preserves sub-99.5% token-weighted 3p refusal cooldowns across live usage polls, and persists cooldowns", async () => {
++    const dir = makeTempDir();
++    let now = Date.parse("2026-12-21T11:15:00.000Z");
++    const cooldownFile = join(dir, "account-pool-cooldowns.json");
++    const store = new AccountPoolStore({ dataDir: dir, now: () => now });
++    const cooldowns = new AccountPoolCooldownLedger({ now: () => now, file: cooldownFile });
++
++    // Slot 1 (fen): Gemini 4% used (ready), 3p-weekly 100% used (exhausted)
++    // Slot 2 (1):   Gemini 100% used (exhausted), 3p-weekly 86.97% used (refuses Claude Opus at reset=2026-12-23T13:33:52Z)
++    // Slot 3 (12):  Gemini 62.6% used (ready), 3p-weekly 53.96% used (ready)
++    const s1 = store.addAccount("antigravity", "antigravityAgent", { displayName: "fen" });
++    const s2 = store.addAccount("antigravity", "antigravityAgent", { displayName: "1" });
++    const s3 = store.addAccount("antigravity", "antigravityAgent", { displayName: "12" });
++
++    const s1ClaudeReset = Date.parse("2026-12-21T17:52:09.000Z");
++    const s2GeminiReset = Date.parse("2026-12-22T13:14:20.000Z");
++    const s2ClaudeReset = Date.parse("2026-12-23T13:33:52.000Z");
++
++    const usageBySlot = new Map<string, Array<{ id: string; family: string; name: string; kind: "session" | "weekly"; usedPercent: number; resetsAt?: string }>>([
++      [s1.accountId, [
++        { id: "gemini-weekly", family: "Gemini", name: "Weekly", kind: "weekly", usedPercent: 4.1, resetsAt: "2026-12-28T10:37:33.000Z" },
++        { id: "gemini-5h", family: "Gemini", name: "5-hour", kind: "session", usedPercent: 8.5, resetsAt: "2026-12-21T14:20:02.000Z" },
++        { id: "3p-weekly", family: "Claude & GPT (shared)", name: "Weekly", kind: "weekly", usedPercent: 100, resetsAt: new Date(s1ClaudeReset).toISOString() },
++      ]],
++      [s2.accountId, [
++        { id: "gemini-weekly", family: "Gemini", name: "Weekly", kind: "weekly", usedPercent: 100, resetsAt: new Date(s2GeminiReset).toISOString() },
++        { id: "3p-weekly", family: "Claude & GPT (shared)", name: "Weekly", kind: "weekly", usedPercent: 86.97, resetsAt: new Date(s2ClaudeReset).toISOString() },
++        { id: "3p-5h", family: "Claude & GPT (shared)", name: "5-hour", kind: "session", usedPercent: 50, resetsAt: "2026-12-21T13:19:58.000Z" },
++      ]],
++      [s3.accountId, [
++        { id: "gemini-weekly", family: "Gemini", name: "Weekly", kind: "weekly", usedPercent: 62.6, resetsAt: "2026-12-25T09:48:02.000Z" },
++        { id: "gemini-5h", family: "Gemini", name: "5-hour", kind: "session", usedPercent: 31.3, resetsAt: "2026-12-21T12:58:34.000Z" },
++        { id: "3p-weekly", family: "Claude & GPT (shared)", name: "Weekly", kind: "weekly", usedPercent: 54.0, resetsAt: "2026-12-23T13:33:52.000Z" },
++        { id: "3p-5h", family: "Claude & GPT (shared)", name: "5-hour", kind: "session", usedPercent: 7.7, resetsAt: "2026-12-21T15:03:13.000Z" },
++      ]],
++    ]);
++
++    const fakes = new Map<string, ReturnType<typeof makeFakeSubInstance>>();
++    const controller = new AntigravityPoolController({
++      poolId: "antigravity",
++      driverKind: "antigravityAgent",
++      store,
++      cooldowns,
++      removeProfile: vi.fn(async () => {}),
++      readUsageWindows: async (account) => usageBySlot.get(account.accountId) ?? [],
++      createRawInstance: (account) => {
++        const fake = makeFakeSubInstance(account, {
++          onSendTurn: async (turn) => {
++            if (account.accountId === s2.accountId && turn.model === "claude-opus-5-5") {
++              throw new TurnUsageLimitRefusedError(
++                "refused-s2-claude",
++                "Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 50h18m52s.",
++                s2ClaudeReset,
++                "model",
++              );
++            }
++            return { turnId: `ok-${account.displayName}-${turn.model}` };
++          },
++        });
++        fakes.set(account.accountId, fake);
++        return fake.instance;
++      },
++    });
++
++    // Startup plan usage poll pre-cools s1 on "shared" (3p-weekly=100%) and s2 on "gemini" (gemini-weekly=100%).
++    await controller.readPoolPlanWindows({ now: () => now });
++    expect(cooldowns.activeCooldown("antigravity", s1.accountId, "shared")).not.toBeNull();
++    expect(cooldowns.activeCooldown("antigravity", s1.accountId, "gemini")).toBeNull();
++    expect(cooldowns.activeCooldown("antigravity", s2.accountId, "gemini")).not.toBeNull();
++
++    // First Claude turn (even on a thread holding an old s2 cursor and empty transcript: []) skips s1, hits s2 refusal, and rolls straight to s3!
++    const claudeRes1 = await controller.sendTurn({
++      threadId: "t-claude",
++      text: "optimize mod tech tree",
++      model: "claude-opus-5-5",
++      resumeCursor: `omb-agy-slot:v1:${s2.accountId}:28fb1d0b`,
++      transcript: [],
++    });
++    expect(claudeRes1.turnId).toBe("ok-12-claude-opus-5-5");
++    expect(fakes.get(s1.accountId) ?? { sent: [] }).toMatchObject({ sent: [] });
++    expect(fakes.get(s2.accountId)?.sent).toHaveLength(1);
++    expect(fakes.get(s3.accountId)?.sent).toHaveLength(1);
++
++    // Next background live usage poll reports s2's 3p-weekly STILL at 86.97% with the same resetTime (s2ClaudeReset):
++    // it must NOT wipe s2's refusal cooldown, and aggregated plan windows must show s1's Gemini + s3's Claude!
++    now += 60_000;
++    const planAfterRefusal = await controller.readPoolPlanWindows({ now: () => now });
++    expect(cooldowns.activeCooldown("antigravity", s2.accountId, "shared")?.resetsAt).toBe(s2ClaudeReset);
++    expect(planAfterRefusal?.weekly).toMatchObject({ available: true, usedPercent: 4.1 });
++    expect(planAfterRefusal?.models.find((m) => m.name === "Claude & GPT (shared)")?.windows).toContainEqual(
++      expect.objectContaining({ label: "Weekly", usedPercent: 54.0 }),
++    );
++
++    // Subsequent Claude turn skips BOTH s1 and s2 immediately (0 wasted probes on s2) -> straight to s3!
++    const claudeRes2 = await controller.sendTurn({
++      threadId: "t-claude-2",
++      text: "next claude request",
++      model: "claude-opus-5-5",
++    });
++    expect(claudeRes2.turnId).toBe("ok-12-claude-opus-5-5");
++    expect(fakes.get(s2.accountId)?.sent).toHaveLength(1);
++    expect(fakes.get(s3.accountId)?.sent).toHaveLength(2);
++
++    // Meanwhile Gemini requests still dispatch to s1 (fen), unaffected by s1's Claude exhaustion!
++    const geminiRes = await controller.sendTurn({
++      threadId: "t-gemini",
++      text: "gemini request",
++      model: "gemini-4-neon",
++    });
++    expect(geminiRes.turnId).toBe("ok-fen-gemini-4-neon");
++    expect(fakes.get(s1.accountId)?.sent).toHaveLength(1);
++
++    // Reloading the cooldown ledger from disk preserves s2's Claude refusal cooldown across hot-update reloads/restarts.
++    const reloadedCooldowns = new AccountPoolCooldownLedger({ now: () => now, file: cooldownFile });
++    expect(reloadedCooldowns.activeCooldown("antigravity", s2.accountId, "shared")?.resetsAt).toBe(s2ClaudeReset);
++
++    // Once s2's 3p-weekly window rolls forward to a new reset cycle, reconcileUsage unlocks s2 immediately.
++    usageBySlot.set(s2.accountId, [
++      { id: "3p-weekly", family: "Claude & GPT (shared)", name: "Weekly", kind: "weekly", usedPercent: 12, resetsAt: new Date(s2ClaudeReset + 7 * 86_400_000).toISOString() },
++    ]);
++    await controller.readPoolPlanWindows({ now: () => now });
++    expect(cooldowns.activeCooldown("antigravity", s2.accountId, "shared")).toBeNull();
 +  });
 +});
 +
@@ -2092,10 +2383,10 @@ index ea61f3b..dec23d9 100644
    }
 diff --git a/server/drivers/antigravity-pool.ts b/server/drivers/antigravity-pool.ts
 new file mode 100644
-index 0000000..ac8148a
+index 0000000..1232430
 --- /dev/null
 +++ b/server/drivers/antigravity-pool.ts
-@@ -0,0 +1,953 @@
+@@ -0,0 +1,1023 @@
 +// Pooled Antigravity ProviderInstance & runtime controller.
 +//
 +// Exposes a single logical `antigravity` engine to all bots, threads, and routines while
@@ -2321,6 +2612,12 @@ index 0000000..ac8148a
 +      .catch(() => {});
 +  }
 +
++  private probePoolUsage(): void {
++    for (const account of this.getPoolRecord().accounts) {
++      if (account.enabled) this.probeAccountUsage(account);
++    }
++  }
++
 +  private async readSlot<T>(account: PoolAccount, work: () => Promise<T>): Promise<T> {
 +    const id = account.accountId;
 +    if (this.maintenance.has(id) || this.disposed) throw new Error("账号正在维护。");
@@ -2404,8 +2701,7 @@ index 0000000..ac8148a
 +          message: event.message,
 +        });
 +      }
-+      const account = this.subInstances.get(accountId)?.account;
-+      if (account && family.startsWith("gemini")) this.probeAccountUsage(account);
++      this.probePoolUsage();
 +    } else if (event.type === "turn.completed") {
 +      if (event.ok && !active.limited && event.stopReason !== "cancelled" && event.stopReason !== "interrupted") {
 +        this.signedIn.add(accountId);
@@ -2608,12 +2904,14 @@ index 0000000..ac8148a
 +        ? cursor.startsWith(prefix) ? cursor.slice(prefix.length) : undefined
 +        : account.profileKey === this.poolId ? cursor : undefined;
 +      const switchingAccount = cursor ? !ownedCursor : prevAccountId !== undefined && prevAccountId !== accountId;
-+      if (switchingAccount && cursor && !turn.recoveryText?.trim()) {
++      const hasEmptyTranscript = Array.isArray(turn.transcript) && turn.transcript.length === 0;
++      const rebuildText = turn.recoveryText?.trim() ? turn.recoveryText : (hasEmptyTranscript ? turn.text : undefined);
++      if (switchingAccount && cursor && !rebuildText) {
 +        lastError ??= new Error("Cannot safely resume an unowned Antigravity session without recovery text.");
 +        continue;
 +      }
 +      const adaptedTurn: SendTurnInput = switchingAccount
-+        ? { ...turn, resumeCursor: undefined, sessionReset: true, text: turn.recoveryText ?? turn.text }
++        ? { ...turn, resumeCursor: undefined, sessionReset: true, text: rebuildText ?? turn.recoveryText ?? turn.text }
 +        : { ...turn, resumeCursor: ownedCursor };
 +
 +      const active: ActiveAccountTurn = { accountId, family, requests: new Set(), rebuilt: switchingAccount && !!cursor, limited: false };
@@ -2636,7 +2934,7 @@ index 0000000..ac8148a
 +              message: error.message,
 +            });
 +          }
-+          if (enabledAccounts.length > 1 && family.startsWith("gemini")) this.probeAccountUsage(account);
++          if (enabledAccounts.length > 1) this.probePoolUsage();
 +          lastError = error;
 +          continue;
 +        }
@@ -2793,39 +3091,102 @@ index 0000000..ac8148a
 +      }),
 +    );
 +
-+    const isGeminiExhausted = (windows: readonly AntigravityUsageWindow[]): boolean => {
-+      const gemini = windows.filter((w) => normalizeQuotaFamily(w.family) === "gemini");
-+      return gemini.some((w) => Number.isFinite(w.usedPercent) && w.usedPercent >= 99.5);
++    const isFamilyExhausted = (windows: readonly AntigravityUsageWindow[], normFamily: string): boolean => {
++      const matching = windows.filter((w) => normalizeQuotaFamily(w.family) === normFamily);
++      return matching.some((w) => Number.isFinite(w.usedPercent) && w.usedPercent >= 99.5);
 +    };
 +
-+    for (const entry of readings) {
-+      if (!entry.eligible || entry.windows.length === 0) continue;
-+      if (!isGeminiExhausted(entry.windows) && !this.cooldowns.activeCooldown(this.poolId, entry.account.accountId, "gemini")) {
-+        return antigravityPlanWindows(entry.windows);
-+      }
-+    }
-+
-+    // Do not report the whole pool exhausted while an unprobed eligible account remains uncooled.
-+    const hasUnprobedReady = readings.some(
-+      (entry) => entry.eligible && entry.windows.length === 0 && !this.cooldowns.activeCooldown(this.poolId, entry.account.accountId, "gemini"),
++    const readyGemini = readings.find(
++      (entry) =>
++        entry.eligible &&
++        entry.windows.some((w) => normalizeQuotaFamily(w.family) === "gemini") &&
++        !isFamilyExhausted(entry.windows, "gemini") &&
++        !this.cooldowns.activeCooldown(this.poolId, entry.account.accountId, "gemini"),
 +    );
-+    if (hasUnprobedReady) return null;
++    // Do not report the whole pool exhausted while an unprobed eligible account remains uncooled on default Gemini.
++    if (!readyGemini) {
++      const hasUnprobedReady = readings.some(
++        (entry) =>
++          entry.eligible &&
++          entry.windows.length === 0 &&
++          !this.cooldowns.activeCooldown(this.poolId, entry.account.accountId, "gemini"),
++      );
++      if (hasUnprobedReady) return null;
++    }
 +
 +    const withWindows = readings.filter((entry) => entry.eligible && entry.windows.length > 0);
 +    if (withWindows.length === 0) return null;
 +
-+    const resetStamp = (entry: (typeof withWindows)[number]): number => {
-+      const cd = this.cooldowns.activeCooldown(this.poolId, entry.account.accountId, "gemini");
++    const observedNormFamilies: string[] = [];
++    for (const entry of withWindows) {
++      for (const win of entry.windows) {
++        const nf = normalizeQuotaFamily(win.family);
++        if (!observedNormFamilies.includes(nf)) observedNormFamilies.push(nf);
++      }
++    }
++
++    const resetStampFor = (entry: (typeof withWindows)[number], normFamily: string): number => {
++      const cd = this.cooldowns.activeCooldown(this.poolId, entry.account.accountId, normFamily);
 +      if (cd) return cd.resetsAt ?? cd.until;
 +      const stamps = entry.windows
-+        .filter((w) => normalizeQuotaFamily(w.family) === "gemini" && w.usedPercent >= 99.5 && w.resetsAt)
++        .filter((w) => normalizeQuotaFamily(w.family) === normFamily && w.usedPercent >= 99.5 && w.resetsAt)
 +        .map((w) => Date.parse(w.resetsAt!))
 +        .filter((ms) => Number.isFinite(ms));
 +      return stamps.length > 0 ? Math.max(...stamps) : Number.POSITIVE_INFINITY;
 +    };
 +
-+    const earliest = [...withWindows].sort((a, b) => resetStamp(a) - resetStamp(b))[0]!;
-+    return antigravityPlanWindows(earliest.windows);
++    const mergedWindows: AntigravityUsageWindow[] = [];
++    for (const normFamily of observedNormFamilies) {
++      const familyEntries = withWindows.filter((entry) =>
++        entry.windows.some((w) => normalizeQuotaFamily(w.family) === normFamily),
++      );
++      const readyEntry = familyEntries.find(
++        (entry) =>
++          !isFamilyExhausted(entry.windows, normFamily) &&
++          !this.cooldowns.activeCooldown(this.poolId, entry.account.accountId, normFamily),
++      );
++      if (readyEntry) {
++        mergedWindows.push(...readyEntry.windows.filter((w) => normalizeQuotaFamily(w.family) === normFamily));
++        continue;
++      }
++      const hasUnprobedFamilyReady = readings.some(
++        (entry) =>
++          entry.eligible &&
++          entry.windows.length === 0 &&
++          !this.cooldowns.activeCooldown(this.poolId, entry.account.accountId, normFamily),
++      );
++      if (hasUnprobedFamilyReady) continue;
++
++      const earliest = [...familyEntries].sort((a, b) => resetStampFor(a, normFamily) - resetStampFor(b, normFamily))[0];
++      if (!earliest) continue;
++      const cd = this.cooldowns.activeCooldown(this.poolId, earliest.account.accountId, normFamily);
++      const familyWins = earliest.windows.filter((w) => normalizeQuotaFamily(w.family) === normFamily);
++      const anyAlreadyFull = familyWins.some((w) => w.usedPercent >= 99.5);
++      if (!anyAlreadyFull && cd) {
++        const targetReset = cd.resetsAt;
++        let marked = false;
++        for (const w of familyWins) {
++          const wReset = w.resetsAt ? Date.parse(w.resetsAt) : Number.NaN;
++          if (!marked && targetReset !== undefined && Number.isFinite(wReset) && Math.abs(wReset - targetReset) <= 5 * 60_000) {
++            mergedWindows.push({ ...w, usedPercent: 100 });
++            marked = true;
++          } else {
++            mergedWindows.push(w);
++          }
++        }
++        if (!marked && familyWins[0]) {
++          mergedWindows[mergedWindows.length - familyWins.length] = {
++            ...familyWins[0],
++            usedPercent: 100,
++            ...(targetReset !== undefined ? { resetsAt: new Date(targetReset).toISOString() } : {}),
++          };
++        }
++      } else {
++        mergedWindows.push(...familyWins);
++      }
++    }
++
++    return mergedWindows.length > 0 ? antigravityPlanWindows(mergedWindows) : null;
 +  }
 +
 +  addAccount(input?: { displayName?: string }): PoolAccount {
@@ -3077,8 +3438,53 @@ index 2c82bd3..e600d34 100644
      expect(quota!.message).toMatch(new RegExp(`^This ${NAME.replace(/[()]/g, "\\$&")} account has reached its usage limit, which resets .+\\. Until then, switch this bot to another AI\\.$`));
      // A turn that adds no step is not failed by the error step the turn before it left.
      expect(await turn([])).toBeUndefined();
+diff --git a/server/drivers/antigravity-usage-limits.test.ts b/server/drivers/antigravity-usage-limits.test.ts
+index dbea659..f8a017c 100644
+--- a/server/drivers/antigravity-usage-limits.test.ts
++++ b/server/drivers/antigravity-usage-limits.test.ts
+@@ -371,6 +371,40 @@ describe("the Antigravity row of the usage report", () => {
+     else expect(usage).toBeNull();
+   });
+ 
++  it("leaks zero unhandled rejections when signal-aware fetch times out or starts on an already-aborted signal", async () => {
++    const { deps: baseDeps, tokenPath } = fixture();
++    const unhandled: unknown[] = [];
++    const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
++    process.on("unhandledRejection", onUnhandled);
++    try {
++      const fetchCalls: string[] = [];
++      const signalAwareFetch: PlanFetch = (url, init) => {
++        fetchCalls.push(url);
++        if (url.endsWith("/token")) return baseDeps.fetch(url, init);
++        const sig = init.signal;
++        if (sig?.aborted) {
++          return Promise.reject(sig.reason ?? new DOMException("The operation was aborted due to timeout", "TimeoutError"));
++        }
++        return new Promise((_resolve, reject) => {
++          sig?.addEventListener("abort", () => {
++            reject(sig.reason ?? new DOMException("The operation was aborted due to timeout", "TimeoutError"));
++          }, { once: true });
++        });
++      };
++      const results = await Promise.all(
++        Array.from({ length: 6 }, () => antigravityPlanUsage("instance", { fetch: signalAwareFetch, timeoutMs: 40 }, tokenPath)),
++      );
++      const preAborted = AbortSignal.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
++      await expect(readAntigravityUsageWindows(tokenPath, { fetch: signalAwareFetch }, preAborted)).resolves.toEqual([]);
++      await new Promise((resolve) => setTimeout(resolve, 30));
++      expect(results.every((r) => r === null)).toBe(true);
++      expect(unhandled).toEqual([]);
++      expect(fetchCalls.some((u) => u.includes("fetchAvailableModels"))).toBe(false);
++    } finally {
++      process.off("unhandledRejection", onUnhandled);
++    }
++  });
++
+   it("does not ask Google again for a sign-in it refused until a quarter of an hour has passed or the sign-in changed", async () => {
+     const { deps, requests, tokenPath, writeToken, advance } = fixture({ tokenStatus: 401 });
+     for (let read = 0; read < 3; read += 1) expect(await antigravityPlanUsage("instance", deps, tokenPath)).toBeNull();
 diff --git a/server/drivers/antigravity-usage-limits.ts b/server/drivers/antigravity-usage-limits.ts
-index e4f0f91..f54523b 100644
+index e4f0f91..3b69c4e 100644
 --- a/server/drivers/antigravity-usage-limits.ts
 +++ b/server/drivers/antigravity-usage-limits.ts
 @@ -234,10 +234,14 @@ interface StoredSignIn {
@@ -3108,7 +3514,27 @@ index e4f0f91..f54523b 100644
    fetch: PlanFetch;
    now?: () => number;
    timeoutMs?: number;
-@@ -285,7 +290,7 @@ const refreshHolds = new Map<string, { fingerprint: string; until: number }>();
+@@ -262,7 +267,10 @@ export interface AntigravityUsageDeps {
+ 
+ /** `work`, or a rejection once `signal` aborts: a request that ignores its signal does not hold the others' answers. */
+ function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+-  if (signal.aborted) return Promise.reject(new Error("deadline"));
++  if (signal.aborted) {
++    void work.catch(() => {});
++    return Promise.reject(new Error("deadline"));
++  }
+   return new Promise<T>((done, fail) => {
+     const stop = () => fail(new Error("deadline"));
+     signal.addEventListener("abort", stop, { once: true });
+@@ -271,6 +279,7 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+ }
+ 
+ async function postJson(deps: AntigravityUsageDeps, signal: AbortSignal, url: string, headers: Record<string, string>, body: string): Promise<unknown> {
++  if (signal.aborted) throw new Error("deadline");
+   return untilAborted((async () => {
+     const response = await deps.fetch(url, { method: "POST", headers, body, redirect: "manual", signal });
+     if (!response.ok) throw new Error("refused");
+@@ -285,7 +294,7 @@ const refreshHolds = new Map<string, { fingerprint: string; until: number }>();
  /** The windows Google reports for the sign-in stored at `tokenPath`; empty when it reports none. Throws on any failure.
   * Every request shares `signal`, the one deadline of the whole read. */
  export async function readAntigravityUsageWindows(tokenPath: string, deps: AntigravityUsageDeps, signal: AbortSignal = AbortSignal.timeout(deps.timeoutMs ?? READ_DEADLINE_MS)): Promise<AntigravityUsageWindow[]> {
@@ -3117,6 +3543,16 @@ index e4f0f91..f54523b 100644
    if (!stored) {
      cachedAccess.delete(tokenPath);
      return [];
+@@ -338,7 +347,8 @@ export async function antigravityQuotaWindows(accessToken: string, projectId: st
+     return [...windows.values()];
+   };
+   const summary = await fetchWindows("retrieveUserQuotaSummary", antigravitySummaryWindows);
+-  return summary.length ? summary : fetchWindows("fetchAvailableModels", (response) => antigravityModelWindows(response));
++  if (summary.length || signal.aborted) return summary;
++  return fetchWindows("fetchAvailableModels", (response) => antigravityModelWindows(response));
+ }
+ 
+ /** An Antigravity instance's limits for the usage report, or null for no row: the switch is off, nobody is signed in,
 diff --git a/server/host/limit-takeover.test.ts b/server/host/limit-takeover.test.ts
 index aee4382..0cf252a 100644
 --- a/server/host/limit-takeover.test.ts
@@ -3532,8 +3968,33 @@ index ae67d5f..10dce16 100755
        if (process.env.FAKE_ACP_DUMP && (modes.length || models.length)) {
          appendFileSync(`${process.env.FAKE_ACP_DUMP}.prompts.jsonl`, JSON.stringify({
            pid: process.pid, sessionId: msg.params?.sessionId, mode: currentMode, model: currentModel,
+diff --git a/server/turn-outcome.test.ts b/server/turn-outcome.test.ts
+index d162bb5..431951e 100644
+--- a/server/turn-outcome.test.ts
++++ b/server/turn-outcome.test.ts
+@@ -148,6 +148,20 @@ describe("outwardActions", () => {
+     expect(outwardActions([call("GMAIL_SEND_EMAIL", false), call("Bash", false, { input: "git push" }), user, said])).toEqual([]);
+     expect(outwardActions([])).toEqual([]);
+   });
++
++  it("does not misclassify ACP file/shell display titles containing .local/share/ while still catching wrapped outbound MCP tools", () => {
++    expect(outwardActions([
++      call("File ../../../../.local/share/app-runtime/VERSION.json", true),
++      call("ls -la ~/.local/share/app-runtime/", true),
++      call("PYTHONDONTWRITEBYTECODE=1 /Users/alice/.local/share/app-runtime/.venv/bin/python3 -B script.py", true),
++      call("Run invoke_subagent", true),
++      call("MCP Tool session_search", true),
++    ])).toEqual([]);
++    expect(outwardActions([
++      call("MCP Tool post_to_room", true),
++      call("Run publish_page", true),
++    ])).toEqual(["post_to_room", "publish_page"]);
++  });
+ });
+ 
+ describe("turnEvidence", () => {
 diff --git a/server/turn-outcome.ts b/server/turn-outcome.ts
-index 2295216..486ea66 100644
+index 2295216..ae7b052 100644
 --- a/server/turn-outcome.ts
 +++ b/server/turn-outcome.ts
 @@ -3,7 +3,7 @@ import { isOutboundTool } from "../shared/outbound.ts";
@@ -3573,6 +4034,53 @@ index 2295216..486ea66 100644
      const stop = this.#turn(event.threadId, event.turnId);
      if (event.type === "cap.exhausted") stop.handoffPath = event.handoffPath;
      else stop.error = error;
+@@ -89,6 +98,7 @@ export function stoppedTurnOutcome(input: {
+ }
+ 
+ const SHELL_TOOL = /^(?:mcp__[\w-]+?__)?(?:bash|shell|exec|run_command|execute_command|run_shell_command|run_terminal_cmd|terminal|COMPOSIO_REMOTE_BASH_TOOL)$/i;
++const DISPLAY_TOOL_PREFIX = /^(?:MCP Tool|Run)\s+([A-Za-z0-9_.:-]+)$/;
+ const GIT_OUTWARD = /\bgit\s+(commit|push)\b/g;
+ const MONEY_OUTWARD = /\b(pay|payment|charge|refund|transfer)\b/gi;
+ const ERROR_CHARS = 200;
+@@ -97,6 +107,12 @@ const ERRORS_KEPT = 3;
+ const toolRows = (rows: readonly Message[]) =>
+   rows.filter((row) => row.role === "bot" && row.kind === "activity" && row.tool !== undefined);
+ 
++function outboundToolCandidate(name: string): string {
++  const trimmed = name.trim();
++  const wrapped = DISPLAY_TOOL_PREFIX.exec(trimmed);
++  return wrapped ? wrapped[1]! : trimmed;
++}
++
+ /** The one outward-action classifier: the restart policy uses it so a cut turn that already acted never reruns. */
+ export function outwardActions(rows: readonly Message[]): string[] {
+   const labels: string[] = [];
+@@ -104,7 +120,8 @@ export function outwardActions(rows: readonly Message[]): string[] {
+   for (const row of toolRows(rows)) {
+     const tool = row.tool!;
+     if (tool.ok === false) continue;
+-    if (isOutboundTool(tool.name)) { add(tool.name); continue; }
++    const candidate = outboundToolCandidate(tool.name);
++    if (isOutboundTool(candidate)) { add(candidate); continue; }
+     if (!SHELL_TOOL.test(tool.name)) continue;
+     const command = [tool.input, tool.summary].filter((text): text is string => typeof text === "string").join("\n");
+     for (const git of command.matchAll(GIT_OUTWARD)) add(`git ${git[1]}`);
+diff --git a/shared/outbound.test.ts b/shared/outbound.test.ts
+index 5a05dfc..d766e83 100644
+--- a/shared/outbound.test.ts
++++ b/shared/outbound.test.ts
+@@ -77,6 +77,11 @@ describe("isOutboundTool", () => {
+       "Bash",
+       "Read",
+       "Edit",
++      // Free-form ACP display titles containing path segments like .local/share/ or shell commands are never outbound tool IDs.
++      "File ../../../../.local/share/app-runtime/VERSION.json",
++      "ls -la ~/.local/share/app-runtime/",
++      "python3 -c 'import os; print(\"/Users/alice/.local/share/app-runtime\")'",
++      "Run invoke_subagent",
+     ]) {
+       expect(isOutboundTool(name), name).toBe(false);
+     }
 diff --git a/src/components/AntigravityAccountPool.tsx b/src/components/AntigravityAccountPool.tsx
 new file mode 100644
 index 0000000..9af3733

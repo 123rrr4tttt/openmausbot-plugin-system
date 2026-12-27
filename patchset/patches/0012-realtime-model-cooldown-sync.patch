@@ -1,5 +1,5 @@
 diff --git a/server/drivers/antigravity-turn-outcome.ts b/server/drivers/antigravity-turn-outcome.ts
-index 22db939..cd8db0c 100644
+index 22db939..0ac0d42 100644
 --- a/server/drivers/antigravity-turn-outcome.ts
 +++ b/server/drivers/antigravity-turn-outcome.ts
 @@ -26,7 +26,11 @@ import { DatabaseSync } from "node:sqlite";
@@ -45,8 +45,9 @@ index 22db939..cd8db0c 100644
  // Claude rejects a saved thinking block without a valid signature. It sits in the native history, so every later prompt
  // to that session fails the same way.
  const INVALID_THINKING_SIGNATURE = /\bmessages\.\d+\.content\.\d+(?:\.thinking\.signature: Field required|: Invalid `signature` in `thinking` block)/;
- const RESET_TIMESTAMP = /\bquotaResetTimeStamp:([^\s\]]+)/;
+-const RESET_TIMESTAMP = /\bquotaResetTimeStamp:([^\s\]]+)/;
 -const RESET_DELAY = /\bquotaResetDelay:((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)(?=[\s\]])/;
++const RESET_TIMESTAMP = /(?:\bquotaResetTimeStamp:|"quotaResetTimeStamp"\s*:\s*")([^\s"\]}]+)/;
 +const RESET_DELAY = /\bquotaResetDelay:((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|d|h|m|s))+)(?=[\s\]])/;
  // google.rpc.RetryInfo, which plain rate limits carry instead of a quota reset.
 -const RETRY_DELAY = /\bretryDelay:((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)(?=[\s\]])/;
@@ -147,7 +148,7 @@ index 22db939..cd8db0c 100644
    if (httpStatus === "429" || status === "RESOURCE_EXHAUSTED") return restarting(usageLimit(provider, text, now, timeZone));
    const http = Number(httpStatus);
 diff --git a/server/host/limit-takeover.ts b/server/host/limit-takeover.ts
-index 1fe2f05..68c5f41 100644
+index 1fe2f05..b09bb84 100644
 --- a/server/host/limit-takeover.ts
 +++ b/server/host/limit-takeover.ts
 @@ -3,18 +3,23 @@ import { type ServerToolText } from "../../shared/server-text.ts";
@@ -420,7 +421,7 @@ index 1fe2f05..68c5f41 100644
 +      if (quota?.hasData) {
 +        if (!quota.exhausted) {
 +          const sameNearlyFull = !guessed && hold.resetsAt !== undefined && quota.windows.some((window) =>
-+            window.usedPercent >= 99 && window.resetsAt !== null && Math.abs(window.resetsAt - hold.resetsAt!) <= SAME_RESET_MS);
++            window.usedPercent > 0 && window.resetsAt !== null && Math.abs(window.resetsAt - hold.resetsAt!) <= SAME_RESET_MS);
 +          if (!sameNearlyFull) {
 +            heldModels.delete(key);
 +            heldModelMeta.delete(key);
@@ -936,10 +937,10 @@ index 0d5dac0..16c6f6a 100644
      }
 diff --git a/server/realtime-cooldown-sync.test.ts b/server/realtime-cooldown-sync.test.ts
 new file mode 100644
-index 0000000..b3d4070
+index 0000000..8a5e555
 --- /dev/null
 +++ b/server/realtime-cooldown-sync.test.ts
-@@ -0,0 +1,400 @@
+@@ -0,0 +1,442 @@
 +import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 +import { tmpdir } from "node:os";
 +import { join } from "node:path";
@@ -1038,6 +1039,19 @@ index 0000000..b3d4070
 +    const payloadB = new TextEncoder().encode("RESOURCE_EXHAUSTED (code 429): Busy, try again in 45s.");
 +    expect(antigravityTurnFailure("Antigravity", "end_turn", { type: 17, payload: payloadB }, NOW)?.facts.limitResetsAt)
 +      .toBe(NOW + 45_000);
++    const exactIso = "2026-12-09T08:19:40Z";
++    const payloadC = new TextEncoder().encode(
++      `RESOURCE_EXHAUSTED (code 429): Third-party quota reached. Resets in 50h19m40s.\n` +
++      JSON.stringify({
++        error: {
++          code: 429,
++          status: "RESOURCE_EXHAUSTED",
++          details: [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "QUOTA_EXHAUSTED", metadata: { quotaResetTimeStamp: exactIso } }],
++        },
++      }),
++    );
++    expect(antigravityTurnFailure("Antigravity", "end_turn", { type: 17, payload: payloadC, onlyInputAndError: true }, NOW))
++      .toMatchObject({ quotaRefusedBeforeWork: true, facts: { limitResetsAt: Date.parse(exactIso) } });
 +  });
 +});
 +
@@ -1121,6 +1135,35 @@ index 0000000..b3d4070
 +    setNow(NOW + UNMEASURED_GUESS_RECHECK_MS);
 +    expect(takeover.reconcileUsage({ fetchedAt: iso(NOW + UNMEASURED_GUESS_RECHECK_MS), providers: [] })).toBe(true);
 +    expect(takeover.modelHeld({ instanceId: "antigravity", model: "gemini-4-neon" })).toBeNull();
++  });
++
++  it("preserves explicit refusal model holds when a token-weighted window (e.g. 3p-weekly at 87%) has not rolled past its reset timestamp", () => {
++    const { takeover, setNow } = setup();
++    const claudeReset = NOW + 50 * HOUR;
++    takeover.holdModel({ instanceId: "antigravity", model: "claude-opus-5-5" }, "model", claudeReset);
++
++    setNow(NOW + 30_000);
++    const baseRow = antigravityUsageRow({ gemini5hUsed: 10, geminiWeeklyUsed: 20 });
++    const unresetRow: PlanProviderRow = {
++      ...baseRow,
++      models: [{
++        name: "Claude & GPT (shared)",
++        windows: [{ label: "Weekly", usedPercent: 86.97, remainingPercent: 13.03, resetsAt: iso(claudeReset) }],
++      }],
++    };
++    expect(takeover.reconcileUsage({ fetchedAt: iso(NOW + 30_000), providers: [unresetRow] })).toBe(false);
++    expect(takeover.modelHeld({ instanceId: "antigravity", model: "claude-opus-5-5" })?.resetsAt).toBe(claudeReset);
++
++    // Once that window resets (rolls to next week's timestamp), the hold unlocks immediately.
++    const rolledRow: PlanProviderRow = {
++      ...baseRow,
++      models: [{
++        name: "Claude & GPT (shared)",
++        windows: [{ label: "Weekly", usedPercent: 5, remainingPercent: 95, resetsAt: iso(claudeReset + 7 * 24 * HOUR) }],
++      }],
++    };
++    expect(takeover.reconcileUsage({ fetchedAt: iso(NOW + 60_000), providers: [rolledRow] })).toBe(true);
++    expect(takeover.modelHeld({ instanceId: "antigravity", model: "claude-opus-5-5" })).toBeNull();
 +  });
 +
 +  it("syncs external edits or clears of limit-takeover-holds.json immediately without restart", () => {

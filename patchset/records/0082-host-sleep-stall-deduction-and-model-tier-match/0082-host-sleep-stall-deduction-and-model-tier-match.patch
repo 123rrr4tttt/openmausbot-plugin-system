@@ -1,0 +1,286 @@
+diff --git a/server/drivers/antigravity.ts b/server/drivers/antigravity.ts
+index ea0f08c..6f3d07c 100644
+--- a/server/drivers/antigravity.ts
++++ b/server/drivers/antigravity.ts
+@@ -88,6 +88,8 @@ export const ANTIGRAVITY_SESSION_SETUP_TIMEOUT_MS = 90_000;
+  * Unmapped internal `MODEL_PLACEHOLDER_*` keys or a literal `"inherit"` sentinel fall back smoothly to `inherit`
+  * (omitting the invalid model override) with a structured warning instead of hard-failing the turn, while ordinary
+  * unoffered model ids keep the driver's explicit refusal contract. */
++const SUFFIXED_EFFORT_PREFERENCE: readonly string[] = ["high", "medium", "low", "extra-low"];
++
+ export function normalizeAntigravityTurn(turn: SendTurnInput, offeredModels: readonly string[], catalog?: ModelCatalog): SendTurnInput {
+   if (!turn.model) return turn;
+   const rawModel = turn.model.trim();
+@@ -102,9 +104,27 @@ export function normalizeAntigravityTurn(turn: SendTurnInput, offeredModels: rea
+     }));
+     return { ...turn, model: undefined, variant: undefined };
+   }
+-  if (turn.variant !== undefined) return turn;
++  if (offeredModels.includes(rawModel)) return turn;
+   const split = splitAntigravityThinking(rawModel, offeredModels.map((id) => catalog?.options.find((option) => option.id === id) ?? { id }), true);
+-  return split ? { ...turn, ...split } : turn;
++  if (split) {
++    return { ...turn, model: split.model, variant: turn.variant ?? split.variant };
++  }
++  if (offeredModels.length > 0) {
++    if (turn.variant) {
++      const suffixed = `${rawModel}-${turn.variant}`;
++      if (offeredModels.includes(suffixed)) {
++        return { ...turn, model: suffixed, variant: undefined };
++      }
++    } else {
++      for (const level of SUFFIXED_EFFORT_PREFERENCE) {
++        const suffixed = `${rawModel}-${level}`;
++        if (offeredModels.includes(suffixed)) {
++          return { ...turn, model: suffixed };
++        }
++      }
++    }
++  }
++  return turn;
+ }
+ 
+ /** Antigravity's session modes: `yolo` for Full, `auto_edit` for auto-accept edits, `default` otherwise (it has no reviewer for Auto). */
+diff --git a/server/drivers/model-placeholder-eof.test.ts b/server/drivers/model-placeholder-eof.test.ts
+index 32c477c..376bc00 100644
+--- a/server/drivers/model-placeholder-eof.test.ts
++++ b/server/drivers/model-placeholder-eof.test.ts
+@@ -99,6 +99,20 @@ describe("PATCH-077 P0: MODEL_PLACEHOLDER_* fallback and mid-turn stream EOF res
+           ["gemini-4-carbon", "gemini-4-neon"],
+         );
+         expect(valid.model).toBe("gemini-4-carbon");
++
++        const suffixedWithVariant = normalizeAntigravityTurn(
++          { threadId: "t1", text: "hi", model: "gemini-4-carbon", variant: "high" } as any,
++          ["gemini-4-carbon-high", "gemini-4-carbon-medium", "gemini-4-carbon-low"],
++        );
++        expect(suffixedWithVariant.model).toBe("gemini-4-carbon-high");
++        expect(suffixedWithVariant.variant).toBeUndefined();
++
++        const suffixedDefaultEffort = normalizeAntigravityTurn(
++          { threadId: "t1", text: "hi", model: "gemini-4-hydrogen" } as any,
++          ["gemini-4-hydrogen-low", "gemini-4-hydrogen-high"],
++        );
++        expect(suffixedDefaultEffort.model).toBe("gemini-4-hydrogen-high");
++        expect(suffixedDefaultEffort.variant).toBeUndefined();
+       } finally {
+         warn.mockRestore();
+       }
+diff --git a/server/index.ts b/server/index.ts
+index d687828..2989ca2 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -3985,7 +3985,7 @@ const titleHandedThread = createHandedThreadTitle({ store, gate: threadTitleGate
+         if (child.goalRunId) return;
+         const room = child.groupId ? store.group(child.groupId) : undefined;
+         if (child.groupId ? !room || !store.groupTaskByThread(room.id, child.threadId) : !store.taskByThread(child.botId, child.threadId)) return;
+-        const cause = followupLine ?? (child.outcome === "interrupted" && child.outcomeDetail ? child.outcomeDetail : child.result);
++        const cause = followupLine ?? (child.outcomeDetail || child.result);
+         const member = room ? store.bot(child.botId) : undefined;
+         store.appendMessage(child.threadId, { role: "bot", kind: "activity",
+           ...(member ? { from: { botId: member.id, name: member.name, color: member.color } } : {}), tool: failedTurnTool(cause) });
+diff --git a/server/runtime/runtime.test.ts b/server/runtime/runtime.test.ts
+index 43a5997..17b0f70 100644
+--- a/server/runtime/runtime.test.ts
++++ b/server/runtime/runtime.test.ts
+@@ -1675,3 +1675,63 @@ describe("Runtime: a turn cut by the restart after a memory freeze", () => {
+     store.close();
+   });
+ });
++
++describe("Runtime: host sleep exclusion from tree stall and queue windows", () => {
++  it("excludes host sleep jumps where wall clock advances while monotonic clock pauses, and preserves outcomeDetail over prior root reply", async () => {
++    const store = openRuntimeStore(":memory:");
++    const runner = fakeRunner(n => (n.assignee.botId === "slow" ? "hold" : { kind: "completed", text: `${n.assignee.botId} finished` }));
++    let wall = 1_000_000;
++    let mono = 1_000_000;
++    const clock: Clock = {
++      now: () => wall,
++      monotonic: () => mono,
++    };
++    const advanceAwake = (ms: number) => {
++      wall += ms;
++      mono += ms;
++    };
++    const sleepHost = (ms: number) => {
++      wall += ms;
++    };
++
++    const runtime = new Runtime(store, runner, {
++      clock,
++      limits: { stallMs: 4 * 60 * 60_000, turnStallMs: 24 * 60 * 60_000, queueMs: 24 * 60 * 60_000 },
++    });
++    runtime.open();
++
++    const root = runtime.begin(beginReq());
++    const fast = ok(runtime.enqueue(toBot("fast", root.id)));
++    const slow = ok(runtime.enqueue(toBot("slow", root.id)));
++    runtime.end(root.id, { ok: true, text: "Initial delegation summary that must remain normal reply text." });
++    runtime.tick();
++    await flush();
++
++    expect(store.get(fast.id)?.status).toBe("completed");
++    expect(store.get(slow.id)?.status).toBe("running");
++    expect(store.get(root.id)?.status).toBe("waiting");
++
++    // Simulate 9.5 hours of host sleep (wall clock jumps 570m > 240m stallMs, monotonic advances 2s on wake).
++    sleepHost(570 * 60_000);
++    advanceAwake(2_000);
++    runtime.tick();
++
++    expect(store.get(root.id)?.status).toBe("waiting");
++    expect(store.get(slow.id)?.status).toBe("running");
++
++    // If the host then remains genuinely awake for 240m + 1s without progress, the tree stalls with outcomeDetail set.
++    runner.canStartAnswer = false;
++    advanceAwake(4 * 60 * 60_000 + 1_000);
++    runtime.tick();
++
++    const settledRoot = store.get(root.id)!;
++    expect(settledRoot.status).toBe("failed");
++    expect(settledRoot.outcome).toBe("stalled");
++    expect(settledRoot.outcomeDetail).toBe("no progress for 240m");
++    expect(settledRoot.result).toBe("Initial delegation summary that must remain normal reply text.");
++    expect(settledRoot.outcomeDetail || settledRoot.result).toBe("no progress for 240m");
++    expect(checkInvariants(store, runner.live())).toEqual([]);
++    runtime.close();
++    store.close();
++  });
++});
+diff --git a/server/runtime/runtime.ts b/server/runtime/runtime.ts
+index 0aa6f4c..4a853b6 100644
+--- a/server/runtime/runtime.ts
++++ b/server/runtime/runtime.ts
+@@ -61,6 +61,9 @@ const STOPPED_WITH_REQUEST = "Stopped with the request it was for";
+ const DETAIL_MAX = 400;
+ /** progress() runs once per runtime event; lastActivityAt catches up at this cadence, not per event. */
+ export const PROGRESS_WRITE_MS = 10_000;
++/** Minimum positive skew between wall-clock and monotonic elapsed time treated as host sleep rather than scheduling jitter. */
++export const HOST_SLEEP_SKEW_MS = 5_000;
++const MAX_HOST_SLEEPS = 256;
+ 
+ const defaultClock: Clock = { now: () => Date.now(), monotonic: () => performance.now() };
+ 
+@@ -82,6 +85,9 @@ export class Runtime {
+   private readonly level: typeof assignmentLevel;
+   private readonly log: (line: string) => void;
+   private readonly bootAt: number;
++  private lastClockNow: number;
++  private lastClockMono: number;
++  private readonly hostSleeps: Array<{ wakeAt: number; durationMs: number }> = [];
+   private opened = false;
+   private closing = false;
+   private ticking = false;
+@@ -107,6 +113,8 @@ export class Runtime {
+     this.level = options.level ?? assignmentLevel;
+     this.log = options.log ?? (line => console.error("runtime:", line));
+     this.bootAt = this.clock.now();
++    this.lastClockNow = this.bootAt;
++    this.lastClockMono = this.clock.monotonic();
+     this.rerunGapMs = options.rerunGapMs ?? RERUN_GAP_MS;
+     this.restartCut = options.restartCut;
+     this.consultConcurrency = Math.max(0, Math.trunc(options.consultConcurrency ?? DEFAULT_CONSULT_CONCURRENCY));
+@@ -117,6 +125,7 @@ export class Runtime {
+     if (this.opened) return;
+     this.opened = true;
+     const now = this.clock.now();
++    this.observeClock(now, this.clock.monotonic());
+     // Deepest first: a child's fate marks its parent before the parent's own turn is judged.
+     const live = this.store.all({ nonTerminal: true }).sort((a, b) => b.depth - a.depth);
+     this.withBatch(() => {
+@@ -168,6 +177,7 @@ export class Runtime {
+   /** A requesting turn starts: the root, already running. The host runs that turn and ends it with end(). */
+   begin(req: BeginRequest): Assignment {
+     const now = this.clock.now();
++    this.observeClock(now, this.clock.monotonic());
+     const id = req.id ?? randomUUID();
+     const root: Assignment = {
+       id, rootId: id, depth: 0, origin: req.origin, requester: req.requester, assignee: req.assignee,
+@@ -295,6 +305,7 @@ export class Runtime {
+   private admit(req: EnqueueRequest): EnqueueResult {
+     const refuse = (reason: string, outcome: "refused" | "budget" = "refused"): EnqueueResult => ({ ok: false, reason, outcome });
+     const now = this.clock.now();
++    this.observeClock(now, this.clock.monotonic());
+     const parent = req.parentId ? this.store.get(req.parentId) : undefined;
+     if (req.parentId && !parent) return refuse("The requesting turn no longer exists");
+     if (parent && parent.status !== "running") return refuse("The requesting turn is not running");
+@@ -393,13 +404,14 @@ export class Runtime {
+   private tickBody(): void {
+     const now = this.clock.now();
+     const mono = this.clock.monotonic();
++    this.observeClock(now, mono);
+     const live = this.store.all({ nonTerminal: true });
+     if (this.heldAway.size > 0) { const ids = new Set(live.map(n => n.id)); for (const id of this.heldAway.keys()) if (!ids.has(id)) { this.heldAway.delete(id); this.awayNow.delete(id); } }
+     // Deepest first, so each node fails with its own reason.
+     for (const snapshot of [...live].sort((a, b) => b.depth - a.depth)) {
+       const n = this.store.get(snapshot.id);
+       if (!n || isTerminal(n)) continue;
+-      if (n.status === "queued" && !n.continuation && !this.away(n) && now - Math.max(this.since(n.lastActivityAt), this.heldAway.get(n.id) ?? 0) > this.limits.queueMs) {
++      if (n.status === "queued" && !n.continuation && !this.away(n) && this.awakeSince(Math.max(this.since(n.lastActivityAt), this.heldAway.get(n.id) ?? 0), now) > this.limits.queueMs) {
+         this.cancelTree(n, n.executions > 0 ? "not resumed" : "never started", "failed", "expired");
+       } else if (n.status === "needs_input" && this.inputExpires(n)) {
+         this.chaseParked(n, now);
+@@ -424,11 +436,13 @@ export class Runtime {
+       const root = this.store.get(rootId);
+       if (!root || isTerminal(root)) continue;
+       const anchor = Math.max(this.since(root.lastActivityAt), this.rootActivity.get(rootId) ?? 0);
+-      if (now - anchor <= this.limits.stallMs) continue;
++      if (this.awakeSince(anchor, now) <= this.limits.stallMs) continue;
+       const tree = this.store.all({ rootId });
+       if (tree.some(n => n.status === "needs_input" || (n.status === "queued" && (n.continuation !== undefined || this.away(n))) || (n.status === "running" && this.away(n)))) continue;
+-      if (now - Math.max(anchor, ...tree.map(n => this.heldAway.get(n.id) ?? 0)) <= this.limits.stallMs) continue;
+-      this.store.update(root, { kind: "stalled", at: now, detail: `no progress for ${duration(now - anchor)}` });
++      const treeAnchor = Math.max(anchor, ...tree.map(n => this.heldAway.get(n.id) ?? 0));
++      const awakeStalled = this.awakeSince(treeAnchor, now);
++      if (awakeStalled <= this.limits.stallMs) continue;
++      this.store.update(root, { kind: "stalled", at: now, detail: `no progress for ${duration(awakeStalled)}` });
+       this.cancelTree(root, `no progress for ${duration(this.limits.stallMs)}`, "failed", "stalled");
+     }
+     for (const id of Array.from(this.reportDue)) {
+@@ -734,9 +748,11 @@ export class Runtime {
+    * catches up on the PROGRESS_WRITE_MS cadence so the stored row reads as live, not frozen at dispatch. */
+   progress(id: string): void {
+     const now = this.clock.now();
++    const mono = this.clock.monotonic();
++    this.observeClock(now, mono);
+     const turn = this.turns.get(id);
+     if (turn) {
+-      turn.activeAt = this.clock.monotonic();
++      turn.activeAt = mono;
+       this.rootActivity.set(turn.rootId, now);
+     }
+     try {
+@@ -989,6 +1005,33 @@ export class Runtime {
+     return Math.max(at, this.bootAt);
+   }
+ 
++  /** Records wall-vs-monotonic skew when the host resumes from sleep so stall and queue windows count only awake time. */
++  private observeClock(now: number, mono: number): void {
++    const wallDelta = now - this.lastClockNow;
++    const monoDelta = Math.max(0, mono - this.lastClockMono);
++    if (wallDelta > 0) this.lastClockNow = now;
++    if (mono >= this.lastClockMono) this.lastClockMono = mono;
++    const skew = wallDelta - monoDelta;
++    if (skew > HOST_SLEEP_SKEW_MS) {
++      this.hostSleeps.push({ wakeAt: now, durationMs: skew });
++      if (this.hostSleeps.length > MAX_HOST_SLEEPS) {
++        this.hostSleeps.splice(0, this.hostSleeps.length - MAX_HOST_SLEEPS);
++      }
++    }
++  }
++
++  /** Elapsed milliseconds in `[anchor, now]` during which the host was awake. */
++  private awakeSince(anchor: number, now: number): number {
++    if (now <= anchor) return 0;
++    let slept = 0;
++    for (const s of this.hostSleeps) {
++      const sleepStart = s.wakeAt - s.durationMs;
++      if (s.wakeAt <= anchor || sleepStart >= now) continue;
++      slept += Math.min(now, s.wakeAt) - Math.max(anchor, sleepStart);
++    }
++    return Math.max(0, now - anchor - slept);
++  }
++
+   /** Each needs_input inbox item resumes its waiting requester at most once: dispatch marks it delivered in the
+    * same transaction that starts the turn, and a delivered item never counts again, across restarts too. */
+   /** A root's teammates only said "noted": a turn would read that and do nothing, and no assignment above it waits on its answer.

@@ -1,5 +1,5 @@
 diff --git a/packages/phone-protocol/src/open-bot-avatar/dom/clock.ts b/packages/phone-protocol/src/open-bot-avatar/dom/clock.ts
-index 6129e6a523ea57f75d2ce06b9111a7767aff4372..12e99c11991f0a3420f24df8ba1c5d9d5cdcf6c8 100644
+index 6129e6a..12e99c1 100644
 --- a/packages/phone-protocol/src/open-bot-avatar/dom/clock.ts
 +++ b/packages/phone-protocol/src/open-bot-avatar/dom/clock.ts
 @@ -25,33 +25,99 @@ export interface FrameSubscriber {
@@ -121,7 +121,7 @@ index 6129e6a523ea57f75d2ce06b9111a7767aff4372..12e99c11991f0a3420f24df8ba1c5d9d
    };
  }
 diff --git a/packages/phone-protocol/src/open-bot-avatar/dom/mount.ts b/packages/phone-protocol/src/open-bot-avatar/dom/mount.ts
-index e1700b78e0890c3b890ae31694d6cc84b5c8ce41..b3ce73a983f606e6d612386b5f3bd96ec978e2cf 100644
+index e1700b7..b3ce73a 100644
 --- a/packages/phone-protocol/src/open-bot-avatar/dom/mount.ts
 +++ b/packages/phone-protocol/src/open-bot-avatar/dom/mount.ts
 @@ -247,16 +247,30 @@ export function mountAvatar(host: HTMLElement, initial: AvatarOptions): MountedA
@@ -170,7 +170,7 @@ index e1700b78e0890c3b890ae31694d6cc84b5c8ce41..b3ce73a983f606e6d612386b5f3bd96e
        requestFrame();
 diff --git a/scripts/check-store-usage.mjs b/scripts/check-store-usage.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..5ed8fe2c6949658f2ad6ce8d51f596445a7cd9b5
+index 0000000..5ed8fe2
 --- /dev/null
 +++ b/scripts/check-store-usage.mjs
 @@ -0,0 +1,383 @@
@@ -558,7 +558,7 @@ index 0000000000000000000000000000000000000000..5ed8fe2c6949658f2ad6ce8d51f59644
 +  process.exit(1);
 +}
 diff --git a/src/App.tsx b/src/App.tsx
-index bd8a45f0aa0eb77b654d8c9088cb42ff5931abbe..721dffe450cd72044cd7996553567a9a12e2b8a9 100644
+index bd8a45f..f4973ad 100644
 --- a/src/App.tsx
 +++ b/src/App.tsx
 @@ -1,6 +1,18 @@
@@ -593,7 +593,7 @@ index bd8a45f0aa0eb77b654d8c9088cb42ff5931abbe..721dffe450cd72044cd7996553567a9a
  import { RoomFeedView } from "@/components/room-feed/RoomFeedView";
  import { useRoomFeed } from "@/components/room-feed/use-room-feed";
  import { PHONE_LAYOUT, SIDEBAR_AND_BOT_PANEL_FIT, SIDEBAR_AND_NARROW_PANEL_FIT, SIDEBAR_AND_PANEL_FIT, SIDEBAR_INLINE, TWO_SIDE_PANELS_FIT, useMediaQuery } from "@/lib/use-media-query";
-@@ -40,6 +56,7 @@ import { WorkspaceBackupRecovery } from "@/components/WorkspaceBackupRecovery";
+@@ -40,19 +56,21 @@ import { WorkspaceBackupRecovery } from "@/components/WorkspaceBackupRecovery";
  import { NotificationRail, NotificationsPanel } from "@/components/NotificationsPanel";
  import { useNotificationFeed } from "@/lib/notification-preferences";
  import { UpdateBanner } from "@/components/UpdateBanner";
@@ -601,7 +601,10 @@ index bd8a45f0aa0eb77b654d8c9088cb42ff5931abbe..721dffe450cd72044cd7996553567a9a
  import { AppNotices } from "@/components/AppNotices";
  import { CliLoginCard } from "@/components/CliLoginCard";
  import { AppGrantNotice } from "@/components/AppGrantPrompt";
-@@ -49,10 +66,10 @@ import { LiveConnectionStrip } from "@/components/LiveConnectionStrip";
+ import { BotLimitPopup } from "@/components/BotLimitPopup";
+ import { CloudAsleepStrip } from "@/components/CloudAsleepStrip";
+ import { LiveConnectionStrip } from "@/components/LiveConnectionStrip";
++import { QuotaRecoveryStrip } from "@/components/QuotaRecoveryStrip";
  import { CloudSendStrip } from "@/components/CloudSendStrip";
  import { HomeLine } from "@/components/HomeLine";
  import { useTeamChats } from "@/state/team-chats";
@@ -614,7 +617,7 @@ index bd8a45f0aa0eb77b654d8c9088cb42ff5931abbe..721dffe450cd72044cd7996553567a9a
  import { PlacesRail } from "@/components/PlacesRail";
  import { NewLocalFromMenu } from "@/components/PlaceAddSheet";
  import { CloudHowTo } from "@/components/CloudHowTo";
-@@ -78,7 +95,7 @@ import { t } from "@/lib/i18n";
+@@ -78,7 +96,7 @@ import { t } from "@/lib/i18n";
  import { botCycleStep, shouldOpenKeyboardShortcuts } from "@/lib/keyboard-shortcuts";
  import { useThreadCycleKeys } from "@/components/thread-cycle";
  import { effectiveLanguage, useLanguageChoice, usePageLanguage } from "@/lib/language-preference";
@@ -623,7 +626,7 @@ index bd8a45f0aa0eb77b654d8c9088cb42ff5931abbe..721dffe450cd72044cd7996553567a9a
  import { phonePairingSettingsAction, takePhonePairingRequest } from "@/lib/phone-pairing"; import { useConnectLink } from "@/lib/use-connect-link";
  import { isSettingsPage } from "@/components/settings/settings-index";
  import { useBotListDrawer } from "@/hooks/use-bot-list-drawer";
-@@ -102,25 +119,119 @@ import { FilePreviewPanel } from "@/components/FilePreviewPanel";
+@@ -102,25 +120,162 @@ import { FilePreviewPanel } from "@/components/FilePreviewPanel";
  import { refreshPublishedApps } from "@/lib/own-published-apps";
  import { serverFetch } from "@/lib/relay-server";
  import { replaceUrl } from "@/lib/replace-url";
@@ -633,6 +636,7 @@ index bd8a45f0aa0eb77b654d8c9088cb42ff5931abbe..721dffe450cd72044cd7996553567a9a
 +import { evictCleanLiveExplorerCacheBodies } from "@/lib/workspace-explorer-thread-state";
 +import { evictChatMarkdownMemoryCaches } from "@/components/ChatMarkdown";
 +import { clearCodeHighlightCache } from "@/components/CodeBlock";
++import { memoryGovernor } from "@/lib/runtime-scheduler";
 +
 +const EMPTY_BOTS: Bot[] = [];
 +const EMPTY_GROUPS: Group[] = [];
@@ -717,32 +721,74 @@ index bd8a45f0aa0eb77b654d8c9088cb42ff5931abbe..721dffe450cd72044cd7996553567a9a
 +    }
 +  }, [state.hydrated, dispatch]);
 +
-+  // Trim clean IDE file bodies and heavy renderer caches (Markdown/KaTeX/Mermaid/Shiki) when a window stays hidden.
++  // Trim clean IDE file bodies and heavy renderer caches (Markdown/KaTeX/Mermaid/Shiki) when a window stays hidden,
++  // and run a light memory-budget trim when the foreground window stays idle without active interaction.
 +  useEffect(() => {
 +    if (typeof document === "undefined") return;
 +    const hideDelayMs = peerState.peerCount > 1 ? 30_000 : 120_000;
-+    let timer: ReturnType<typeof setTimeout> | null = null;
++    const foregroundIdleMs = 5 * 60_000;
++    let hideTimer: ReturnType<typeof setTimeout> | null = null;
++    let idleTimer: ReturnType<typeof setTimeout> | null = null;
++    let lastActivityAt = 0;
++    const clearIdleTimer = () => {
++      if (idleTimer !== null) {
++        clearTimeout(idleTimer);
++        idleTimer = null;
++      }
++    };
++    const scheduleForegroundIdle = () => {
++      clearIdleTimer();
++      if (document.hidden) return;
++      idleTimer = setTimeout(() => {
++        idleTimer = null;
++        if (!document.hidden) {
++          memoryGovernor.enforceMemoryBudget();
++        }
++      }, foregroundIdleMs);
++    };
++    const onForegroundActivity = () => {
++      const now = Date.now();
++      if (now - lastActivityAt < 1_000) return;
++      lastActivityAt = now;
++      scheduleForegroundIdle();
++    };
 +    const onVisibility = () => {
-+      if (timer !== null) {
-+        clearTimeout(timer);
-+        timer = null;
++      if (hideTimer !== null) {
++        clearTimeout(hideTimer);
++        hideTimer = null;
 +      }
 +      if (document.hidden) {
-+        timer = setTimeout(() => {
-+          timer = null;
++        clearIdleTimer();
++        hideTimer = setTimeout(() => {
++          hideTimer = null;
 +          if (document.hidden) {
 +            evictCleanLiveExplorerCacheBodies();
 +            evictChatMarkdownMemoryCaches();
 +            clearCodeHighlightCache();
 +          }
 +        }, hideDelayMs);
++      } else {
++        scheduleForegroundIdle();
 +      }
 +    };
 +    document.addEventListener("visibilitychange", onVisibility);
++    if (typeof window !== "undefined") {
++      window.addEventListener("pointerdown", onForegroundActivity, { passive: true });
++      window.addEventListener("keydown", onForegroundActivity, { passive: true });
++      window.addEventListener("wheel", onForegroundActivity, { passive: true });
++      window.addEventListener("focus", onForegroundActivity);
++    }
 +    onVisibility();
 +    return () => {
 +      document.removeEventListener("visibilitychange", onVisibility);
-+      if (timer !== null) clearTimeout(timer);
++      if (typeof window !== "undefined") {
++        window.removeEventListener("pointerdown", onForegroundActivity);
++        window.removeEventListener("keydown", onForegroundActivity);
++        window.removeEventListener("wheel", onForegroundActivity);
++        window.removeEventListener("focus", onForegroundActivity);
++      }
++      if (hideTimer !== null) clearTimeout(hideTimer);
++      clearIdleTimer();
 +    };
 +  }, [peerState.peerCount]);
    const showThreads = useShowThreads();
@@ -754,7 +800,7 @@ index bd8a45f0aa0eb77b654d8c9088cb42ff5931abbe..721dffe450cd72044cd7996553567a9a
    const remoteClient = window.ogb?.remoteClient?.active === true;
    const twoSidePanelsFit = useMediaQuery(TWO_SIDE_PANELS_FIT, true);
    const sidebarAndPanelFit = useMediaQuery(SIDEBAR_AND_PANEL_FIT, true);
-@@ -163,8 +274,22 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+@@ -163,8 +318,22 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
      dispatch(phonePairingSettingsAction());
    }, [dispatch]);
    useConnectLink(dispatch, Boolean(state.config?.team));
@@ -779,7 +825,7 @@ index bd8a45f0aa0eb77b654d8c9088cb42ff5931abbe..721dffe450cd72044cd7996553567a9a
    usePageLanguage(effectiveLanguage(useLanguageChoice(), state.config?.language), true);
    const [paletteOpen, setPaletteOpen] = useState(false);
    // Stays mounted once opened: a Cloud bought in it can arrive after the sheet is closed.
-@@ -181,20 +306,41 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+@@ -181,20 +350,41 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
    const previousViewRef = useRef(state.activeView);
    const calendarOriginRef = useRef<"chat" | "team-map" | "web-panel">("chat");
    const loading = loadingLine({ connected: state.connected, hydrated: state.hydrated === true, developer: import.meta.env.DEV });
@@ -826,7 +872,7 @@ index bd8a45f0aa0eb77b654d8c9088cb42ff5931abbe..721dffe450cd72044cd7996553567a9a
    };
    const panelOpen = anySidePanel(sidePanels);
    // On a phone, back closes the open list or side panel, and from a chat picked in the list goes back to the list.
-@@ -218,7 +364,9 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+@@ -218,7 +408,9 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
      closeFilePreview();
    });
    // A 320 panel leaves room for the open sidebar from 1040 up; a wider one from 1280. Narrower, the sidebar folds.
@@ -837,7 +883,7 @@ index bd8a45f0aa0eb77b654d8c9088cb42ff5931abbe..721dffe450cd72044cd7996553567a9a
    // Open beside a panel below 1280, the sidebar keeps to 280 so the chat keeps its 440; Simple's bot panel never moves it.
    const sidebarBesidePanel = anySidePanel(panelsMovingSidebar(sidePanels)) && !sidebarAndPanelFit;
    const notificationTray = notificationFeed && !calendarFocus;
-@@ -243,7 +391,8 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+@@ -243,7 +435,8 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
  
    useEffect(() => {
      const onKey = (e: KeyboardEvent) => {
@@ -847,7 +893,7 @@ index bd8a45f0aa0eb77b654d8c9088cb42ff5931abbe..721dffe450cd72044cd7996553567a9a
        if (shouldOpenKeyboardShortcuts(e)) {
          e.preventDefault();
          dispatch({ type: "toggleShortcuts", open: true });
-@@ -252,13 +401,18 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+@@ -252,13 +445,18 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
  
        const mod = e.metaKey || e.ctrlKey;
        if (!mod) return;
@@ -868,7 +914,7 @@ index bd8a45f0aa0eb77b654d8c9088cb42ff5931abbe..721dffe450cd72044cd7996553567a9a
            if (!e.repeat && selected && selected.yourAccess !== "view") dispatch({ type: "newTask", botId: selected.id });
          } else {
            dispatch({ type: "newBot" });
-@@ -270,7 +424,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+@@ -270,7 +468,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
            openBot(dispatch, target, showThreads);
          }
        } else if (step !== null) {
@@ -877,7 +923,7 @@ index bd8a45f0aa0eb77b654d8c9088cb42ff5931abbe..721dffe450cd72044cd7996553567a9a
          if (next) {
            e.preventDefault();
            openBot(dispatch, next, showThreads);
-@@ -279,19 +433,22 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+@@ -279,19 +477,22 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
      };
      window.addEventListener("keydown", onKey);
      return () => window.removeEventListener("keydown", onKey);
@@ -906,7 +952,7 @@ index bd8a45f0aa0eb77b654d8c9088cb42ff5931abbe..721dffe450cd72044cd7996553567a9a
    useUsageSnapshot();
  
    useEffect(() => preloadScreens(), []);
-@@ -312,28 +469,29 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+@@ -312,28 +513,29 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
      }
    }, [localVmWorkspaceBotId, state.activeView, state.selectedId]);
  
@@ -944,7 +990,7 @@ index bd8a45f0aa0eb77b654d8c9088cb42ff5931abbe..721dffe450cd72044cd7996553567a9a
    const openCalendarRoom = useCallback((id: string) => {
      dispatch({ type: "select", id });
    }, [dispatch]);
-@@ -380,11 +538,25 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+@@ -380,25 +582,41 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
      });
    }, [dispatch]);
  
@@ -969,8 +1015,10 @@ index bd8a45f0aa0eb77b654d8c9088cb42ff5931abbe..721dffe450cd72044cd7996553567a9a
 +    <LocalUpdateBanner />
      <CloudAsleepStrip />
      <LiveConnectionStrip connected={state.connected} hydrated={state.hydrated === true} />
++    <QuotaRecoveryStrip />
      <CloudSendStrip cloudHome={state.config?.cloudHome === true} />
-@@ -393,12 +565,13 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+     <HomeLine />
+     <AppNotices quiet={paletteOpen || drawerOpen || Boolean(localVmWorkspaceBotId)} viewer={viewer} />
      <CliLoginCard />
    </>;
    return (
@@ -986,7 +1034,7 @@ index bd8a45f0aa0eb77b654d8c9088cb42ff5931abbe..721dffe450cd72044cd7996553567a9a
        {!calendarFocus && <button
          type="button"
          ref={menuButtonRef}
-@@ -423,9 +596,9 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+@@ -423,9 +641,9 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
            the window's rail: its top corners and its bottom-left corner are round, and it runs to the window's right and
            bottom edges. */}
        <div data-window-card={framed ? "" : undefined}
@@ -998,7 +1046,7 @@ index bd8a45f0aa0eb77b654d8c9088cb42ff5931abbe..721dffe450cd72044cd7996553567a9a
        {!calendarFocus && <Sidebar
          collapseToIcons={collapseSidebar}
          besidePanel={sidebarBesidePanel}
-@@ -465,7 +638,14 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+@@ -465,7 +683,14 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
          <CloudEngineSignIn />
        ) : chiefStep ? (
          <EmptyChatShell />
@@ -1014,7 +1062,7 @@ index bd8a45f0aa0eb77b654d8c9088cb42ff5931abbe..721dffe450cd72044cd7996553567a9a
          <RoomFeedView key={group.id} group={group} />
        ) : group ? (
          <GroupView key={group.id} group={group} />
-@@ -487,30 +667,38 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+@@ -487,30 +712,38 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
          </main>
        )}
        {/* Sibling panels need distinct keys: two keyed `bot.id` collide in React's keyed reconciliation. */}
@@ -1067,7 +1115,7 @@ index bd8a45f0aa0eb77b654d8c9088cb42ff5931abbe..721dffe450cd72044cd7996553567a9a
        {notificationTray && state.notificationsOpen && <NotificationsPanel />}
        {notificationTray && !framed && <NotificationRail />}
 diff --git a/src/components/AccountMenu.tsx b/src/components/AccountMenu.tsx
-index d94d1de197755fee9e2cca593972c03dcb00ecff..dac00ae93779af9bef7ee026b6be5b7a67c06dd6 100644
+index d94d1de..dac00ae 100644
 --- a/src/components/AccountMenu.tsx
 +++ b/src/components/AccountMenu.tsx
 @@ -5,6 +5,7 @@ import { cn } from "@/lib/cn";
@@ -1092,7 +1140,7 @@ index d94d1de197755fee9e2cca593972c03dcb00ecff..dac00ae93779af9bef7ee026b6be5b7a
      if (busy || !bridge) return;
 diff --git a/src/components/App.window-card-clip.test.ts b/src/components/App.window-card-clip.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..293f7689f45b258095a7a5c9d4da74820f467954
+index 0000000..293f768
 --- /dev/null
 +++ b/src/components/App.window-card-clip.test.ts
 @@ -0,0 +1,121 @@
@@ -1218,7 +1266,7 @@ index 0000000000000000000000000000000000000000..293f7689f45b258095a7a5c9d4da7482
 +  });
 +});
 diff --git a/src/components/AppGrantPrompt.tsx b/src/components/AppGrantPrompt.tsx
-index 5f37536e46f9efef2517b0bd84a3e9c1097f5e79..4d6859af23e66ae8d98f5a83830850ff5a345df2 100644
+index 5f37536..4d6859a 100644
 --- a/src/components/AppGrantPrompt.tsx
 +++ b/src/components/AppGrantPrompt.tsx
 @@ -5,7 +5,7 @@ import { appSwitchPatch, botAppScope } from "@/lib/bot-app-access";
@@ -1240,7 +1288,7 @@ index 5f37536e46f9efef2517b0bd84a3e9c1097f5e79..4d6859af23e66ae8d98f5a83830850ff
    const done = useCallback(() => showAppGrantNotice(null), []);
    if (!shown) return null;
 diff --git a/src/components/AppNotices.test.ts b/src/components/AppNotices.test.ts
-index 814314b2b1aaa380da12b70ab50b3f4de5150c9b..f4092269a8c06b7124eeffe32468c3539ef7fa62 100644
+index 814314b..f409226 100644
 --- a/src/components/AppNotices.test.ts
 +++ b/src/components/AppNotices.test.ts
 @@ -25,6 +25,7 @@ vi.mock("react", async original => ({ ...await original<typeof import("react")>(
@@ -1252,7 +1300,7 @@ index 814314b2b1aaa380da12b70ab50b3f4de5150c9b..f4092269a8c06b7124eeffe32468c353
  vi.mock("@/lib/updater", () => ({ useUpdaterState: () => f.updater }));
  vi.mock("./cloud-buy/NightCard", () => ({ NightCard: ({ children }: { children: unknown }) => children }));
 diff --git a/src/components/AppNotices.tsx b/src/components/AppNotices.tsx
-index 0902418248cc8036b2c853450ce19966e7af6032..c4e4ddfe83f1d134b3748104374c28f69785cbe1 100644
+index 0902418..c4e4ddf 100644
 --- a/src/components/AppNotices.tsx
 +++ b/src/components/AppNotices.tsx
 @@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
@@ -1477,7 +1525,7 @@ index 0902418248cc8036b2c853450ce19966e7af6032..c4e4ddfe83f1d134b3748104374c28f6
        onHowTo={() => { done("howto"); dispatch({ type: "cloudHowTo", open: true }); }}
        onSignIn={view?.kind === "signed-out" ? () => { track("cloud_card_action", { action: "signin" }); close(); dispatch({ type: "openCloudAdd", source: "app_card", signIn: true }); } : undefined}
 diff --git a/src/components/BotLimitPopup.tsx b/src/components/BotLimitPopup.tsx
-index 8bc6c996062ee08cd49b5ee31f370caaa91f70e8..924a27a7e61772a1315299684f39390cc8202575 100644
+index 8bc6c99..924a27a 100644
 --- a/src/components/BotLimitPopup.tsx
 +++ b/src/components/BotLimitPopup.tsx
 @@ -6,7 +6,7 @@ import { botRoom, closeBotLimit, planRefusal, showBotLimit, useBotLimitReason, u
@@ -1549,7 +1597,7 @@ index 8bc6c996062ee08cd49b5ee31f370caaa91f70e8..924a27a7e61772a1315299684f39390c
      : reason === "created" ? t("botLimit.created.body", { count: awake ?? 5 }) : null;
    // A person's other Cloud reads its plan but upgrades on its Plan page; a browser tab or a paired device has no bridge at all.
 diff --git a/src/components/CloudHowTo.tsx b/src/components/CloudHowTo.tsx
-index f3b16dab77fce893fc6598e4b651db26cf97c22d..ee91fdd3bc164e939729b89483b66955a290f418 100644
+index f3b16da..ee91fdd 100644
 --- a/src/components/CloudHowTo.tsx
 +++ b/src/components/CloudHowTo.tsx
 @@ -1,7 +1,7 @@
@@ -1575,7 +1623,7 @@ index f3b16dab77fce893fc6598e4b651db26cf97c22d..ee91fdd3bc164e939729b89483b66955
      if (!open) return;
      const found = switcherPlacement();
 diff --git a/src/components/CloudSetup.tsx b/src/components/CloudSetup.tsx
-index ba0fb7a75ac17bbf04be7e3c5af5ceacd424def1..5a0f9bd1ed84f1a4ddef85b1d8ee366c9ebbea2d 100644
+index ba0fb7a..5a0f9bd 100644
 --- a/src/components/CloudSetup.tsx
 +++ b/src/components/CloudSetup.tsx
 @@ -15,7 +15,9 @@ import { hintSeen, type WelcomeViewer } from "@/lib/onboarding";
@@ -1681,7 +1729,7 @@ index ba0fb7a75ac17bbf04be7e3c5af5ceacd424def1..5a0f9bd1ed84f1a4ddef85b1d8ee366c
      const here = onScreen(id);
      const { body, act } = here ? { body: null, act: null } : details(id);
 diff --git a/src/components/CloudTimeZone.tsx b/src/components/CloudTimeZone.tsx
-index 63a68ce57b8705ac12205dcb8f22dd2b2de136c2..0093eaa9baca5ded18cf2da3d56e3a8312beac39 100644
+index 63a68ce..0093eaa 100644
 --- a/src/components/CloudTimeZone.tsx
 +++ b/src/components/CloudTimeZone.tsx
 @@ -4,7 +4,8 @@
@@ -1705,47 +1753,111 @@ index 63a68ce57b8705ac12205dcb8f22dd2b2de136c2..0093eaa9baca5ded18cf2da3d56e3a83
    useEffect(() => {
      if (due) void syncCloudTimeZone(deviceTimeZone()).catch(() => {});
    }, [due]);
+diff --git a/src/components/FadeLine.tsx b/src/components/FadeLine.tsx
+deleted file mode 100644
+index b3eb622..0000000
+--- a/src/components/FadeLine.tsx
++++ /dev/null
+@@ -1,20 +0,0 @@
+-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+-
+-import { cn } from "@/lib/cn";
+-
+-/** One line that fades over its last 28px when it is cut off (mirrored for right-to-left text); a line that fits is untouched. */
+-export function FadeLine({ children }: { children: ReactNode }) {
+-  const ref = useRef<HTMLSpanElement>(null);
+-  const [clipped, setClipped] = useState(false);
+-  useLayoutEffect(() => {
+-    const element = ref.current;
+-    if (!element) return;
+-    const measure = () => setClipped(element.scrollWidth > element.clientWidth + 1);
+-    measure();
+-    if (typeof ResizeObserver === "undefined") return;
+-    const observer = new ResizeObserver(measure);
+-    observer.observe(element);
+-    return () => observer.disconnect();
+-  }, [children]);
+-  return <span ref={ref} dir="auto" className={cn("min-w-0 overflow-hidden whitespace-nowrap", clipped && "fade-end")}>{children}</span>;
+-}
 diff --git a/src/components/ForkPanel.tsx b/src/components/ForkPanel.tsx
-index 8e2588344d0813dbf6fe71aece23f5e7166cdabe..88a07c0a2135ff35c94a442403eb40e90bba518a 100644
+index 8e25883..395d7fa 100644
 --- a/src/components/ForkPanel.tsx
 +++ b/src/components/ForkPanel.tsx
-@@ -1,9 +1,11 @@
+@@ -1,9 +1,13 @@
 -import { X } from "lucide-react";
+-import { useLayoutEffect, useRef } from "react";
 +import { ArrowLeftRight, X } from "lucide-react";
- import { useLayoutEffect, useRef } from "react";
++import { useLayoutEffect, useMemo, useRef } from "react";
  import { cn } from "@/lib/cn";
 +import { threadTabsEnabled } from "@/lib/feature-flags";
  import { useFeature } from "@/lib/use-feature";
  import { useInboxPanel } from "@/state/inbox";
- import { currentTaskBot, useStore } from "@/state/store";
+-import { currentTaskBot, useStore } from "@/state/store";
++import { currentTaskBot } from "@/state/store";
++import { useStoreRef } from "@/state/store-ref";
++import { useStoreChannelSelector, useStoreDispatch, useStoreEntitySelector } from "@/state/store-select";
 +import { currentTaskGroup } from "@/state/thread-store";
  import { t } from "@/lib/i18n";
  import { ChatView } from "./ChatView";
  import { GroupView } from "./GroupView";
-@@ -35,13 +37,30 @@ export function ForkPanel() {
-   const botTask = bot?.tasks?.find((candidate) => candidate.threadId === panel.threadId);
-   const groupTask = group?.tasks?.find((candidate) => candidate.threadId === panel.threadId);
+@@ -14,8 +18,19 @@ const BESIDE_INBOX_MAX = 400;
+ 
+ /** Any thread beside the chat: a fork, and with the room feed on, the thread a feed row or the Inbox opened. */
+ export function ForkPanel() {
+-  const { state, dispatch } = useStore();
+-  const panel = state.forkPanel;
++  const dispatch = useStoreDispatch(), store = useStoreRef();
++  const panel = useStoreChannelSelector("fork", (s) => s.forkPanel);
++  const canSwap = useStoreChannelSelector("config", (s) => panel?.kind === "bot" && threadTabsEnabled(s.config));
++  const bot = useStoreEntitySelector(
++    "bot",
++    panel?.kind === "bot" ? panel.ownerId : undefined,
++    (s) => (panel?.kind === "bot" ? s.bots.find((candidate) => candidate.id === panel.ownerId) : undefined),
++  );
++  const group = useStoreEntitySelector(
++    "group",
++    panel?.kind === "group" ? panel.ownerId : undefined,
++    (s) => (panel?.kind === "group" ? s.groups.find((candidate) => candidate.id === panel.ownerId) : undefined),
++  );
+   const asideRef = useRef<HTMLElement>(null);
+   const focusedLoad = useRef<string | undefined>(undefined);
+   const beside = useFeature("roomFeed");
+@@ -29,19 +44,38 @@ export function ForkPanel() {
+     focusedLoad.current = panel.loadId;
+     (aside.querySelector<HTMLTextAreaElement>('[data-tour="composer"] textarea:not([disabled])') ?? aside).focus();
+   }, [panel?.focusComposer, panel?.loadId, panel?.loading]);
++  const botTask = bot?.tasks?.find((candidate) => candidate.threadId === panel?.threadId);
++  const groupTask = group?.tasks?.find((candidate) => candidate.threadId === panel?.threadId);
++  const openedBot = useMemo(() => {
++    if (!panel || !bot || (!botTask && panel.threadId !== bot.threadId)) return null;
++    return { ...currentTaskBot(bot, panel.threadId), messages: panel.messages, activeLeafId: panel.activeLeafId, hasMore: Boolean(panel.hasMore) };
++  }, [panel?.threadId, panel?.messages, panel?.activeLeafId, panel?.hasMore, bot, botTask]);
++  const openedGroup = useMemo(() => {
++    if (!panel || !group || !groupTask) return null;
++    return currentTaskGroup(group, panel.threadId, {
++      threadId: panel.threadId,
++      messages: panel.messages,
++      hasMore: Boolean(panel.hasMore),
++      activeLeafId: panel.activeLeafId,
++      roomTurnStartedAt: null,
++    });
++  }, [panel?.threadId, panel?.messages, panel?.activeLeafId, panel?.hasMore, group, groupTask]);
+   if (!panel) return null;
+-  const bot = panel.kind === "bot" ? state.bots.find((candidate) => candidate.id === panel.ownerId) : undefined;
+-  const group = panel.kind === "group" ? state.groups.find((candidate) => candidate.id === panel.ownerId) : undefined;
+-  const botTask = bot?.tasks?.find((candidate) => candidate.threadId === panel.threadId);
+-  const groupTask = group?.tasks?.find((candidate) => candidate.threadId === panel.threadId);
    const task = botTask ?? groupTask;
 -  const openedBot = bot && botTask ? { ...currentTaskBot(bot, panel.threadId), messages: panel.messages, activeLeafId: panel.activeLeafId, hasMore: false } : null;
 -  const openedGroup = group && groupTask ? { ...group, threadId: panel.threadId, messages: panel.messages, hasMore: false,
 -    working: groupTask.working ?? false, busyBotId: groupTask.busyBotId ?? null,
 -    turnStartedAt: null, pinnedCwd: groupTask.pinnedCwd, pinnedMessageId: groupTask.pinnedMessageId } : null;
-+  const openedBot = bot && (botTask || panel.threadId === bot.threadId) ? { ...currentTaskBot(bot, panel.threadId), messages: panel.messages, activeLeafId: panel.activeLeafId, hasMore: Boolean(panel.hasMore) } : null;
-+  const openedGroup = group && groupTask
-+    ? currentTaskGroup(group, panel.threadId, {
-+        threadId: panel.threadId,
-+        messages: panel.messages,
-+        hasMore: Boolean(panel.hasMore),
-+        activeLeafId: panel.activeLeafId,
-+        roomTurnStartedAt: null,
-+      })
-+    : null;
    const fork = !beside || Boolean(task?.origin);
    const label = fork ? t("chat.forkPanel") : t("room.thread.panel");
    const close = () => dispatch({ type: "closeForkPanel" });
-+  const canSwap = panel.kind === "bot" && threadTabsEnabled(state.config);
 +  const swapWithPrimary = () => {
-+    const primaryBot = state.bots.find((candidate) => candidate.id === state.selectedId);
++    const current = store.state();
++    const primaryBot = current.bots.find((candidate) => candidate.id === current.selectedId);
 +    const prevPrimary = primaryBot ? { botId: primaryBot.id, threadId: primaryBot.switchingTo ?? primaryBot.threadId } : null;
 +    dispatch({ type: "switchTask", botId: panel.ownerId, threadId: panel.threadId });
 +    if (prevPrimary && !(prevPrimary.botId === panel.ownerId && prevPrimary.threadId === panel.threadId)) {
@@ -1757,7 +1869,7 @@ index 8e2588344d0813dbf6fe71aece23f5e7166cdabe..88a07c0a2135ff35c94a442403eb40e9
  
    return (
      <aside ref={asideRef} tabIndex={panel.focusComposer ? -1 : undefined} aria-label={label} data-thread-panel={panel.threadId}
-@@ -71,6 +90,10 @@ export function ForkPanel() {
+@@ -71,6 +105,10 @@ export function ForkPanel() {
              <h2 dir="auto" title={task?.title} className="truncate text-[15px] font-semibold leading-5 text-ink">{fork ? task?.title ?? label : label}</h2>
              <p dir="auto" className="truncate text-[12px] leading-4 text-ink-secondary">{group?.name ?? bot?.name}</p>
            </div>}
@@ -1769,7 +1881,7 @@ index 8e2588344d0813dbf6fe71aece23f5e7166cdabe..88a07c0a2135ff35c94a442403eb40e9
              className="ui-icon-button shrink-0" onClick={close}><X size={16} aria-hidden="true" /></button>
          </header>
 diff --git a/src/components/GlassScrollFrame.test.ts b/src/components/GlassScrollFrame.test.ts
-index f5234456d38164e756edb476439d20ee509f721c..ae29a1910c90ebd3374f4de727946a036b8e6d81 100644
+index f523445..d19a182 100644
 --- a/src/components/GlassScrollFrame.test.ts
 +++ b/src/components/GlassScrollFrame.test.ts
 @@ -121,6 +121,9 @@ describe("the scroll fade", () => {
@@ -1782,8 +1894,24 @@ index f5234456d38164e756edb476439d20ee509f721c..ae29a1910c90ebd3374f4de727946a03
    });
  
    it("keeps the floating glass bars when the frame does not fade", () => {
+@@ -155,13 +158,10 @@ describe("Simple mode's floating chat header", () => {
+   const css = readFileSync("src/styles.css", "utf8").replace(/\r\n/g, "\n");
+   const rule = (selector: string) => css.match(new RegExp(`(?:^|\\n)${selector.replace(/[[\]().:"]/g, "\\$&")} \\{[^}]*\\}`))?.[0] ?? "";
+ 
+-  it("draws no band, and the transcript fades in linearly over the 60px above the bar's bottom edge", () => {
++  it("avoids full-viewport mask-image on the scroll container and keeps the floating bar bandless", () => {
+     expect(rule(".glass-bar[data-chathead-float]::before")).toContain("content: none");
+     const fade = rule(".glass-scroller[data-top-fade]");
+-    expect(fade).toContain("--top-fade: 60px");
+-    const gradient = "linear-gradient(to bottom, transparent calc(var(--glass-top, 0px) - var(--top-fade)), #000 var(--glass-top, 0px))";
+-    expect(fade).toContain(`-webkit-mask-image: ${gradient}`);
+-    expect(fade).toContain(`\n  mask-image: ${gradient}`);
++    expect(fade).not.toContain("mask-image:");
+   });
+ 
+   it("lets clicks between its controls through to the transcript", () => {
 diff --git a/src/components/GlassScrollFrame.tsx b/src/components/GlassScrollFrame.tsx
-index 12c3a65ce0f0cb1d83daa76ee1dcab4dddfbf41f..d84dc86e31dd25cfcbc027be7bbcc1c9d9931882 100644
+index 12c3a65..d84dc86 100644
 --- a/src/components/GlassScrollFrame.tsx
 +++ b/src/components/GlassScrollFrame.tsx
 @@ -116,9 +116,9 @@ export function GlassScroller({ className, children, ...rest }: HTMLAttributes<H
@@ -1800,7 +1928,7 @@ index 12c3a65ce0f0cb1d83daa76ee1dcab4dddfbf41f..d84dc86e31dd25cfcbc027be7bbcc1c9
        <div aria-hidden="true" data-scroll-fade-edge="top"
          className={cn(FADE_BAND, "top-0 [mask-image:linear-gradient(to_bottom,black,transparent)] group-data-[scroll-fade=start]/fade:opacity-100 group-data-[scroll-fade=both]/fade:opacity-100")} />
 diff --git a/src/components/HeaderThreadTabs.dom.test.ts b/src/components/HeaderThreadTabs.dom.test.ts
-index 5dc8d5db020bc1296141540cb2d8cb5f945d6059..fe80c47f3381d5c588bc943249eea5c9efc9bd93 100644
+index 5dc8d5d..fe80c47 100644
 --- a/src/components/HeaderThreadTabs.dom.test.ts
 +++ b/src/components/HeaderThreadTabs.dom.test.ts
 @@ -7,94 +7,190 @@ import { newChatThreadId } from "@/state/new-chat";
@@ -2224,7 +2352,7 @@ index 5dc8d5db020bc1296141540cb2d8cb5f945d6059..fe80c47f3381d5c588bc943249eea5c9
 +  });
  });
 diff --git a/src/components/HeaderThreadTabs.tsx b/src/components/HeaderThreadTabs.tsx
-index 8e27fa1dfcb0807ce3489932f28fe02b8dc598e4..615c5a1fae061605803de1c816bf95bda2b7806e 100644
+index 8e27fa1..8623d91 100644
 --- a/src/components/HeaderThreadTabs.tsx
 +++ b/src/components/HeaderThreadTabs.tsx
 @@ -1,40 +1,138 @@
@@ -2385,7 +2513,7 @@ index 8e27fa1dfcb0807ce3489932f28fe02b8dc598e4..615c5a1fae061605803de1c816bf95bd
  }
  
  /** The mask that fades a sideways-scrolling row's edges where more of it is hidden, none when it all fits. */
-@@ -48,158 +146,1074 @@ export function edgeFade(element: HTMLElement, fade = FADE): string | undefined
+@@ -48,158 +146,1081 @@ export function edgeFade(element: HTMLElement, fade = FADE): string | undefined
    return `linear-gradient(to right, ${left}, ${right})`;
  }
  
@@ -2514,6 +2642,13 @@ index 8e27fa1dfcb0807ce3489932f28fe02b8dc598e4..615c5a1fae061605803de1c816bf95bd
 +            if (changed) writeHiddenTabGroupBots(next, pane);
 +            return changed ? next : prev;
 +          });
++          const nextExpanded = readExpandedTabGroupBots(pane);
++          if (nextExpanded) {
++            setExpandedGroupKeys((prev) => {
++              if (prev.size === nextExpanded.size && [...prev].every((key) => nextExpanded.has(key))) return prev;
++              return nextExpanded;
++            });
++          }
 +        }
 +      }),
 +    [pane],
@@ -3559,7 +3694,7 @@ index 8e27fa1dfcb0807ce3489932f28fe02b8dc598e4..615c5a1fae061605803de1c816bf95bd
 -}
 +});
 diff --git a/src/components/HomeLine.tsx b/src/components/HomeLine.tsx
-index 17bcc5e6bf22f184f2302e597a2c6c06212cfbc1..630120928a71bca1b3391003b9e3b8544153d909 100644
+index 17bcc5e..6301209 100644
 --- a/src/components/HomeLine.tsx
 +++ b/src/components/HomeLine.tsx
 @@ -9,7 +9,8 @@ import { HOME_LINE_NOTICE, homeLineShown, homeLineStage } from "@/lib/notices";
@@ -3596,7 +3731,7 @@ index 17bcc5e6bf22f184f2302e597a2c6c06212cfbc1..630120928a71bca1b3391003b9e3b854
    return <div role="status" data-home-line={line.kind} className={`relative flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-hairline/40 bg-panel ${informational ? "px-8" : "px-3"} py-1.5 text-[13px] text-ink-secondary`}>
      {line.kind === "clean" ? <Cloud size={14} aria-hidden="true" /> : line.kind === "profile" ? <Laptop size={14} aria-hidden="true" /> : <Users size={14} aria-hidden="true" />}
 diff --git a/src/components/InboxLine.tsx b/src/components/InboxLine.tsx
-index c12345bdab2c57222867bc7069e9760fb29cb43a..61a06859d8d5c56c1e7600d9b3dd4138ffdb8c8c 100644
+index c12345b..61a0685 100644
 --- a/src/components/InboxLine.tsx
 +++ b/src/components/InboxLine.tsx
 @@ -1,33 +1,60 @@
@@ -3684,8 +3819,68 @@ index c12345bdab2c57222867bc7069e9760fb29cb43a..61a06859d8d5c56c1e7600d9b3dd4138
            aria-label={t("inbox.openOrigin", { title: origin.title })} title={t("inbox.openOrigin", { title: origin.title })}
            className="min-w-0 truncate rounded px-1 hover:bg-inset hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
            · {t("inbox.in", { title: origin.title })}
+diff --git a/src/components/Layer.tsx b/src/components/Layer.tsx
+index 2c68f68..4730265 100644
+--- a/src/components/Layer.tsx
++++ b/src/components/Layer.tsx
+@@ -1,5 +1,6 @@
+-import { createContext, useCallback, useContext, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
++import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+ import { createPortal } from "react-dom";
++import { NativeOcclusionRegistry } from "@/lib/native-view-obscured";
+ 
+ let opened = 0;
+ const modals: number[] = [];
+@@ -24,7 +25,46 @@ export function Layer({ modal = false, children }: { modal?: boolean; children:
+   }, [modal, order]);
+   const outer = useContext(ModalLayer);
+   const onServer = useSyncExternalStore(never, () => false, () => true);
+-  const content = <ModalLayer.Provider value={modal ? order : outer}>{children}</ModalLayer.Provider>;
++  const startRef = useRef<HTMLSpanElement>(null);
++  const endRef = useRef<HTMLSpanElement>(null);
++  const registeredRef = useRef<Map<HTMLElement, () => void>>(new Map());
++
++  useLayoutEffect(() => {
++    if (onServer) return;
++    const start = startRef.current;
++    const end = endRef.current;
++    if (!start || !end) return;
++    const nextElements = new Set<HTMLElement>();
++    let node = start.nextElementSibling;
++    while (node && node !== end) {
++      if (node instanceof HTMLElement) nextElements.add(node);
++      node = node.nextElementSibling;
++    }
++    for (const [el, cleanup] of registeredRef.current) {
++      if (!nextElements.has(el)) {
++        cleanup();
++        registeredRef.current.delete(el);
++      }
++    }
++    for (const el of nextElements) {
++      if (!registeredRef.current.has(el)) {
++        registeredRef.current.set(el, NativeOcclusionRegistry.register(el));
++      }
++    }
++  });
++
++  useLayoutEffect(() => () => {
++    for (const cleanup of registeredRef.current.values()) cleanup();
++    registeredRef.current.clear();
++  }, []);
++
++  const content = (
++    <ModalLayer.Provider value={modal ? order : outer}>
++      {!onServer && <span ref={startRef} hidden aria-hidden="true" />}
++      {children}
++      {!onServer && <span ref={endRef} hidden aria-hidden="true" />}
++    </ModalLayer.Provider>
++  );
+   return onServer ? content : createPortal(content, document.body);
+ }
+ 
 diff --git a/src/components/MausBotWelcome.tsx b/src/components/MausBotWelcome.tsx
-index 3b8b43bb5b6278e97b908ebedcd60825e87945f1..e92e252afa1fd3b7886d286cb0bb7b6e94ea9931 100644
+index 3b8b43b..e92e252 100644
 --- a/src/components/MausBotWelcome.tsx
 +++ b/src/components/MausBotWelcome.tsx
 @@ -12,7 +12,8 @@ import { landInSidebar } from "@/lib/mausbot-landing";
@@ -3758,7 +3953,7 @@ index 3b8b43bb5b6278e97b908ebedcd60825e87945f1..e92e252afa1fd3b7886d286cb0bb7b6e
    const reduced = usePrefersReducedMotion();
    const [draft, setDraft] = useState<WelcomeDraft>(() => draftOf(bot));
 diff --git a/src/components/ObjectAvatar.tsx b/src/components/ObjectAvatar.tsx
-index be8ce266d00aa1486a4b9407a64ab6292e03ac57..b3c98cf9397b61b16626d39746e27ee20adf4744 100644
+index be8ce26..b3c98cf 100644
 --- a/src/components/ObjectAvatar.tsx
 +++ b/src/components/ObjectAvatar.tsx
 @@ -90,7 +90,19 @@ function ObjectAvatarComponent({ definition, fill, faceColor, material, size = 4
@@ -3783,7 +3978,7 @@ index be8ce266d00aa1486a4b9407a64ab6292e03ac57..b3c98cf9397b61b16626d39746e27ee2
      <span
        {...avatarMarks(kind, "mascot")}
 diff --git a/src/components/PinnedCircleThreads.tsx b/src/components/PinnedCircleThreads.tsx
-index 2dde2a22a6ae492fa20baf4a6c241a6b66fbba91..68c95c44445fbc4ca937ec985d182a117b99320c 100644
+index 2dde2a2..68c95c4 100644
 --- a/src/components/PinnedCircleThreads.tsx
 +++ b/src/components/PinnedCircleThreads.tsx
 @@ -208,6 +208,12 @@ export const PinnedBotCircle = memo(function PinnedBotCircle({
@@ -3808,11 +4003,61 @@ index 2dde2a22a6ae492fa20baf4a6c241a6b66fbba91..68c95c44445fbc4ca937ec985d182a11
              />
            </span>
            {unread && (
+diff --git a/src/components/PluginsPanel.tsx b/src/components/PluginsPanel.tsx
+index 8392795..a884f35 100644
+--- a/src/components/PluginsPanel.tsx
++++ b/src/components/PluginsPanel.tsx
+@@ -1,7 +1,7 @@
+ import { Fragment, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+ import { ChevronDown, ChevronRight, Loader2, RefreshCw, Search, Server, TriangleAlert, X } from "lucide-react";
+ import { api, type Bot, type InstanceInfo } from "@/state/store";
+-import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
++import { useStoreChannelSelector, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+ import { cn } from "@/lib/cn";
+ import { glassPopupFrameStyle } from "@/lib/glass-popup";
+ import { activeLocale, intlLocale, t } from "@/lib/i18n";
+@@ -111,7 +111,7 @@ export function botsUsingService(bots: Bot[], instances: InstanceInfo[], slug: s
+ 
+ export function PluginsPanel() {
+   const surface = useStoreSelector((state) => state.pluginsSurface);
+-  const bots = useStoreSelector((state) => state.bots);
++  const bots = useStoreChannelSelector("bots:meta", (state) => state.bots);
+   const instances = useStoreSelector((state) => state.instances);
+   const policy = useStoreSelector((state) => state.config?.managedPolicy, sameJson);
+   const dispatch = useStoreDispatch();
 diff --git a/src/components/RoomHeader.test.ts b/src/components/RoomHeader.test.ts
-index f0be52fc2b67d454dcb9cd2ef68c841c5115169f..647bb38a449aace7c7466b6a918ca34774ff361c 100644
+index f0be52f..a87f593 100644
 --- a/src/components/RoomHeader.test.ts
 +++ b/src/components/RoomHeader.test.ts
-@@ -155,7 +155,7 @@ describe("the Simple header's buttons", () => {
+@@ -7,10 +7,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import type { AppState, Bot, Group } from "@/state/store";
+ 
+ const fixture = vi.hoisted(() => ({ advanced: false, state: null as Partial<AppState> | null, dispatch: vi.fn(), chrome: undefined as unknown }));
++const initialStoreBase = vi.hoisted(() => ({ current: null as unknown }));
+ vi.mock("@/state/store", async (importOriginal) => {
+   const original = await importOriginal<typeof import("@/state/store")>();
++  initialStoreBase.current = original.initialState;
+   return { ...original, useStore: () => ({ state: { ...original.initialState, ...fixture.state }, dispatch: fixture.dispatch }) };
+ });
++vi.mock("@/state/store-select", () => {
++  const readState = () => ({ ...(initialStoreBase.current as Record<string, unknown>), ...fixture.state });
++  return {
++    useStoreSelector: <T,>(selector: (state: never) => T) => selector(readState() as never),
++    useStoreChannelSelector: <T,>(_channels: unknown, selector: (state: never) => T) => selector(readState() as never),
++    useStoreEntitySelector: <T,>(_kind: unknown, _id: unknown, selector: (state: never) => T) => selector(readState() as never),
++    useStoreDispatch: () => fixture.dispatch,
++    useStoreActions: () => ({ dispatch: fixture.dispatch, flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() }),
++    sameItems: (a: readonly unknown[], b: readonly unknown[]) => a.length === b.length && a.every((item, i) => Object.is(item, b[i])),
++    sameFields: (a: Record<string, unknown>, b: Record<string, unknown>) => {
++      const keys = Object.keys(a);
++      return keys.length === Object.keys(b).length && keys.every((k) => Object.is(a[k], b[k]));
++    },
++  };
++});
+ vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => fixture.advanced, readAdvancedMode: () => fixture.advanced, setAdvancedMode: vi.fn() }));
+ vi.mock("./DesktopCapabilities", async (importOriginal) => {
+   const original = await importOriginal<typeof import("./DesktopCapabilities")>();
+@@ -155,7 +172,7 @@ describe("the Simple header's buttons", () => {
      expect(onOpenMembers).toHaveBeenCalledTimes(1);
    });
  
@@ -3821,7 +4066,7 @@ index f0be52fc2b67d454dcb9cd2ef68c841c5115169f..647bb38a449aace7c7466b6a918ca347
      fixture.chrome = captionChrome("mac-inset");
      // Read off the markup: happy-dom's CSSStyleDeclaration drops the Electron-only property.
      const markup = renderToStaticMarkup(createElement(RoomHeader, {
-@@ -164,7 +164,7 @@ describe("the Simple header's buttons", () => {
+@@ -164,7 +181,7 @@ describe("the Simple header's buttons", () => {
      }));
      expect(markup).toMatch(/^<div data-window-drag="" style="-webkit-app-region:drag"/);
      const buttons = markup.match(/<button[^>]*>/g)!;
@@ -3831,7 +4076,7 @@ index f0be52fc2b67d454dcb9cd2ef68c841c5115169f..647bb38a449aace7c7466b6a918ca347
    });
  });
 diff --git a/src/components/RoomHeader.tsx b/src/components/RoomHeader.tsx
-index 8dd5b0485320b94669708d8a2ea0dd355f689c61..a30a07b163f45c07d8efd33437c9fcf56f7142ce 100644
+index 8dd5b04..a30a07b 100644
 --- a/src/components/RoomHeader.tsx
 +++ b/src/components/RoomHeader.tsx
 @@ -1,25 +1,32 @@
@@ -4059,7 +4304,7 @@ index 8dd5b0485320b94669708d8a2ea0dd355f689c61..a30a07b163f45c07d8efd33437c9fcf5
 -}
 +});
 diff --git a/src/components/Sidebar.perf-polish.dom.test.ts b/src/components/Sidebar.perf-polish.dom.test.ts
-index ee5fb45988614714235ca091c64fb727514fce46..8a3e427a8ce6599b556f851c3510df692421ae56 100644
+index ee5fb45..8a3e427 100644
 --- a/src/components/Sidebar.perf-polish.dom.test.ts
 +++ b/src/components/Sidebar.perf-polish.dom.test.ts
 @@ -129,7 +129,7 @@ describe("sidebar rendering and timer polish", () => {
@@ -4072,10 +4317,10 @@ index ee5fb45988614714235ca091c64fb727514fce46..8a3e427a8ce6599b556f851c3510df69
  
    it("registers zero 30s relative-clock intervals and skips crossBotAttentionThreads when Sidebar has no pinned threads and attention panel is unpinned", async () => {
 diff --git a/src/components/Sidebar.tsx b/src/components/Sidebar.tsx
-index 09ec7866e4b74ff25fc650716d412bdae917689c..a6dcf81d1eb94c1fdd6b5a0bfa4d849d09ef0595 100644
+index 09ec786..d7ac9d6 100644
 --- a/src/components/Sidebar.tsx
 +++ b/src/components/Sidebar.tsx
-@@ -1,8 +1,9 @@
+@@ -1,12 +1,13 @@
  import { OrganizationIdentity } from "./OrganizationIdentity";
 -import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch } from "react";
 +import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch } from "react";
@@ -4088,6 +4333,11 @@ index 09ec7866e4b74ff25fc650716d412bdae917689c..a6dcf81d1eb94c1fdd6b5a0bfa4d849d
  import { api, formatTime, visibleMessages, currentTaskBot, botOpensTo, openBot, openThread, type Action, type AppState, type Bot, type BotProject, type Group, type InstanceInfo, type Message } from "@/state/store";
  import { approvalModeFor } from "../../shared/approval-mode";
  import { liveActivityLabel, sidebarMessage } from "@/lib/live-activity";
+-import { SidebarWorkingStep } from "./SidebarWorkingStep"; import { FadeLine } from "./FadeLine";
++import { SidebarWorkingStep } from "./SidebarWorkingStep";
+ import { openBotRow } from "@/state/thread-navigation";
+ 
+ import { BotAvatar } from "./Avatar"; import { useMotionBeat } from "./mascot-beat";
 @@ -148,9 +149,9 @@ export const GroupListItem = memo(function GroupListItem({
    query?: string;
    onMenu: (menu: { groupId: string; x: number; y: number }) => void;
@@ -4129,7 +4379,7 @@ index 09ec7866e4b74ff25fc650716d412bdae917689c..a6dcf81d1eb94c1fdd6b5a0bfa4d849d
 +    place();
 +    window.addEventListener("resize", place);
 +    return () => window.removeEventListener("resize", place);
-+  });
++  }, [motion.shown, Boolean(group), shown?.x, shown?.y, renaming, describing]);
 +  useEffect(() => {
 +    if (!menu) return;
 +    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -4184,7 +4434,112 @@ index 09ec7866e4b74ff25fc650716d412bdae917689c..a6dcf81d1eb94c1fdd6b5a0bfa4d849d
        {!remoteClient && describing ? (
          <div className="flex items-center gap-1 px-2 py-1">
            <input
-@@ -545,7 +588,7 @@ export function BotThreadList({ bot, selected, drafting, query, pendingQueued, r
+@@ -450,14 +493,17 @@ export function currentArchivableBot(bots: readonly Bot[], id: string): Bot | un
+ 
+ const NO_FOLDERS: BotProject[] = [];
+ 
+-export function BotThreadList({ bot, selected, drafting, query, pendingQueued, routineRuns, reveal, locale, dispatch, activityLabel, hidden = false }: BotRowProps & {
++export const BotThreadList = memo(function BotThreadList({ bot, selected, drafting, query, pendingQueued, routineRuns, reveal, locale, dispatch, activityLabel, hidden = false }: BotRowProps & {
+   activityLabel?: string;
+   hidden?: boolean;
+ }) {
+   const now = useRelativeNow();
+-  const tasks = (bot.tasks ?? [{ threadId: bot.threadId, title: t("task.newShort"), createdAt: 0 }])
+-    .filter((task) => !task.routineRunId)
+-    .map((task) => ({ ...task, queued: Boolean(pendingQueued[task.threadId]?.length) }));
++  const tasks = useMemo(
++    () => (bot.tasks ?? [{ threadId: bot.threadId, title: t("task.newShort"), createdAt: 0 }])
++      .filter((task) => !task.routineRunId)
++      .map((task) => ({ ...task, queued: Boolean(pendingQueued[task.threadId]?.length) })),
++    [bot.tasks, bot.threadId, pendingQueued],
++  );
+   const projects = bot.projects ?? NO_FOLDERS;
+   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+   const [editingProject, setEditingProject] = useState<string | null>(null);
+@@ -483,14 +529,50 @@ export function BotThreadList({ bot, selected, drafting, query, pendingQueued, r
+   }, [selected, currentProjectId]);
+   useSnoozeExpiry(tasks);
+   const bulk = useBulkSelect();
+-  const { own: ownTasks, helpers } = bulk.active ? { own: tasks, helpers: [] } : partitionHelperThreads(tasks, bot.threadId, query, projects, bot.mainThreadId);
+-  const visibleTasks = orderedThreadList(visibleSidebarThreads(ownTasks, bot.threadId, query, projects, showAll || bulk.active, routineRuns, bot.mainThreadId)), mainTask = visibleTasks.find((task) => task.threadId === bot.mainThreadId);
+-  const visibleProjectIndex = (projectId: string) => visibleTasks.findIndex((task) => task !== mainTask && task.projectId === projectId);
+-  const folderRank = (projectId: string) => {
+-    const index = visibleProjectIndex(projectId);
+-    return index < 0 ? Number.POSITIVE_INFINITY : index;
+-  };
+-  const orderedProjects = query ? projects : [...projects].sort((a, b) => folderRank(a.id) - folderRank(b.id) || projects.indexOf(a) - projects.indexOf(b));
++  const { own: ownTasks, helpers } = useMemo(
++    () => (bulk.active ? { own: tasks, helpers: [] } : partitionHelperThreads(tasks, bot.threadId, query, projects, bot.mainThreadId)),
++    [bulk.active, tasks, bot.threadId, query, projects, bot.mainThreadId],
++  );
++  const visibleTasks = useMemo(
++    () => orderedThreadList(visibleSidebarThreads(ownTasks, bot.threadId, query, projects, showAll || bulk.active, routineRuns, bot.mainThreadId)),
++    [ownTasks, bot.threadId, query, projects, showAll, bulk.active, routineRuns, bot.mainThreadId],
++  );
++  const mainTask = useMemo(
++    () => visibleTasks.find((task) => task.threadId === bot.mainThreadId),
++    [visibleTasks, bot.mainThreadId],
++  );
++  const tasksByProjectId = useMemo(() => {
++    const map = new Map<string, (typeof tasks)[number][]>();
++    for (const task of tasks) {
++      if (!task.projectId || task.threadId === bot.mainThreadId) continue;
++      let list = map.get(task.projectId);
++      if (!list) { list = []; map.set(task.projectId, list); }
++      list.push(task);
++    }
++    return map;
++  }, [tasks, bot.mainThreadId]);
++  const visibleByProjectId = useMemo(() => {
++    const map = new Map<string, (typeof visibleTasks)[number][]>();
++    for (const task of visibleTasks) {
++      if (task === mainTask || !task.projectId) continue;
++      let list = map.get(task.projectId);
++      if (!list) { list = []; map.set(task.projectId, list); }
++      list.push(task);
++    }
++    return map;
++  }, [visibleTasks, mainTask]);
++  const orderedProjects = useMemo(() => {
++    if (query) return projects;
++    const rankById = new Map<string, number>();
++    for (let i = 0; i < visibleTasks.length; i += 1) {
++      const task = visibleTasks[i]!;
++      if (task !== mainTask && task.projectId && !rankById.has(task.projectId)) {
++        rankById.set(task.projectId, i);
++      }
++    }
++    const folderRank = (projectId: string) => rankById.get(projectId) ?? Number.POSITIVE_INFINITY;
++    return [...projects].sort((a, b) => folderRank(a.id) - folderRank(b.id) || projects.indexOf(a) - projects.indexOf(b));
++  }, [query, projects, visibleTasks, mainTask]);
+   useRevealedThreadRow(reveal, selected ? bot.threadId : null);
+   const latest = useRef(bot);
+   latest.current = bot;
+@@ -518,9 +600,20 @@ export function BotThreadList({ bot, selected, drafting, query, pendingQueued, r
+       activityLabel={task.threadId === bot.threadId ? activityLabel : undefined} now={stampClock(threadRecency(task), now)} locale={locale} {...actions}
+       selectMode={bulk.active} checked={selection.has(task.threadId)} onToggleSelect={bulk.toggle} />;
+   };
+-  const ungrouped = visibleTasks.filter((task) => task !== mainTask && !projects.some((project) => project.id === task.projectId));
+-  const shownRows = [...(mainTask ? [mainTask] : []), ...orderedProjects.filter((project) => query || bulk.active || !collapsed.has(project.id)).flatMap((project) => visibleTasks.filter((task) => task !== mainTask && task.projectId === project.id)), ...ungrouped]
+-    .map((task) => { const thread = currentTaskBot(bot, task.threadId); return { ...task, busy: thread.busy, activity: thread.activity }; });
++  const ungrouped = useMemo(() => {
++    const projectSet = new Set(projects.map((project) => project.id));
++    return visibleTasks.filter((task) => task !== mainTask && (!task.projectId || !projectSet.has(task.projectId)));
++  }, [projects, visibleTasks, mainTask]);
++  const shownRows = useMemo(
++    () => [
++      ...(mainTask ? [mainTask] : []),
++      ...orderedProjects
++        .filter((project) => query || bulk.active || !collapsed.has(project.id))
++        .flatMap((project) => visibleByProjectId.get(project.id) ?? []),
++      ...ungrouped,
++    ].map((task) => { const thread = currentTaskBot(bot, task.threadId); return { ...task, busy: thread.busy, activity: thread.activity }; }),
++    [mainTask, orderedProjects, query, bulk.active, collapsed, visibleByProjectId, ungrouped, bot],
++  );
+   const selection = bulk.forRows(shownRows);
+   const projectToEdit = projects.find((project) => project.id === editingProject);
+   const projectIds = projects.map((project) => project.id);
+@@ -545,15 +638,15 @@ export function BotThreadList({ bot, selected, drafting, query, pendingQueued, r
      } finally { setMarkingRead(false); }
    };
    return (
@@ -4193,7 +4548,26 @@ index 09ec7866e4b74ff25fc650716d412bdae917689c..a6dcf81d1eb94c1fdd6b5a0bfa4d849d
        onDragOver={(event) => { if (event.dataTransfer.types.includes(FOLDER_DRAG_TYPE)) event.stopPropagation(); }}
        onDrop={(event) => { if (event.dataTransfer.types.includes(FOLDER_DRAG_TYPE)) { event.preventDefault(); event.stopPropagation(); resetFolderDrag(); } }}>
        {!hidden && <>
-@@ -695,6 +738,37 @@ export function useVisibleMessages(bot: Bot): Message[] {
+       {bulk.active && <BulkSelectFilters rows={shownRows} selected={selection} now={now} onChange={bulk.setSelected} onDone={bulk.finish} />}{mainTask && renderThread(mainTask)}
+       {orderedProjects.map((project) => {
+         const index = projects.indexOf(project);
+-        const projectTasks = tasks.filter((task) => task.projectId === project.id && task.threadId !== bot.mainThreadId);
+-        const visible = visibleTasks.filter((task) => task !== mainTask && task.projectId === project.id);
++        const projectTasks = tasksByProjectId.get(project.id) ?? [];
++        const visible = visibleByProjectId.get(project.id) ?? [];
+         if (query && visible.length === 0 && !project.name.toLowerCase().includes(query.toLowerCase())) return null;
+         const open = Boolean(query) || bulk.active || !collapsed.has(project.id);
+         const waiting = projectTasks.some((task) => task.activity === "waiting-on-you");
+@@ -643,7 +736,7 @@ export function BotThreadList({ bot, selected, drafting, query, pendingQueued, r
+       </>}
+     </div>
+   );
+-}
++});
+ 
+ export interface BotRowProps {
+   bot: Bot;
+@@ -695,6 +788,37 @@ export function useVisibleMessages(bot: Bot): Message[] {
    return useMemo(() => visibleMessages({ messages, activeLeafId }), [messages, activeLeafId]);
  }
  
@@ -4231,7 +4605,7 @@ index 09ec7866e4b74ff25fc650716d412bdae917689c..a6dcf81d1eb94c1fdd6b5a0bfa4d849d
  export const BotListItem = memo(function BotListItem(props: BotRowProps) {
    const advanced = useAdvancedMode();
    const { bot, selected, deleting, mascotMotion, reveal, pendingQueued, instances, liveCall, density, query, dispatch, onMenu, renameRequest, botDrag: drag, botDrop: drop, botDragging: dragging } = props;
-@@ -729,18 +803,18 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
+@@ -729,18 +853,18 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
      simpleRow && rowSurface(rowSelected),
    );
    const { waiting, working, failed, teammateWait, queued } = sidebarBotStatus(bot, pendingQueued, visible);
@@ -4256,7 +4630,16 @@ index 09ec7866e4b74ff25fc650716d412bdae917689c..a6dcf81d1eb94c1fdd6b5a0bfa4d849d
          />
          {/* Bottom-left, clear of the status dots on the right and of the row's hover actions. */}
          {(iconOnly || !simpleList) && <BotModelBadge bot={bot} instances={instances} avatarSize={avatarSize} />}{iconOnly && placed && <BotPlaceBadge mark={placeMark} />}
-@@ -874,6 +948,12 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
+@@ -829,7 +953,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
+               {working ? (
+                 <SidebarWorkingStep bot={bot} last={last} />
+               ) : (
+-                <FadeLine>{waiting ? waitingHandoffPreview(visible) ?? t("sidebar.preview.waiting") : teammateWait ? t("sidebar.preview.waitingOnTeammate") : queued && !failed ? t("task.queued") : failed ? lastLine(bot, visible, instances, advanced) : placed ? placedLine(bot, advanced) : botPreview(bot, visible, instances, advanced)}</FadeLine>
++                <span dir="auto" className="min-w-0 truncate">{waiting ? waitingHandoffPreview(visible) ?? t("sidebar.preview.waiting") : teammateWait ? t("sidebar.preview.waitingOnTeammate") : queued && !failed ? t("task.queued") : failed ? lastLine(bot, visible, instances, advanced) : placed ? placedLine(bot, advanced) : botPreview(bot, visible, instances, advanced)}</span>
+               )}
+             </span>
+           )}
+@@ -874,6 +998,12 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
          onKeyDown={(event) => {
            if (renaming) return;
            if (drag && stepKey(event)) { event.preventDefault(); drag.step(bot.id, stepKey(event)!); return; }
@@ -4269,7 +4652,7 @@ index 09ec7866e4b74ff25fc650716d412bdae917689c..a6dcf81d1eb94c1fdd6b5a0bfa4d849d
            if (event.key === "Enter" || event.key === " ") {
              event.preventDefault();
              openBotRow(dispatch, bot, showThreads, selected);
-@@ -923,7 +1003,11 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons =
+@@ -923,7 +1053,11 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons =
    onClose: () => void;
    collapseToIcons?: boolean; besidePanel?: boolean;
  }) {
@@ -4282,8 +4665,107 @@ index 09ec7866e4b74ff25fc650716d412bdae917689c..a6dcf81d1eb94c1fdd6b5a0bfa4d849d
    const cloudOwner = useCloudOwner(state.config?.cloudHome === true);
    const endHowTo = useCallback(() => endCloudHowTo(dispatch), [dispatch]);
    const showThreads = useShowThreads();
+@@ -1081,47 +1215,75 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons =
+   const botDrag = useSidebarBotDrag({ dispatch, announce: sections.announce, onNamed: sections.focusHeader, onRenamed: sections.renamed,
+     onError: (text) => setTeamFeedback({ error: true, text }), onCancelled: () => sidebarRef.current?.focus() }), roomDrag = useSidebarRoomDrag({ dispatch, announce: sections.announce, enabled: (sections.interactive || density === "icons") && !phone && !q, groups: state.groups });
+ 
+-  const sideLists = useTeamSideLists(state), matchingBots = sideLists.bots
+-    .filter((b) => !b.hidden)
+-    .filter(
+-      (b) =>
+-        !q ||
+-        b.name.toLowerCase().includes(q) ||
+-        (b.title ?? "").toLowerCase().includes(q) ||
+-        botPreview(b, visibleMessages(b), state.instances, advanced).toLowerCase().includes(q) ||
+-        b.tasks?.some((task) => !task.routineRunId && task.title.toLowerCase().includes(q)) ||
+-        b.projects?.some((folder) => folder.name.toLowerCase().includes(q)),
+-    );
+-  const visibleGroups = sideLists.groups.filter((g) => !q || g.name.toLowerCase().includes(q) || g.tasks?.some((task) => task.title.toLowerCase().includes(q)));
++  const sideLists = useTeamSideLists(state);
++  const matchingBots = useMemo(
++    () => sideLists.bots
++      .filter((b) => !b.hidden)
++      .filter(
++        (b) =>
++          !q ||
++          b.name.toLowerCase().includes(q) ||
++          (b.title ?? "").toLowerCase().includes(q) ||
++          botPreview(b, visibleMessages(b), state.instances, advanced).toLowerCase().includes(q) ||
++          b.tasks?.some((task) => !task.routineRunId && task.title.toLowerCase().includes(q)) ||
++          b.projects?.some((folder) => folder.name.toLowerCase().includes(q)),
++      ),
++    [sideLists.bots, q, state.instances, advanced],
++  );
++  const visibleGroups = useMemo(
++    () => sideLists.groups.filter((g) => !q || g.name.toLowerCase().includes(q) || g.tasks?.some((task) => task.title.toLowerCase().includes(q))),
++    [sideLists.groups, q],
++  );
+   const viewerEmail = useViewerEmail(), placed = useOtherPlaceBots(q, sidebarRef), placeHere = useOneListHere();
+-  const parts = partitionSidebarBots(botDrag.preview(matchingBots), { universalPins, viewerEmail, welcoming: useWelcomingBot(), searching: Boolean(q) });
+-  const saved = withOtherPlace(simpleDesk ? withPrimaryTile(parts, myDefaultBot(state.bots, viewerEmail)?.id) : { ...parts, primary: null }, placed);
++  const welcoming = useWelcomingBot();
++  const previewBots = botDrag.preview(matchingBots);
++  const parts = useMemo(
++    () => partitionSidebarBots(previewBots, { universalPins, viewerEmail, welcoming, searching: Boolean(q) }),
++    [previewBots, universalPins, viewerEmail, welcoming, q],
++  );
++  const defaultBotId = myDefaultBot(state.bots, viewerEmail)?.id;
++  const saved = useMemo(
++    () => withOtherPlace(simpleDesk ? withPrimaryTile(parts, defaultBotId) : { ...parts, primary: null }, placed),
++    [simpleDesk, parts, defaultBotId, placed],
++  );
+   // Shown order only: a drag or Alt+Up/Down moves a bot among the rows as drawn and saves it into the saved order of the
+   // rows left in place; a row Unread lists is in neither.
+-  const floats = (bot: Bot) => { const { waiting, working } = sidebarBotStatus(bot, state.pendingQueued); return waiting || working; };
++  const floats = useCallback((bot: Bot) => { const { waiting, working } = sidebarBotStatus(bot, state.pendingQueued); return waiting || working; }, [state.pendingQueued]);
+   const { primary, unsectionedChief } = saved;
+-  const { pinnedBots, filed, unreadBots, unreadCount, sectionChiefs, sectionedBots, unsectionedBots, inPlace } = sidebarBotRows(saved, floats, !q,
+-    useUnreadHold(state.activeView === "chat" ? state.selectedId : null, sideLists.bots, state.newChat?.botId));
+-  const { botChats, sectionedRooms, unsectionedRooms } = partitionSidebarGroups(visibleGroups);
++  const unreadHold = useUnreadHold(state.activeView === "chat" ? state.selectedId : null, sideLists.bots, state.newChat?.botId);
++  const { pinnedBots, filed, unreadBots, unreadCount, sectionChiefs, sectionedBots, unsectionedBots, inPlace } = useMemo(
++    () => sidebarBotRows(saved, floats, !q, unreadHold),
++    [saved, floats, q, unreadHold],
++  );
++  const { botChats, sectionedRooms, unsectionedRooms } = useMemo(
++    () => partitionSidebarGroups(visibleGroups),
++    [visibleGroups],
++  );
+ 
+-  const sectionNames = sectionsInUse([...(state.sections ?? []).filter((name) => !q || name.toLowerCase().includes(q.toLowerCase())), ...botDrag.pending], [...filed, ...sectionedRooms]);
++  const sectionNames = useMemo(
++    () => sectionsInUse([...(state.sections ?? []).filter((name) => !q || name.toLowerCase().includes(q.toLowerCase())), ...botDrag.pending], [...filed, ...sectionedRooms]),
++    [state.sections, q, botDrag.pending, filed, sectionedRooms],
++  );
+   const drops = botDrag.arrange({ enabled: (sections.interactive || density === "icons") && !phone, withinList: density === "icons", main: ownRows(inPlace.unsectionedBots), sectioned: inPlace.sectionedBots, departments: sectionNames, bots: state.bots, taken: departmentNames(state), floats });
+-  const naturalSectionIds = [
++  const naturalSectionIds = useMemo(() => [
+     ...(pinnedBots.length > 0 && !universalPins && !simpleDesk ? [PINNED_SECTION_ID] : []),
+     ...(unsectionedRooms.length > 0 ? [CHANNELS_SECTION_ID] : []),
+     ...(botChats.length > 0 ? [BOT_CHATS_SECTION_ID] : []),
+     ...(unsectionedBots.length > 0 || drops.slot ? [BOTS_SECTION_ID] : []),
+     ...sectionNames.map(userSectionId),
+-  ];
++  ], [pinnedBots.length, universalPins, simpleDesk, unsectionedRooms.length, botChats.length, unsectionedBots.length, drops.slot, sectionNames]);
+   const layout = sections.arrange(naturalSectionIds);
+   const sectionIds = withUnreadSection(layout.sectionIds, unreadBots.length > 0);
+   const showPinnedCircleThreads = !simpleDesk && pinnedCircleThreadListVisible(pinnedCircles, density, pinnedBots.length);
+   const tiles = simpleDesk && (primary !== null || pinnedBots.length > 0);
+   const { interactive: layoutInteractive, collapsed: sectionCollapsed, toggle: toggleSection } = sections;
+-  const archivedBots = state.bots.filter((bot) => bot.hidden && !bot.movedTo);
++  const archivedBots = useMemo(() => state.bots.filter((bot) => bot.hidden && !bot.movedTo), [state.bots]);
+   const archivedEntry = remoteClient ? undefined : { count: archivedBots.length, open: () => setArchivedBotsOpen(true) };
+   const showAttention = (advanced && inboxSupport === "no") || (attentionPinned && density !== "icons");
+-  const attention = showAttention ? crossBotAttentionThreads(state.bots, state.pendingQueued, undefined, state.groups) : [];
++  const attention = useMemo(
++    () => (showAttention ? crossBotAttentionThreads(state.bots, state.pendingQueued, undefined, state.groups) : []),
++    [showAttention, state.bots, state.pendingQueued, state.groups],
++  );
+   const pendingBotUndo = teamFeedback?.restoreBot;
+   const botRow = (bot: Bot) => isPlacedBot(bot) ? botRowProps(state, otherPlaceDispatch(bot), bot, { density, query: q, onMenu: NO_MENU, placeHere }) : botRowProps(state, dispatch, bot, { density, query: q, onMenu: setMenu, placeHere, renameRequest: renameRequest?.botId === bot.id ? renameRequest.nonce : 0, ...drops.row(bot.id) });
+   const railSearch = () => {
 diff --git a/src/components/SidebarBotMenu.tsx b/src/components/SidebarBotMenu.tsx
-index 2e4c2056060756094d9c6aa579bb64f106cc1b3a..7d6005edaef9da721a2f83622e81d307ed024f92 100644
+index 2e4c205..7d6005e 100644
 --- a/src/components/SidebarBotMenu.tsx
 +++ b/src/components/SidebarBotMenu.tsx
 @@ -1,8 +1,11 @@
@@ -4528,7 +5010,7 @@ index 2e4c2056060756094d9c6aa579bb64f106cc1b3a..7d6005edaef9da721a2f83622e81d307
          (!member || ownEdit) && item(<Copy size={16} className="text-ink-secondary" />, t("sidebar.bot.duplicate"), () =>
            dispatch({ type: "duplicateBot", botId: bot.id }),
 diff --git a/src/components/SidebarConnectApps.tsx b/src/components/SidebarConnectApps.tsx
-index f3e777bd60e696d2df3457d2fb08ba09cc1dfe81..a3cd1164c4bf99d1c4fece675424ee128b4ba884 100644
+index f3e777b..a3cd116 100644
 --- a/src/components/SidebarConnectApps.tsx
 +++ b/src/components/SidebarConnectApps.tsx
 @@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
@@ -4584,7 +5066,7 @@ index f3e777bd60e696d2df3457d2fb08ba09cc1dfe81..a3cd1164c4bf99d1c4fece675424ee12
        title={circle ? label : undefined}
        onClick={() => dispatch({ type: "togglePlugins", open: true })}
 diff --git a/src/components/SidebarFooter.tsx b/src/components/SidebarFooter.tsx
-index 63fdf4acb9b5df7c2063d1f049199ab6d8e62220..331b72f11811bcb4b290903d509800ad732b50d2 100644
+index 63fdf4a..331b72f 100644
 --- a/src/components/SidebarFooter.tsx
 +++ b/src/components/SidebarFooter.tsx
 @@ -2,7 +2,7 @@ import { useRef } from "react";
@@ -4634,7 +5116,7 @@ index 63fdf4acb9b5df7c2063d1f049199ab6d8e62220..331b72f11811bcb4b290903d509800ad
    return (
      <div className={cn("pb-3 pt-2", density === "icons" ? "flex flex-col items-center gap-1 px-2" : "px-3")}>
 diff --git a/src/components/SidebarFooterNav.tsx b/src/components/SidebarFooterNav.tsx
-index 7c3046b4708fed5b7feefe46ad08c01bec6c32ed..6936fbde919dcf5a57dafd0a47f9a26b00e9e18d 100644
+index 7c3046b..351ad51 100644
 --- a/src/components/SidebarFooterNav.tsx
 +++ b/src/components/SidebarFooterNav.tsx
 @@ -1,5 +1,5 @@
@@ -4649,7 +5131,7 @@ index 7c3046b4708fed5b7feefe46ad08c01bec6c32ed..6936fbde919dcf5a57dafd0a47f9a26b
  import { useWebPanels } from "@/lib/web-panel-preferences";
  import { useSidebarToolsLayout, type SidebarDensity } from "@/lib/sidebar-preferences";
 -import { useStore } from "@/state/store";
-+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
++import { sameFields, useStoreChannelSelector, useStoreDispatch } from "@/state/store-select";
  
  import { SidebarSectionHeader } from "./SidebarSectionHeader";
  import { UpdateIndicator } from "./UpdateIndicator";
@@ -4659,7 +5141,7 @@ index 7c3046b4708fed5b7feefe46ad08c01bec6c32ed..6936fbde919dcf5a57dafd0a47f9a26b
  export function SidebarAppsButton() {
 -  const { state, dispatch } = useStore();
 +  const dispatch = useStoreDispatch();
-+  const pluginsOpen = useStoreSelector((state) => state.pluginsOpen);
++  const pluginsOpen = useStoreChannelSelector("chrome", (state) => state.pluginsOpen);
    const label = t("sidebar.nav.apps");
    return (
      <button
@@ -4676,7 +5158,7 @@ index 7c3046b4708fed5b7feefe46ad08c01bec6c32ed..6936fbde919dcf5a57dafd0a47f9a26b
        )}
      >
        <Puzzle size={16} />
-@@ -88,12 +89,15 @@ export function SidebarAppsButton() {
+@@ -88,12 +89,18 @@ export function SidebarAppsButton() {
  
  /** An unseen failed run of an automation the Automations page lists (the same list, so opening it clears the dot), or an app trigger in trouble. */
  export function useAutomationsNeedYou(): boolean {
@@ -4686,23 +5168,27 @@ index 7c3046b4708fed5b7feefe46ad08c01bec6c32ed..6936fbde919dcf5a57dafd0a47f9a26b
 -  const unseenProblem = useMemo(() => hasUnseenProblemRun(automationsFrom({
 -    routines: state.routines, webhooks: routinesOnly ? [] : state.webhooks, appTriggers: appTriggers.triggers, runs: state.routineRuns, bots: state.bots,
 -  })), [state.routines, state.webhooks, appTriggers.triggers, state.routineRuns, state.bots, routinesOnly]);
-+  const unseenProblem = useStoreSelector((state) => hasUnseenProblemRun(automationsFrom({
-+    routines: state.routines,
-+    webhooks: routinesOnly ? [] : state.webhooks,
-+    appTriggers: appTriggers.triggers,
-+    runs: state.routineRuns,
-+    bots: state.bots,
-+  })));
++  const unseenProblem = useStoreChannelSelector(
++    ["routines", "bots:meta"],
++    (state) => hasUnseenProblemRun(automationsFrom({
++      routines: state.routines,
++      webhooks: routinesOnly ? [] : state.webhooks,
++      appTriggers: appTriggers.triggers,
++      runs: state.routineRuns,
++      bots: state.bots,
++    })),
++  );
    return unseenProblem || appTriggers.triggers.some((trigger) => trigger.enabled && trigger.problem);
  }
  
-@@ -117,7 +121,16 @@ export function SidebarFooterNav({
+@@ -117,7 +124,17 @@ export function SidebarFooterNav({
    collapsed?: boolean;
    onToggleCollapsed?: () => void;
  }) {
 -  const { state, dispatch } = useStore();
 +  const dispatch = useStoreDispatch();
-+  const { activeView, webPanelId, pluginsOpen, hasTeam } = useStoreSelector(
++  const { activeView, webPanelId, pluginsOpen, hasTeam } = useStoreChannelSelector(
++    ["selection", "chrome", "config"],
 +    (state) => ({
 +      activeView: state.activeView,
 +      webPanelId: state.webPanelId,
@@ -4714,7 +5200,7 @@ index 7c3046b4708fed5b7feefe46ad08c01bec6c32ed..6936fbde919dcf5a57dafd0a47f9a26b
    const advanced = useAdvancedMode();
    const webPanels = useWebPanels();
    const iconsOnly = density === "icons";
-@@ -132,7 +145,7 @@ export function SidebarFooterNav({
+@@ -132,7 +149,7 @@ export function SidebarFooterNav({
      label={t("sidebar.nav.automations")}
      tourId="nav-automations"
      iconsOnly={iconsOnly || toolbar}
@@ -4723,7 +5209,7 @@ index 7c3046b4708fed5b7feefe46ad08c01bec6c32ed..6936fbde919dcf5a57dafd0a47f9a26b
      attention={automationsNeedYou}
      icon={(active) => <Zap size={iconSize} className={tone(active)} />}
      onClick={() => dispatch({ type: "showRoutines", view: "list" })}
-@@ -142,7 +155,7 @@ export function SidebarFooterNav({
+@@ -142,7 +159,7 @@ export function SidebarFooterNav({
      label={t("sidebar.nav.files")}
      iconsOnly={iconsOnly}
      rail={rail}
@@ -4732,7 +5218,7 @@ index 7c3046b4708fed5b7feefe46ad08c01bec6c32ed..6936fbde919dcf5a57dafd0a47f9a26b
      icon={(active) => <FolderOpen size={iconSize} className={tone(active)} />}
      onClick={() => dispatch({ type: "showFiles" })}
    />;
-@@ -153,7 +166,7 @@ export function SidebarFooterNav({
+@@ -153,7 +170,7 @@ export function SidebarFooterNav({
      tourId="nav-apps"
      iconsOnly={iconsOnly}
      rail={rail}
@@ -4741,7 +5227,7 @@ index 7c3046b4708fed5b7feefe46ad08c01bec6c32ed..6936fbde919dcf5a57dafd0a47f9a26b
      icon={(active) => <Puzzle size={iconSize} className={tone(active)} />}
      onClick={() => dispatch({ type: "togglePlugins", open: true })}
    />;
-@@ -169,7 +182,7 @@ export function SidebarFooterNav({
+@@ -169,7 +186,7 @@ export function SidebarFooterNav({
            label={t("sidebar.nav.teamMap")}
            tourId="team-tools"
            iconsOnly={iconsOnly || toolbar}
@@ -4750,7 +5236,7 @@ index 7c3046b4708fed5b7feefe46ad08c01bec6c32ed..6936fbde919dcf5a57dafd0a47f9a26b
            icon={(active) => <UsersRound size={iconSize} className={tone(active)} />}
            onClick={() => dispatch({ type: "showTeamMap" })}
          />
-@@ -179,16 +192,16 @@ export function SidebarFooterNav({
+@@ -179,16 +196,16 @@ export function SidebarFooterNav({
          id="published-apps"
          label={t("sidebar.nav.publishedApps")}
          iconsOnly={iconsOnly || toolbar}
@@ -4770,7 +5256,7 @@ index 7c3046b4708fed5b7feefe46ad08c01bec6c32ed..6936fbde919dcf5a57dafd0a47f9a26b
            icon={(active) => <FolderTree size={iconSize} className={tone(active)} />}
            onClick={() => dispatch({ type: "showTeamFiles" })}
          />
-@@ -199,7 +212,7 @@ export function SidebarFooterNav({
+@@ -199,7 +216,7 @@ export function SidebarFooterNav({
            id={`web-panel-${panel.id}`}
            label={panel.name}
            iconsOnly={iconsOnly || toolbar}
@@ -4780,7 +5266,7 @@ index 7c3046b4708fed5b7feefe46ad08c01bec6c32ed..6936fbde919dcf5a57dafd0a47f9a26b
            onClick={() => dispatch({ type: "showWebPanel", id: panel.id })}
          />
 diff --git a/src/components/SidebarGroupThreadList.tsx b/src/components/SidebarGroupThreadList.tsx
-index ec500098550afba97637414acdbe1eb55a8d2c5a..b540fc106701d75b677c7910789033a27c05f0de 100644
+index ec50009..079e4ef 100644
 --- a/src/components/SidebarGroupThreadList.tsx
 +++ b/src/components/SidebarGroupThreadList.tsx
 @@ -1,7 +1,8 @@
@@ -4794,7 +5280,7 @@ index ec500098550afba97637414acdbe1eb55a8d2c5a..b540fc106701d75b677c7910789033a2
  import { BulkSelectFilters, ThreadListFooter, deleteThreadsInBulk, useBulkSelect } from "./BulkSelectBar";
  import { orderedThreadList, SidebarThreadRow, stampClock, threadRecency, useRelativeNow, useRevealedThreadRow, visibleSidebarThreads } from "./SidebarThreadRow";
  
-@@ -15,18 +16,36 @@ export function roomThreadRowActions(groupId: string, dispatch: Dispatch<Action>
+@@ -15,32 +16,50 @@ export function roomThreadRowActions(groupId: string, dispatch: Dispatch<Action>
    };
  }
  
@@ -4834,7 +5320,14 @@ index ec500098550afba97637414acdbe1eb55a8d2c5a..b540fc106701d75b677c7910789033a2
    const latest = useRef(group);
    latest.current = group;
    const groupId = group.id;
-@@ -40,7 +59,7 @@ export function GroupThreadList({ group, selected, query = "" }: { group: Group;
+   const actions = useMemo(() => ({
+     onSelect: (task: { threadId: string }) => {
+       if (task.threadId !== latest.current.threadId) dispatch({ type: "switchGroupTask", groupId, threadId: task.threadId });
+-      else dispatch({ type: "select", id: groupId });
++      else dispatch({ type: "select", id: groupId, roomView: "thread" });
+     },
+     ...roomThreadRowActions(groupId, dispatch),
+   }), [groupId, dispatch]);
    const locale = activeLocale();
    return <div className="mb-2 space-y-0.5" role="group" aria-label={t("task.namedList", { name: group.name })}>
      {bulk.active && <BulkSelectFilters rows={visible} selected={selection} now={now} onChange={bulk.setSelected} onDone={bulk.finish} />}
@@ -4844,7 +5337,7 @@ index ec500098550afba97637414acdbe1eb55a8d2c5a..b540fc106701d75b677c7910789033a2
      <ThreadListFooter bulk={bulk} rows={visible} selected={selection} total={tasks.length} canShowAll={!query && !showAll && tasks.length > visible.length} canSelect={tasks.length > 1 && !group.dm}
        onShowAll={() => setShowAll(true)} maxDeletable={tasks.length - 1} freshConversation={false} onDelete={(threadIds) => deleteThreadsInBulk({ groupId }, threadIds, dispatch)} />
 diff --git a/src/components/SidebarInboxRow.tsx b/src/components/SidebarInboxRow.tsx
-index b88d893aed3204afb9dcb6e3a95d183be5edd11a..49ddac328c0e2b2463775f7cbc7bed25dd7aecf7 100644
+index b88d893..cefc281 100644
 --- a/src/components/SidebarInboxRow.tsx
 +++ b/src/components/SidebarInboxRow.tsx
 @@ -4,7 +4,7 @@ import { Inbox } from "lucide-react";
@@ -4852,18 +5345,19 @@ index b88d893aed3204afb9dcb6e3a95d183be5edd11a..49ddac328c0e2b2463775f7cbc7bed25
  import { t } from "@/lib/i18n";
  import { closeInbox, openInbox, useInboxPanel, useInboxSupport, useInboxView } from "@/state/inbox";
 -import { useStore } from "@/state/store";
-+import { useStoreSelector } from "@/state/store-select";
++import { useStoreChannelSelector } from "@/state/store-select";
  import { useTeamPeople } from "@/state/team-people";
  import { inboxFixes, waitingCount } from "./inbox/inbox-view";
  import { inboxAttentionEntries, unreadConversations } from "./inbox/InboxActive";
-@@ -18,11 +18,13 @@ export function SidebarInboxRow({ icons, large, running, onOpened }: {
+@@ -18,11 +18,14 @@ export function SidebarInboxRow({ icons, large, running, onOpened }: {
  }) {
    const support = useInboxSupport();
    const view = useInboxView();
 -  const { state } = useStore();
-+  const unreadAttention = useStoreSelector((state) => (
-+    support === "no" ? 0 : unreadConversations(inboxAttentionEntries(state, view), view)
-+  ));
++  const unreadAttention = useStoreChannelSelector(
++    ["bots:meta", "groups:meta", "pendingQueued"],
++    (state) => (support === "no" ? 0 : unreadConversations(inboxAttentionEntries(state, view), view)),
++  );
    const team = useTeamPeople();
    const { open } = useInboxPanel();
    if (support === "no") return null;
@@ -4873,7 +5367,7 @@ index b88d893aed3204afb9dcb6e3a95d183be5edd11a..49ddac328c0e2b2463775f7cbc7bed25
    const label = count > 0 ? t("inbox.row.count", { count }) : t("inbox.panel.title");
    const toggle = () => {
 diff --git a/src/components/SidebarPeople.tsx b/src/components/SidebarPeople.tsx
-index e5f419e3b8b03f9f64389dc6f457b219cb416490..d32cbe4a1c14b8472884530600825616d8d5786c 100644
+index e5f419e..d32cbe4 100644
 --- a/src/components/SidebarPeople.tsx
 +++ b/src/components/SidebarPeople.tsx
 @@ -10,7 +10,9 @@ import { cn } from "@/lib/cn";
@@ -4941,7 +5435,7 @@ index e5f419e3b8b03f9f64389dc6f457b219cb416490..d32cbe4a1c14b8472884530600825616
    };
    const face = compact ? 22 : 26;
 diff --git a/src/components/SidebarPhoneBar.tsx b/src/components/SidebarPhoneBar.tsx
-index 4eac6f0ac41a87a5989f5555e3d3df8a95ae2786..ea5d411ad3c4ea4aa77117f9985b37b9b6d97751 100644
+index 4eac6f0..ea5d411 100644
 --- a/src/components/SidebarPhoneBar.tsx
 +++ b/src/components/SidebarPhoneBar.tsx
 @@ -3,7 +3,7 @@ import { FolderOpen, Hamburger, LayoutGrid, Puzzle, Rocket, Search, UsersRound,
@@ -5017,7 +5511,7 @@ index 4eac6f0ac41a87a5989f5555e3d3df8a95ae2786..ea5d411ad3c4ea4aa77117f9985b37b9
      }] : []),
    ];
 diff --git a/src/components/SidebarProfileMenu.tsx b/src/components/SidebarProfileMenu.tsx
-index 5ed565fd8ddcfad48a2ecf77048c66ce8102d51d..e5e6ceafeec0432c175f85d3b01985fbef918ac2 100644
+index 5ed565f..e5e6cea 100644
 --- a/src/components/SidebarProfileMenu.tsx
 +++ b/src/components/SidebarProfileMenu.tsx
 @@ -46,7 +46,8 @@ import { useAdvancedMode } from "@/lib/interface-mode";
@@ -5135,7 +5629,7 @@ index 5ed565fd8ddcfad48a2ecf77048c66ce8102d51d..e5e6ceafeec0432c175f85d3b01985fb
      signOut: accounts.view?.active ? null
        : !desktop && session?.kind === "session" ? () => setSigningOut("browser")
 diff --git a/src/components/SidebarSectionHeader.tsx b/src/components/SidebarSectionHeader.tsx
-index eb2b2769825cf5eaa93eafefd4596dc3e291864a..61ecd7b9e4e6e72a5cd9b1669bcf98fe7aee0cf9 100644
+index eb2b276..61ecd7b 100644
 --- a/src/components/SidebarSectionHeader.tsx
 +++ b/src/components/SidebarSectionHeader.tsx
 @@ -95,7 +95,7 @@ export function SidebarSectionHeader({
@@ -5157,7 +5651,7 @@ index eb2b2769825cf5eaa93eafefd4596dc3e291864a..61ecd7b9e4e6e72a5cd9b1669bcf98fe
          <button
            type="button"
 diff --git a/src/components/SidebarTeamMenu.tsx b/src/components/SidebarTeamMenu.tsx
-index 521f17f73d78d1cab9d43912bae74ec76da10265..0160bb7fde821e003a1837186d61d8f5cd2b34a7 100644
+index 521f17f..0160bb7 100644
 --- a/src/components/SidebarTeamMenu.tsx
 +++ b/src/components/SidebarTeamMenu.tsx
 @@ -5,23 +5,35 @@ import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
@@ -5216,7 +5710,7 @@ index 521f17f73d78d1cab9d43912bae74ec76da10265..0160bb7fde821e003a1837186d61d8f5
      setSaving(true);
      try {
 diff --git a/src/components/SidebarThreadLabels.tsx b/src/components/SidebarThreadLabels.tsx
-index a827f8c20d9e7af08946678534481f05ad737730..7a90a463737851a7e17c121a00797363c04e20f7 100644
+index a827f8c..f79c301 100644
 --- a/src/components/SidebarThreadLabels.tsx
 +++ b/src/components/SidebarThreadLabels.tsx
 @@ -1,15 +1,18 @@
@@ -5240,6 +5734,15 @@ index a827f8c20d9e7af08946678534481f05ad737730..7a90a463737851a7e17c121a00797363
  import { reducedMotion } from "./MenuMotion";
  import { UndoToast, useUndoToast } from "./UndoToast";
  import { MainThreadMark } from "./SidebarRowMarkers";
+@@ -56,7 +59,7 @@ export function useFillOnLabel(bot: FillBot, drafting = false): boolean {
+ function StatusMark({ row }: { row: LabelRow }) {
+   switch (row.status) {
+     case "waiting": return <span className="shrink-0 text-[12px] leading-4 text-warning">{t("task.waiting")}</span>;
+-    case "working": return <Loader2 size={14} role="img" aria-label={t("chat.activity.working")} className="shrink-0 animate-spin text-success motion-reduce:animate-none" />;
++    case "working": return <Loader2 size={14} role="img" aria-label={t("chat.activity.working")} className="shrink-0 animate-status-pulse text-success motion-reduce:animate-none" />;
+     case "teammate": return <Clock3 size={14} role="img" aria-label={t("task.waitingOnTeammate")} className="shrink-0 text-warning" />;
+     case "queued": return <Clock3 size={14} role="img" aria-label={t("task.queued")} className="shrink-0 text-ink-tertiary" />;
+     case "unread": return <span role="img" aria-label={t("task.unread")} className="size-1.5 shrink-0 rounded-full bg-accent" />;
 @@ -73,10 +76,79 @@ export function SidebarThreadLabels({ bot, selected, drafting = false, rowThread
    const { rows, more, runningMore } = threadLabels(bot, pendingQueued, { unfolded, current, rowThreadId, now: Date.now() });
    const [renaming, setRenaming] = useState<string | null>(null);
@@ -5352,6 +5855,15 @@ index a827f8c20d9e7af08946678534481f05ad737730..7a90a463737851a7e17c121a00797363
              onDoubleClick={() => startRename(row)} onFocus={() => setFocusAt(index)} style={stagger(index)}
              className={cn(ROW, gone ? FOLDING : "animate-msg-in cursor-default [animation-fill-mode:backwards] motion-reduce:animate-none",
                row.current ? "bg-raised font-medium text-ink" : "text-ink-secondary hover:bg-ink/[0.06] hover:text-ink",
+@@ -196,7 +286,7 @@ export function SidebarThreadLabels({ bot, selected, drafting = false, rowThread
+         <div role="treeitem" aria-level={1} aria-selected={false} tabIndex={roving(rows.length)} onClick={openPanel} onFocus={() => setFocusAt(rows.length)}
+           style={stagger(rows.length)} className={QUIET}>
+           <span className="min-w-0 flex-1 truncate">{t("sidebar.threads.running", { count: runningMore })}</span>
+-          <Loader2 size={14} aria-hidden="true" className="shrink-0 animate-spin text-success motion-reduce:animate-none" />
++          <Loader2 size={14} aria-hidden="true" className="shrink-0 animate-status-pulse text-success motion-reduce:animate-none" />
+         </div>
+       )}
+       {leaving && leaving.more > 0 && (
 @@ -209,6 +299,81 @@ export function SidebarThreadLabels({ bot, selected, drafting = false, rowThread
          </div>
        )}
@@ -5434,8 +5946,36 @@ index a827f8c20d9e7af08946678534481f05ad737730..7a90a463737851a7e17c121a00797363
      <UndoToast toast={toast} onDone={() => setToast(null)} />
    </>;
  }
+diff --git a/src/components/SidebarThreadRow.test.ts b/src/components/SidebarThreadRow.test.ts
+index dbef95f..79e852c 100644
+--- a/src/components/SidebarThreadRow.test.ts
++++ b/src/components/SidebarThreadRow.test.ts
+@@ -809,6 +809,23 @@ describe("helper threads a bot opened", () => {
+     const tasks = [thread("email", { openedBy: opener })];
+     expect(partitionHelperThreads(tasks, "mine", "email")).toEqual({ own: tasks, helpers: [] });
+   });
++
++  it("keeps bot-opened conversations in own when a person wrote in them or forked from them after leaving the page", () => {
++    const tasks = [
++      thread("fork-child", { createdAt: 30, lastThreadOrderAt: 30, origin: { threadId: "forked-source", messageId: "m1" } }),
++      thread("adopted", { createdAt: 25, lastThreadOrderAt: 25, openedBy: opener, personAsked: true }),
++      thread("forked-source", { createdAt: 20, lastThreadOrderAt: 20, openedBy: opener }),
++      thread("pure-helper", { createdAt: 28, lastThreadOrderAt: 28, openedBy: opener }),
++    ];
++    const { own, helpers } = partitionHelperThreads(tasks, "fork-child");
++    expect(own.map((task) => task.threadId)).toEqual(["fork-child", "adopted", "forked-source"]);
++    expect(helpers.map((task) => task.threadId)).toEqual(["pure-helper"]);
++    expect(visibleSidebarThreads(own, "fork-child").map((task) => task.threadId)).toEqual([
++      "fork-child",
++      "adopted",
++      "forked-source",
++    ]);
++  });
+ });
+ 
+ describe("the thread menu", () => {
 diff --git a/src/components/SidebarThreadRow.tsx b/src/components/SidebarThreadRow.tsx
-index 5cf7fab9297d2737aecee95dd285ca97124a0089..fd318bb201c128fa2b053740427619f76ffc6a59 100644
+index 5cf7fab..bbf674a 100644
 --- a/src/components/SidebarThreadRow.tsx
 +++ b/src/components/SidebarThreadRow.tsx
 @@ -1,10 +1,13 @@
@@ -5453,7 +5993,71 @@ index 5cf7fab9297d2737aecee95dd285ca97124a0089..fd318bb201c128fa2b053740427619f7
  import { MENU_SHEET } from "./menu-recipe";
  import { useHeldMenuMotion } from "./MenuMotion";
  import { intlLocale, t } from "@/lib/i18n";
-@@ -187,14 +190,26 @@ export function useRevealedThreadRow(reveal: AppState["revealThread"], currentTh
+@@ -16,7 +19,7 @@ import { threadRefUrl, threadWebRefUrl } from "@/lib/thread-refs";
+ import { copyText } from "@/lib/copy-text";
+ import { ConfirmDialog } from "./ConfirmDialog";
+ import { threadLinkLabel } from "../../shared/thread-link";
+-import { isSnoozed, orderedThreadList } from "../../shared/wire";
++import { forkSourceThreadIds, isPersonAdoptedThread, isSnoozed, orderedThreadList } from "../../shared/wire";
+ import { Select } from "./Select";
+ import { WorkingTimer } from "./WorkingIndicator";
+ import { MainThreadMark, rowSelectedSurface } from "./SidebarRowMarkers";
+@@ -28,7 +31,7 @@ import { ShareRowItems } from "./conversation-share/ShareRowItems";
+ 
+ export { isSnoozed, orderedThreadList };
+ 
+-type ThreadRowTask = Pick<Task, "threadId" | "title" | "routineRunId" | "sharedChat" | "private" | "shared" | "sharedWith" | "projectId" | "busy" | "activity" | "unread" | "openedBy" | "closedBy" | "archivedAt" | "snoozedUntil" | "waitingForTeammates" | "link" | "turnStartedAt"> & {
++type ThreadRowTask = Pick<Task, "threadId" | "origin" | "personAsked" | "title" | "routineRunId" | "sharedChat" | "private" | "shared" | "sharedWith" | "projectId" | "busy" | "activity" | "unread" | "openedBy" | "closedBy" | "archivedAt" | "snoozedUntil" | "waitingForTeammates" | "link" | "turnStartedAt"> & {
+   queued?: boolean;
+   pinned?: boolean;
+   createdAt?: number;
+@@ -104,11 +107,13 @@ const demandsAttention = (task: ThreadRowTask, activeId: string) =>
+ 
+ export function partitionHelperThreads<T extends ThreadRowTask>(tasks: T[], activeId: string, query = "", folders: BotProject[] = [], mainId?: string): { own: T[]; helpers: T[] } {
+   if (query.trim()) return { own: tasks, helpers: [] };
++  const forkSources = forkSourceThreadIds(tasks);
+   const own: T[] = [];
+   const helpers: T[] = [];
+   for (const task of tasks) {
+     const filed = folders.some((folder) => folder.id === task.projectId);
+-    const helper = Boolean(task.openedBy) && task.threadId !== mainId && task.pinned !== true && !filed && !demandsAttention(task, activeId) &&
++    const adopted = isPersonAdoptedThread(task, forkSources);
++    const helper = Boolean(task.openedBy) && !adopted && task.threadId !== mainId && task.pinned !== true && !filed && !demandsAttention(task, activeId) &&
+       !task.closedBy && !isArchived(task) && !isSnoozed(task);
+     (helper ? helpers : own).push(task);
+   }
+@@ -144,23 +149,26 @@ export function visibleSidebarThreads<T extends ThreadRowTask>(tasks: T[], activ
+   }
+   if (showAll) return tasks;
+   let open = 0;
++  const forkSources = forkSourceThreadIds(tasks);
++  const burstHelper = (task: T) => Boolean(task.openedBy?.burstId) && !isPersonAdoptedThread(task, forkSources);
++  const closedHelper = (task: T) => Boolean(task.closedBy) && !forkSources.has(task.threadId);
+   const runOf = new Map(routineRuns.flatMap((run) => run.threadId ? [[run.threadId, run] as const] : []));
+   // Newest by the run's start, not sidebar order (an older run that finished later sorts first), among runs the list can show.
+   const newestRun = new Map<string, Pick<RoutineRun, "routineId" | "createdAt">>();
+   for (const task of tasks) {
+     const run = runOf.get(task.threadId);
+-    if (!run || task.pinned === true || task.openedBy?.burstId || isArchived(task)) continue;
+-    if ((task.closedBy || isSnoozed(task)) && !demandsAttention(task, activeId)) continue;
++    if (!run || task.pinned === true || burstHelper(task) || isArchived(task)) continue;
++    if ((closedHelper(task) || isSnoozed(task)) && !demandsAttention(task, activeId)) continue;
+     const seen = newestRun.get(run.routineId);
+     if (!seen || run.createdAt > seen.createdAt) newestRun.set(run.routineId, run);
+   }
+   return orderedThreadList(tasks).filter((task) => {
+     if (task.pinned === true || task.threadId === mainId) return true;
+-    if (task.openedBy?.burstId) return task.threadId === activeId || demandsAttention(task, activeId);
++    if (burstHelper(task)) return task.threadId === activeId || demandsAttention(task, activeId);
+     if (isArchived(task)) return task.threadId === activeId;
+     const run = runOf.get(task.threadId);
+     if (run && newestRun.get(run.routineId) !== run) return demandsAttention(task, activeId);
+-    return task.closedBy || isSnoozed(task)
++    return closedHelper(task) || isSnoozed(task)
+       ? demandsAttention(task, activeId)
+       : open++ < 6 || demandsAttention(task, activeId);
+   });
+@@ -187,14 +195,26 @@ export function useRevealedThreadRow(reveal: AppState["revealThread"], currentTh
    useEffect(() => {
      if (!reveal || reveal.threadId !== currentThreadId) return;
      const row = document.querySelector<HTMLElement>(`[data-sidebar-thread-row="${CSS.escape(reveal.threadId)}"]`);
@@ -5482,7 +6086,7 @@ index 5cf7fab9297d2737aecee95dd285ca97124a0089..fd318bb201c128fa2b053740427619f7
    sync: () => void;
    listeners: Set<(now: number) => void>;
  };
-@@ -214,16 +229,27 @@ export function useRelativeNow(): number {
+@@ -214,16 +234,27 @@ export function useRelativeNow(): number {
          const next = Date.now();
          for (const notify of listeners) notify(next);
        };
@@ -5514,7 +6118,7 @@ index 5cf7fab9297d2737aecee95dd285ca97124a0089..fd318bb201c128fa2b053740427619f7
          if (sharedRelativeClock === clock) sharedRelativeClock = null;
        }
      };
-@@ -266,6 +292,7 @@ export function threadRowActions(botId: string, dispatch: Dispatch<Action>) {
+@@ -266,6 +297,7 @@ export function threadRowActions(botId: string, dispatch: Dispatch<Action>) {
  type ThreadRowProps = {
    task: ThreadRowTask;
    ownerId: string;
@@ -5522,7 +6126,7 @@ index 5cf7fab9297d2737aecee95dd285ca97124a0089..fd318bb201c128fa2b053740427619f7
    current: boolean;
    folders?: BotProject[];
    activityLabel?: string;
-@@ -308,7 +335,7 @@ function SetMainThreadItem({ main, onPick }: { main: boolean; onPick: () => void
+@@ -308,7 +340,7 @@ function SetMainThreadItem({ main, onPick }: { main: boolean; onPick: () => void
    return <button type="button" disabled={main} title={main ? t("sidebar.bot.simple.isMainThread") : undefined} onClick={onPick} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover disabled:opacity-40"><Star size={16} />{t("sidebar.bot.simple.setMainThread")}</button>;
  }
  
@@ -5531,7 +6135,7 @@ index 5cf7fab9297d2737aecee95dd285ca97124a0089..fd318bb201c128fa2b053740427619f7
    const activityLabel = useHeldText(liveActivity);
    // Simple mode's menu keeps what a person needs for a conversation; Advanced adds the rest.
    const advanced = useAdvancedMode();
-@@ -331,7 +358,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId,
+@@ -331,7 +363,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId,
    const contextMenu = (event: React.MouseEvent) => { event.preventDefault(); if (!selectMode) openMenu(event.clientX, event.clientY); };
    const openMenu = (x: number, y: number) => setMenu(threadMenuAt(x, y));
    const startRename = () => { if (task.sharedChat) return; finishing.current = false; setDraft(task.title); setRenaming(true); setMenu(null); };
@@ -5540,7 +6144,16 @@ index 5cf7fab9297d2737aecee95dd285ca97124a0089..fd318bb201c128fa2b053740427619f7
      onArchive, onPin, onSetMain, onSnooze, onLink, onRefreshPermissions, onMemory });
    const finishRename = (save: boolean) => {
      if (finishing.current) return;
-@@ -398,7 +425,7 @@ export const THREAD_MENU_WIDTH = 220;
+@@ -379,7 +411,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId,
+       {!renaming && <span className={cn("flex shrink-0 items-center gap-2 px-1", panel && "pt-2.5 empty:hidden")} onClick={choose} onContextMenu={contextMenu}>
+         {updatedLabel && !panel && <time dateTime={new Date(updatedAt).toISOString()} className="shrink-0 tabular-nums text-[12px] font-medium leading-4 text-ink-secondary">{updatedLabel}</time>}
+         {task.pinned === true && <Pin size={11} className="shrink-0 text-ink-secondary" aria-label={t("sidebar.bot.pin")} />}
+-        {task.activity === "waiting-on-you" ? <span className="shrink-0 text-[12px] font-medium leading-4 text-warning">{t("task.waiting")}</span> : isWaitingOnTeammate(task) ? <Clock3 size={11} className="shrink-0 text-ink-secondary" aria-label={t("task.waitingOnTeammate")} /> : isWorking(task) && !panel ? <Loader2 size={11} className="shrink-0 animate-spin text-success" aria-label={activityLabel ?? t("chat.activity.working")} /> : task.queued ? <span className="shrink-0 text-[10px] text-ink-secondary">{t("task.queued")}</span> : null}
++        {task.activity === "waiting-on-you" ? <span className="shrink-0 text-[12px] font-medium leading-4 text-warning">{t("task.waiting")}</span> : isWaitingOnTeammate(task) ? <Clock3 size={11} className="shrink-0 text-ink-secondary" aria-label={t("task.waitingOnTeammate")} /> : isWorking(task) && !panel ? <Loader2 size={11} className="shrink-0 animate-status-pulse text-success" aria-label={activityLabel ?? t("chat.activity.working")} /> : task.queued ? <span className="shrink-0 text-[10px] text-ink-secondary">{t("task.queued")}</span> : null}
+         {task.unread && <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-label={t("task.unread")} />}
+       </span>}
+       {!selectMode && <button ref={actionRef} type="button" aria-label={t("task.actions", { title: displayTitle })} aria-expanded={Boolean(menu)}
+@@ -398,7 +430,7 @@ export const THREAD_MENU_WIDTH = 220;
  export const threadMenuAt = (x: number, y: number): ThreadMenuAt =>
    ({ left: Math.max(8, Math.min(x, window.innerWidth - 228)), top: Math.max(8, Math.min(y, window.innerHeight - 230)) });
  
@@ -5549,7 +6162,7 @@ index 5cf7fab9297d2737aecee95dd285ca97124a0089..fd318bb201c128fa2b053740427619f7
    | "onSnooze" | "onLink" | "onRefreshPermissions" | "onMemory"> & {
    menu: ThreadMenuAt | null;
    setMenu: Dispatch<SetStateAction<ThreadMenuAt | null>>;
-@@ -414,7 +441,7 @@ type ThreadMenuProps = Pick<ThreadRowProps, "task" | "ownerId" | "folders" | "ma
+@@ -414,7 +446,7 @@ type ThreadMenuProps = Pick<ThreadRowProps, "task" | "ownerId" | "folders" | "ma
  };
  
  /** A thread row's menu and its delete confirmation, for every list that draws a thread with its actions. */
@@ -5558,7 +6171,7 @@ index 5cf7fab9297d2737aecee95dd285ca97124a0089..fd318bb201c128fa2b053740427619f7
    const advanced = useAdvancedMode();
    const [webLink, setWebLink] = useState<string | null>(null);
    useEffect(() => {
-@@ -468,6 +495,20 @@ export function useThreadRowMenu({ task, displayTitle, ownerId, folders, main =
+@@ -468,12 +500,26 @@ export function useThreadRowMenu({ task, displayTitle, ownerId, folders, main =
      {menuMotion.shown && menuMotion.value && createPortal(<div ref={menuRef} data-thread-overlay role="group" aria-label={t("task.actions", { title: displayTitle })} style={menuMotion.value}
        className={cn("fixed z-50 max-h-[calc(100vh-16px)] w-[220px] overflow-y-auto", MENU_SHEET, menuMotion.className)} {...menuMotion.exitProps}
        onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setMenu(null); actionRef.current?.focus(); } }}>
@@ -5579,8 +6192,15 @@ index 5cf7fab9297d2737aecee95dd285ca97124a0089..fd318bb201c128fa2b053740427619f7
        {advanced && <button type="button" onClick={copyLink} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><Link2 size={16} />{t("task.copyLink")}</button>}
        {advanced && webLink && <button type="button" onClick={() => { setMenu(null); void copyText(webLink); }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><Link2 size={16} />{t("task.copyLink")} (HTTP{webLink.startsWith("https:") ? "S" : ""})</button>}
        {!task.sharedChat && <button type="button" onClick={onStartRename} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><Pencil size={16} />{t("task.renameAria")}</button>}
+       {onMemory && <button type="button" data-thread-memory="" onClick={() => { setMenu(null); onSelect?.(task); onMemory(task); }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><Brain size={16} />{t("memory.title")}</button>}
+       {advanced && <ShareRowItems botId={ownerId} task={task} onPicked={() => setMenu(null)} />}
+-      {advanced && onRegenerateTitle && !task.sharedChat && <button type="button" disabled={regenerating} aria-busy={regenerating} onClick={regenerateTitle} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover disabled:opacity-40">{regenerating ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} />}{regenerating ? t("task.regeneratingTitle") : t("task.regenerateTitle")}</button>}
++      {advanced && onRegenerateTitle && !task.sharedChat && <button type="button" disabled={regenerating} aria-busy={regenerating} onClick={regenerateTitle} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover disabled:opacity-40">{regenerating ? <Loader2 size={16} className="animate-status-pulse" /> : <RefreshCw size={16} />}{regenerating ? t("task.regeneratingTitle") : t("task.regenerateTitle")}</button>}
+       {advanced && onMove && Boolean(folders?.length) && <label className="block rounded-md px-2 py-1.5 text-[13px] text-ink"><span className="mb-1 flex items-center gap-2 text-ink-secondary"><FolderInput size={16} />{t("folder.move")}</span>
+         <Select size="sm" className="w-full" aria-label={t("folder.moveNamed", { title: task.title })} value={folders?.some((folder) => folder.id === task.projectId) ? task.projectId : ""}
+           onChange={(event) => { onMove(task, event.target.value || null); setMenu(null); }}>
 diff --git a/src/components/SidebarTiles.tsx b/src/components/SidebarTiles.tsx
-index fd98a450d84ac85dcb8baef90865f1e67c9303b0..0599a67d13f394f3ee46572953111914848dae1c 100644
+index fd98a45..0599a67 100644
 --- a/src/components/SidebarTiles.tsx
 +++ b/src/components/SidebarTiles.tsx
 @@ -6,7 +6,8 @@ import { t } from "@/lib/i18n";
@@ -5625,10 +6245,10 @@ index fd98a450d84ac85dcb8baef90865f1e67c9303b0..0599a67d13f394f3ee46572953111914
  
 diff --git a/src/components/SplitTabWorkspace.dom.test.ts b/src/components/SplitTabWorkspace.dom.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..333dad658ef986e2c661ba0565963fe6f1c2986b
+index 0000000..39234e2
 --- /dev/null
 +++ b/src/components/SplitTabWorkspace.dom.test.ts
-@@ -0,0 +1,235 @@
+@@ -0,0 +1,238 @@
 +// @vitest-environment happy-dom
 +import { act, createElement } from "react";
 +import { createRoot, type Root } from "react-dom/client";
@@ -5645,8 +6265,11 @@ index 0000000000000000000000000000000000000000..333dad658ef986e2c661ba0565963fe6
 +  visibleMessages: ({ messages }: { messages?: unknown[] }) => messages ?? [],
 +}));
 +vi.mock("@/state/store-select", () => ({
++  useStoreActions: () => store,
 +  useStoreDispatch: () => dispatch,
 +  useStoreSelector: (select: (state: AppState) => unknown) => select(store.state),
++  useStoreChannelSelector: (_channels: unknown, select: (state: AppState) => unknown) => select(store.state),
++  useStoreEntitySelector: (_kind: unknown, _id: unknown, select: (state: AppState) => unknown) => select(store.state),
 +}));
 +vi.mock("@/lib/use-feature", () => ({ useFeature: (name: string) => name === "threadTabs" }));
 +vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => false }));
@@ -5866,10 +6489,10 @@ index 0000000000000000000000000000000000000000..333dad658ef986e2c661ba0565963fe6
 +});
 diff --git a/src/components/SplitTabWorkspace.tsx b/src/components/SplitTabWorkspace.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..c05446420c9d876b7cdf389b29ede928e7eb9fef
+index 0000000..d95fae3
 --- /dev/null
 +++ b/src/components/SplitTabWorkspace.tsx
-@@ -0,0 +1,613 @@
+@@ -0,0 +1,622 @@
 +import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 +import { ArrowLeftRight, FileCode2, Loader2, Monitor, Square, X } from "lucide-react";
 +import { cn } from "@/lib/cn";
@@ -5884,7 +6507,7 @@ index 0000000000000000000000000000000000000000..c05446420c9d876b7cdf389b29ede928
 +import { isNewChatThread } from "@/state/new-chat";
 +import { currentTaskBot, visibleMessages, type Bot, type Group } from "@/state/store";
 +import { currentTaskGroup } from "@/state/thread-store";
-+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
++import { useStoreChannelSelector, useStoreDispatch, useStoreEntitySelector } from "@/state/store-select";
 +import type { ForkPanelState, SplitActivePane } from "@/state/fork-panel";
 +import { ChatHeaderMenu } from "./ChatMoreMenu";
 +import { ChatView, type ChatSplitPaneProps } from "./ChatView";
@@ -6131,7 +6754,7 @@ index 0000000000000000000000000000000000000000..c05446420c9d876b7cdf389b29ede928
 + * - Both panes render equal, isomorphic, independently scrollable peer views side-by-side
 + *   (Bot ChatView, Room Home RoomFeedView, or Room Thread GroupView) separated by a draggable resize divider.
 + */
-+export function SplitTabWorkspace({
++export const SplitTabWorkspace = memo(function SplitTabWorkspace({
 +  leftBot,
 +  leftGroup,
 +  leftGroupView = "thread",
@@ -6143,11 +6766,19 @@ index 0000000000000000000000000000000000000000..c05446420c9d876b7cdf389b29ede928
 +  rightPanel: ForkPanelState;
 +}) {
 +  const dispatch = useStoreDispatch();
-+  const activePane = useStoreSelector((s) => s.splitActivePane);
-+  const computerOpen = useStoreSelector((s) => s.computerOpen);
-+  const config = useStoreSelector((s) => s.config);
-+  const rightOwner = useStoreSelector((s) => rightPanel.kind === "bot" ? s.bots.find((candidate) => candidate.id === rightPanel.ownerId) : undefined);
-+  const rightGroup = useStoreSelector((s) => rightPanel.kind === "group" ? s.groups.find((candidate) => candidate.id === rightPanel.ownerId) : undefined);
++  const activePane = useStoreChannelSelector("fork", (s) => s.splitActivePane);
++  const computerOpen = useStoreChannelSelector("chrome", (s) => s.computerOpen);
++  const config = useStoreChannelSelector("config", (s) => s.config);
++  const rightOwner = useStoreEntitySelector(
++    "bot",
++    rightPanel.kind === "bot" ? rightPanel.ownerId : undefined,
++    (s) => (rightPanel.kind === "bot" ? s.bots.find((candidate) => candidate.id === rightPanel.ownerId) : undefined),
++  );
++  const rightGroup = useStoreEntitySelector(
++    "group",
++    rightPanel.kind === "group" ? rightPanel.ownerId : undefined,
++    (s) => (rightPanel.kind === "group" ? s.groups.find((candidate) => candidate.id === rightPanel.ownerId) : undefined),
++  );
 +
 +  const remoteClient = window.ogb?.remoteClient?.active === true;
 +  const phone = useMediaQuery(PHONE_LAYOUT);
@@ -6188,16 +6819,17 @@ index 0000000000000000000000000000000000000000..c05446420c9d876b7cdf389b29ede928
 +
 +  // Persistent tab descriptor for the right side pane's own independent HeaderThreadTabs bar
 +  // so switching tabs in the side pane keeps its tab strip mounted with zero flicker during thread load.
++  const fallbackLeftBot = rightOwner ? undefined : leftBot;
 +  const rightTabBot = useMemo<Bot | undefined>(() => {
 +    if (rightPanel.kind !== "bot") return undefined;
-+    const base = rightOwner ?? leftBot;
++    const base = rightOwner ?? fallbackLeftBot;
 +    if (!base) return undefined;
 +    return {
 +      ...base,
 +      threadId: rightPanel.threadId,
 +      switchingTo: undefined,
 +    };
-+  }, [rightPanel.kind, rightOwner, leftBot, rightPanel.threadId]);
++  }, [rightPanel.kind, rightOwner, fallbackLeftBot, rightPanel.threadId]);
 +
 +  // Honor focusComposer when a fork or room thread opens directly into the right split pane.
 +  useLayoutEffect(() => {
@@ -6482,9 +7114,9 @@ index 0000000000000000000000000000000000000000..c05446420c9d876b7cdf389b29ede928
 +      </section>
 +    </main>
 +  );
-+}
++});
 diff --git a/src/components/TaskPicker.tsx b/src/components/TaskPicker.tsx
-index caa49bbf3a96917dcc3a50759a704c146bd57f49..4add42af30644c32620fcfc62e33c2534fc85004 100644
+index caa49bb..4add42a 100644
 --- a/src/components/TaskPicker.tsx
 +++ b/src/components/TaskPicker.tsx
 @@ -1,6 +1,8 @@
@@ -6644,7 +7276,7 @@ index caa49bbf3a96917dcc3a50759a704c146bd57f49..4add42af30644c32620fcfc62e33c253
      return (group.tasks ?? []).map((task) => ({
        ...task,
 diff --git a/src/components/TaskPicker.visibility.test.ts b/src/components/TaskPicker.visibility.test.ts
-index 916c1270ad6dd47143533565e75be7365814428f..ca6bbf7d9bd4f72871b6f37ae5006babe981401d 100644
+index 916c127..ca6bbf7 100644
 --- a/src/components/TaskPicker.visibility.test.ts
 +++ b/src/components/TaskPicker.visibility.test.ts
 @@ -14,6 +14,7 @@ vi.mock("@/state/store", async (importOriginal) => ({
@@ -6656,7 +7288,7 @@ index 916c1270ad6dd47143533565e75be7365814428f..ca6bbf7d9bd4f72871b6f37ae5006bab
  const { TaskPicker, BotActivityPicker, GroupTaskPicker } = await import("./TaskPicker");
  const bot: Bot = {
 diff --git a/src/components/ThreadConcurrencySettings.test.ts b/src/components/ThreadConcurrencySettings.test.ts
-index d2e2f66ac274e57456b7f7c858f17f4d83068213..c610448be4cc17d663288a746ad864b082133cc0 100644
+index d2e2f66..c610448 100644
 --- a/src/components/ThreadConcurrencySettings.test.ts
 +++ b/src/components/ThreadConcurrencySettings.test.ts
 @@ -10,12 +10,13 @@ vi.mock("@/state/store", () => ({
@@ -6678,7 +7310,7 @@ index d2e2f66ac274e57456b7f7c858f17f4d83068213..c610448be4cc17d663288a746ad864b0
      expect(markup).toContain("Maximum running threads per bot");
    });
 diff --git a/src/components/ThreadConcurrencySettings.tsx b/src/components/ThreadConcurrencySettings.tsx
-index 4580e896866078bc16f2be2135a974bdaa96052e..0092afa1c617e52fb692fa946d53473929ce76cc 100644
+index 4580e89..0092afa 100644
 --- a/src/components/ThreadConcurrencySettings.tsx
 +++ b/src/components/ThreadConcurrencySettings.tsx
 @@ -5,13 +5,19 @@ import { SettingRow } from "./SettingsPrimitives";
@@ -6715,7 +7347,7 @@ index 4580e896866078bc16f2be2135a974bdaa96052e..0092afa1c617e52fb692fa946d534739
        </SettingRow>
      </div>
 diff --git a/src/components/ThreadRefs.tsx b/src/components/ThreadRefs.tsx
-index 426c8624cf16fe61b2246ee4598ef968a33041b9..fd7fa86f614518861a736e292cfd98da090b9d93 100644
+index 426c862..fd7fa86 100644
 --- a/src/components/ThreadRefs.tsx
 +++ b/src/components/ThreadRefs.tsx
 @@ -1,7 +1,8 @@
@@ -6760,7 +7392,7 @@ index 426c8624cf16fe61b2246ee4598ef968a33041b9..fd7fa86f614518861a736e292cfd98da
  }
  
 diff --git a/src/components/WindowFrameBar.tsx b/src/components/WindowFrameBar.tsx
-index 6106438a6fb0c4927083afa6f0717d063eb0059c..a0c5889cad2a7d18fbd20dc9bbf17acedd277051 100644
+index 6106438..a0c5889 100644
 --- a/src/components/WindowFrameBar.tsx
 +++ b/src/components/WindowFrameBar.tsx
 @@ -4,7 +4,7 @@ import { useEffect } from "react";
@@ -6782,7 +7414,7 @@ index 6106438a6fb0c4927083afa6f0717d063eb0059c..a0c5889cad2a7d18fbd20dc9bbf17ace
    useEffect(() => { if (frameable) sayFrameDrawn(framed); }, [frameable, framed]);
    if (!framed) return null;
 diff --git a/src/components/WorkingIndicator.tsx b/src/components/WorkingIndicator.tsx
-index 44c4a4edb93c2dddc87d4e0e2313ac6b00d2eb1e..de04251a1f5ecfda4f56d0569cd3be1282a0f1c4 100644
+index 44c4a4e..de04251 100644
 --- a/src/components/WorkingIndicator.tsx
 +++ b/src/components/WorkingIndicator.tsx
 @@ -2,6 +2,7 @@
@@ -6803,8 +7435,59 @@ index 44c4a4edb93c2dddc87d4e0e2313ac6b00d2eb1e..de04251a1f5ecfda4f56d0569cd3be12
    }, [since]);
    return <span ref={node} className={cn("tabular-nums", className)} />;
  }
+diff --git a/src/components/app-tile-window.tsx b/src/components/app-tile-window.tsx
+index 881ee9d..bfe1e83 100644
+--- a/src/components/app-tile-window.tsx
++++ b/src/components/app-tile-window.tsx
+@@ -41,8 +41,6 @@ function watchGrid(grid: HTMLElement, scroller: HTMLElement, measure: () => void
+   const resizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+   resizes?.observe(grid);
+   resizes?.observe(scroller);
+-  const mutations = new MutationObserver(measure);
+-  mutations.observe(grid, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+   const ownTile = (target: EventTarget | null) => {
+     const children = Array.from(grid.children);
+     const own = children.slice(children.length - ownCount());
+@@ -56,7 +54,6 @@ function watchGrid(grid: HTMLElement, scroller: HTMLElement, measure: () => void
+   grid.addEventListener("focusout", onFocusOut);
+   return () => {
+     resizes?.disconnect();
+-    mutations.disconnect();
+     grid.removeEventListener("focusin", onFocusIn);
+     grid.removeEventListener("focusout", onFocusOut);
+   };
+@@ -144,6 +141,11 @@ export function useAppTileWindow<Card extends { slug: string }>(cards: readonly
+     for (const [row, height] of heights) if (height > 0) virtualizer.resizeItem(row, height);
+   };
+ 
++  const virtualItems = enabled ? virtualizer.getVirtualItems() : [];
++  const virtualRangeKey = enabled
++    ? `${virtualItems.length}:${virtualItems[0]?.index ?? -1}:${virtualItems.at(-1)?.index ?? -1}`
++    : "off";
++
+   const watched = useRef<{ grid: HTMLElement; scroller: HTMLElement; stop: () => void } | null>(null);
+   useLayoutEffect(() => {
+     placed.current = pass;
+@@ -160,7 +162,7 @@ export function useAppTileWindow<Card extends { slug: string }>(cards: readonly
+       watched.current = { ...watch, stop };
+     }
+     measure.current();
+-  });
++  }, [enabled, cards, columns, lead, layout.gap, layout.margin, virtualRangeKey]);
+   useLayoutEffect(() => () => {
+     watched.current?.stop();
+     watched.current = null;
+@@ -185,7 +187,7 @@ export function useAppTileWindow<Card extends { slug: string }>(cards: readonly
+     // A spacer is a grid row of its own, so it takes the row gap on each side that the rows it replaces had between them.
+     let end = scrollMargin - gap;
+     let next = 0;
+-    for (const row of virtualizer.getVirtualItems()) {
++    for (const row of virtualItems) {
+       if (row.index > next) spacer(`gap-${next}`, row.start - end - 2 * gap);
+       const last = Math.min(cards.length, lead + (row.index + 1) * columns);
+       for (let index = lead + row.index * columns; index < last; index += 1) add(index);
 diff --git a/src/components/bot-settings/PermissionsSection.tsx b/src/components/bot-settings/PermissionsSection.tsx
-index f9360910fa941792f510164fd5cfd15e84fa0455..2056d9b71c1662a2a219e0d3e2664f5dd721316d 100644
+index f936091..2056d9b 100644
 --- a/src/components/bot-settings/PermissionsSection.tsx
 +++ b/src/components/bot-settings/PermissionsSection.tsx
 @@ -30,7 +30,7 @@ export function PermissionsSection({
@@ -6828,7 +7511,7 @@ index f9360910fa941792f510164fd5cfd15e84fa0455..2056d9b71c1662a2a219e0d3e2664f5d
          <ProposalStatus bot={bot} kind="chief" />
          {bot.chiefOfStaff && <ManagedTeamsSettings
 diff --git a/src/components/cloud-welcome/WelcomeKeeper.tsx b/src/components/cloud-welcome/WelcomeKeeper.tsx
-index 711d1d8d10204f8bb601cdd247c983869626091e..1282398f7cfe32675740cb586771c5cd43fe2f29 100644
+index 711d1d8..1282398 100644
 --- a/src/components/cloud-welcome/WelcomeKeeper.tsx
 +++ b/src/components/cloud-welcome/WelcomeKeeper.tsx
 @@ -2,14 +2,17 @@ import { useEffect } from "react";
@@ -6854,10 +7537,10 @@ index 711d1d8d10204f8bb601cdd247c983869626091e..1282398f7cfe32675740cb586771c5cd
      if (!resend || !saved) return;
      if (hintSeen(saved, CLOUD_WELCOME_DONE)) forgetWelcomeDoneHere();
 diff --git a/src/components/inbox/InboxActive.tsx b/src/components/inbox/InboxActive.tsx
-index 39d8c6956a7897a4e5862a1e9d3d9a260c349938..afe9851f0b2ca0c8d23e558cdfde17021b886c49 100644
+index 39d8c69..6125f7b 100644
 --- a/src/components/inbox/InboxActive.tsx
 +++ b/src/components/inbox/InboxActive.tsx
-@@ -3,10 +3,9 @@
+@@ -3,11 +3,10 @@
  import { Pin, PinOff } from "lucide-react";
  import type { InboxView } from "../../../shared/inbox";
  import { t } from "@/lib/i18n";
@@ -6866,9 +7549,11 @@ index 39d8c6956a7897a4e5862a1e9d3d9a260c349938..afe9851f0b2ca0c8d23e558cdfde1702
  import { roomFeedShows } from "@/lib/room-feed";
  import { type AppState } from "@/state/store";
 -import { sameJson } from "@/state/same-json";
- import { useStoreSelector } from "@/state/store-select";
+-import { useStoreSelector } from "@/state/store-select";
++import { useStoreChannelSelector } from "@/state/store-select";
  import { useTeamPeople } from "@/state/team-people";
  import { AttentionThreadRows, crossBotAttentionThreads, type AttentionThread, type OpenThread } from "../SidebarBotActivity";
+ import { NeedsYouLine } from "../TeamOwner";
 @@ -33,9 +32,15 @@ export function inboxAttentionEntries(state: Pick<AppState, "bots" | "pendingQue
  
  /** The conversation open beside the chat, or else the one the chat window shows: a bot's current thread, or the room's
@@ -6940,12 +7625,12 @@ index 39d8c6956a7897a4e5862a1e9d3d9a260c349938..afe9851f0b2ca0c8d23e558cdfde1702
    const team = useTeamPeople();
    const pinned = useAttentionPinned();
 -  const entries = useStoreSelector((state) => inboxAttentionEntries(state, view).filter((entry) => !exclude?.has(entry.task.threadId)), sameJson);
-+  const entries = useStoreSelector((state) => inboxAttentionEntries(state, view).filter((entry) => !exclude?.has(entry.task.threadId)), sameAttentionThreads);
++  const entries = useStoreChannelSelector(["bots:meta", "groups:meta", "pendingQueued"], (state) => inboxAttentionEntries(state, view).filter((entry) => !exclude?.has(entry.task.threadId)), sameAttentionThreads);
    const fixes = inboxFixes(team?.needsYou, view);
    return (
      <>
 diff --git a/src/components/inbox/InboxPanel.dom.test.ts b/src/components/inbox/InboxPanel.dom.test.ts
-index bf2df1bc1811169c98c61b2712b87c047abb7f26..90d6db052481830b58fd45cde64a7774f2cad54f 100644
+index bf2df1b..90d6db0 100644
 --- a/src/components/inbox/InboxPanel.dom.test.ts
 +++ b/src/components/inbox/InboxPanel.dom.test.ts
 @@ -118,6 +118,25 @@ describe("the inbox panel", () => {
@@ -6975,10 +7660,10 @@ index bf2df1bc1811169c98c61b2712b87c047abb7f26..90d6db052481830b58fd45cde64a7774
      shown(inboxView([approvalRow, { ...reportRow, tab: "done" }]));
      openInbox();
 diff --git a/src/components/inbox/InboxPanel.tsx b/src/components/inbox/InboxPanel.tsx
-index 749022140e4137225ee601ed7d68ff2e3a2b3c7b..42b52c77e583ebd46dae56589da173d53d802fbf 100644
+index 7490221..534633a 100644
 --- a/src/components/inbox/InboxPanel.tsx
 +++ b/src/components/inbox/InboxPanel.tsx
-@@ -5,12 +5,12 @@ import type { InboxRow } from "../../../shared/inbox";
+@@ -5,17 +5,18 @@ import type { InboxRow } from "../../../shared/inbox";
  import { cn } from "@/lib/cn";
  import { useAdvancedMode } from "@/lib/interface-mode";
  import { t } from "@/lib/i18n";
@@ -6986,14 +7671,21 @@ index 749022140e4137225ee601ed7d68ff2e3a2b3c7b..42b52c77e583ebd46dae56589da173d5
  import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
  import { closeInbox, markAllInboxRead, readInboxLine, readInboxRow, useInboxMarkingAll, useInboxPanel, useInboxView, widenInbox } from "@/state/inbox";
 -import { sameJson } from "@/state/same-json";
- import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
+-import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
++import { useStoreChannelSelector, useStoreDispatch } from "@/state/store-select";
  import { useActiveLocale } from "@/lib/use-active-locale";
 -import { InboxActive, inboxAttentionEntries, inboxOpenThread, readNewsThreads, unreadConversations } from "./InboxActive";
 +import { InboxActive, inboxAttentionEntries, inboxOpenThread, readNewsThreads, sameAttentionThreads, sameOpenThread, unreadConversations } from "./InboxActive";
  import { attentionUnpinAction } from "../SidebarBotActivity";
  import { InboxReading } from "./InboxReading";
  import { InboxRowItem } from "./InboxRow";
-@@ -29,6 +29,7 @@ export const InboxPanel = memo(function InboxPanel() {
+ import { FinishedThreads, finishedThreads } from "./FinishedThreads";
+ import { PinnedThreads, pinnedThreadRows } from "./PinnedThreads";
++import { QuotaRecoveryStrip } from "../QuotaRecoveryStrip";
+ import { matchesSearch, nextAfter } from "./inbox-answer";
+ import { listedRows, rowsIn, waitingCount } from "./inbox-view";
+ import { useInboxActions, useInboxJump } from "./use-inbox-actions";
+@@ -29,6 +30,7 @@ export const InboxPanel = memo(function InboxPanel() {
    const panel = useInboxPanel();
    const markingAll = useInboxMarkingAll();
    const phone = useMediaQuery(PHONE_LAYOUT);
@@ -7001,7 +7693,7 @@ index 749022140e4137225ee601ed7d68ff2e3a2b3c7b..42b52c77e583ebd46dae56589da173d5
    const simple = !useAdvancedMode();
    const { run, openInChat } = useInboxActions(view), jump = useInboxJump();
    const [now, setNow] = useState(() => Date.now());
-@@ -49,6 +50,12 @@ export const InboxPanel = memo(function InboxPanel() {
+@@ -49,6 +51,12 @@ export const InboxPanel = memo(function InboxPanel() {
     * the conversation it came from, at the message it is about. */
    const open = (row: InboxRow) => {
      readInboxRow(row);
@@ -7014,23 +7706,24 @@ index 749022140e4137225ee601ed7d68ff2e3a2b3c7b..42b52c77e583ebd46dae56589da173d5
      if (row.tab === "needs-you" || row.replies) { readInboxLine(row.id); return; }
      openInChat(row);
    };
-@@ -77,12 +84,12 @@ export const InboxPanel = memo(function InboxPanel() {
+@@ -77,12 +85,12 @@ export const InboxPanel = memo(function InboxPanel() {
      const row = rows[at + by];
      if (row) open(row);
    };
 -  const pinnedRows = useStoreSelector((state) => pinnedThreadRows(state.bots, state.groups, state.pendingQueued), sameJson);
-+  const pinnedRows = useStoreSelector((state) => pinnedThreadRows(state.bots, state.groups, state.pendingQueued), sameAttentionThreads);
++  const pinnedRows = useStoreChannelSelector(["bots:meta", "groups:meta", "pendingQueued"], (state) => pinnedThreadRows(state.bots, state.groups, state.pendingQueued), sameAttentionThreads);
    const pinnedThreads = useMemo(() => new Set(pinnedRows.map((row) => row.task.threadId)), [pinnedRows]);
 -  const finishedRows = useStoreSelector((state) => finishedThreads(state.bots, state.groups, state.pendingQueued, undefined, readNewsThreads(view), pinnedThreads), sameJson);
-+  const finishedRows = useStoreSelector((state) => finishedThreads(state.bots, state.groups, state.pendingQueued, undefined, readNewsThreads(view), pinnedThreads), sameAttentionThreads);
-   const unread = useStoreSelector((state) => unreadConversations(inboxAttentionEntries(state, view), view));
+-  const unread = useStoreSelector((state) => unreadConversations(inboxAttentionEntries(state, view), view));
++  const finishedRows = useStoreChannelSelector(["bots:meta", "groups:meta", "pendingQueued"], (state) => finishedThreads(state.bots, state.groups, state.pendingQueued, undefined, readNewsThreads(view), pinnedThreads), sameAttentionThreads);
++  const unread = useStoreChannelSelector(["bots:meta", "groups:meta", "pendingQueued"], (state) => unreadConversations(inboxAttentionEntries(state, view), view));
    const count = waitingCount(view) + unread;
 -  const openThread = useStoreSelector((state) => inboxOpenThread(state), sameJson);
-+  const openThread = useStoreSelector((state) => inboxOpenThread(state), sameOpenThread);
++  const openThread = useStoreChannelSelector(["selection", "fork", "config", "bots:meta", "groups:meta"], (state) => inboxOpenThread(state), sameOpenThread);
    const body = (
      <>
        <div className="flex h-[50px] shrink-0 items-start gap-2.5 px-[13px] pt-[13px]">
-@@ -107,12 +114,12 @@ export const InboxPanel = memo(function InboxPanel() {
+@@ -107,12 +115,13 @@ export const InboxPanel = memo(function InboxPanel() {
            <X size={16} aria-hidden="true" />
          </button>
        </div>
@@ -7042,10 +7735,11 @@ index 749022140e4137225ee601ed7d68ff2e3a2b3c7b..42b52c77e583ebd46dae56589da173d5
            <>
 -            <div className="min-h-0 flex-1 overflow-y-auto">
 +            <div className="relative min-h-0 flex-1 overflow-y-auto">
++              {!query.trim() && <QuotaRecoveryStrip variant="compact" />}
                {/* The conversations each bot and room pinned, at the top of the list. */}
                {!query.trim() && <PinnedThreads rows={pinnedRows} now={now} current={openThread} onOpen={jump} onUnpin={(row) => dispatch(attentionUnpinAction(row))} />}
                {listed.length > 0 && <label className="mx-[13px] my-2.5 flex h-8 items-center gap-2 rounded-lg bg-ink/[0.045] px-2.5 ring-[0.5px] ring-ink/[0.12] focus-within:ring-ink/30">
-@@ -166,7 +173,7 @@ export const InboxPanel = memo(function InboxPanel() {
+@@ -166,7 +175,7 @@ export const InboxPanel = memo(function InboxPanel() {
    }
    return (
      <aside aria-label={t("inbox.panel.title")} data-inbox-panel="side" data-look="inbox" data-wide={panel.wide ? "" : undefined} onKeyDown={onKeyDown}
@@ -7055,7 +7749,7 @@ index 749022140e4137225ee601ed7d68ff2e3a2b3c7b..42b52c77e583ebd46dae56589da173d5
          panel.wide ? "w-[min(640px,60vw)]" : simple ? "w-[320px]" : "w-[380px]")}>
        {body}
 diff --git a/src/components/inbox/use-inbox-actions.ts b/src/components/inbox/use-inbox-actions.ts
-index fdd205d89931227f9ca356f13ff4c871b1209dda..7b67fdb04bd6a76d38205df560b93b7dbf9fae13 100644
+index fdd205d..7b67fdb 100644
 --- a/src/components/inbox/use-inbox-actions.ts
 +++ b/src/components/inbox/use-inbox-actions.ts
 @@ -1,5 +1,6 @@
@@ -7131,7 +7825,7 @@ index fdd205d89931227f9ca356f13ff4c871b1209dda..7b67fdb04bd6a76d38205df560b93b7d
  }
  
 diff --git a/src/components/lazy-screens.tsx b/src/components/lazy-screens.tsx
-index c0b1936278e870e9d9aba322dec913289ece7620..5d98aafb4f80b8df2363194f84cdc437e0a06b44 100644
+index c0b1936..5d98aaf 100644
 --- a/src/components/lazy-screens.tsx
 +++ b/src/components/lazy-screens.tsx
 @@ -78,7 +78,7 @@ function ScreenUnavailable() {
@@ -7153,7 +7847,7 @@ index c0b1936278e870e9d9aba322dec913289ece7620..5d98aafb4f80b8df2363194f84cdc437
  export const TeamSettingsDialog = lazyScreen("TeamSettingsDialog", async () => (await import("./TeamSettingsDialog")).TeamSettingsDialog);
  export const VoiceSetupDialog = lazyScreen("VoiceSetupDialog", async () => (await import("./VoiceSetupDialog")).VoiceSetupDialog);
 diff --git a/src/components/notice-dialogs.ts b/src/components/notice-dialogs.ts
-index 05fdffd7a21c670f702a6862bd48008f147db5c2..565b65e8ea317b45a31afeda3067a0455564edca 100644
+index 05fdffd..565b65e 100644
 --- a/src/components/notice-dialogs.ts
 +++ b/src/components/notice-dialogs.ts
 @@ -1,4 +1,5 @@
@@ -7224,7 +7918,7 @@ index 05fdffd7a21c670f702a6862bd48008f147db5c2..565b65e8ea317b45a31afeda3067a045
 +  return watch && open;
  }
 diff --git a/src/components/onboarding/FirstConversationTour.tsx b/src/components/onboarding/FirstConversationTour.tsx
-index c20da142a1369936fc83d5209b02dbe3ea5b40e4..7327a0afbf04bf435288f00a31911732e93d0529 100644
+index c20da14..7327a0a 100644
 --- a/src/components/onboarding/FirstConversationTour.tsx
 +++ b/src/components/onboarding/FirstConversationTour.tsx
 @@ -5,7 +5,8 @@ import { emailGateDone } from "@/lib/analytics";
@@ -7325,7 +8019,7 @@ index c20da142a1369936fc83d5209b02dbe3ea5b40e4..7327a0afbf04bf435288f00a31911732
    return (
      <Spotlight
 diff --git a/src/components/onboarding/GuidedTour.tsx b/src/components/onboarding/GuidedTour.tsx
-index ef95154674d3c0b12c7069fbf2245540557cf060..d1f9ee48dcc37f34955b9734777630030679e847 100644
+index ef95154..d1f9ee4 100644
 --- a/src/components/onboarding/GuidedTour.tsx
 +++ b/src/components/onboarding/GuidedTour.tsx
 @@ -6,7 +6,8 @@ import type { MausState } from "@/lib/mascot";
@@ -7406,7 +8100,7 @@ index ef95154674d3c0b12c7069fbf2245540557cf060..d1f9ee48dcc37f34955b973477763003
    useEffect(() => {
      if (!active || !step || entered.current === step.id) return;
 diff --git a/src/components/onboarding/WelcomeGate.tsx b/src/components/onboarding/WelcomeGate.tsx
-index 30b5302447c8c21ff3093ec2b2f2befe0e86618e..74adb9816406e262bc63f95448cba43533cb90ab 100644
+index 30b5302..74adb98 100644
 --- a/src/components/onboarding/WelcomeGate.tsx
 +++ b/src/components/onboarding/WelcomeGate.tsx
 @@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
@@ -7488,10 +8182,10 @@ index 30b5302447c8c21ff3093ec2b2f2befe0e86618e..74adb9816406e262bc63f95448cba435
        }}
 diff --git a/src/components/room-decoupled-tabs-ide.dom.test.ts b/src/components/room-decoupled-tabs-ide.dom.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..91bd3b7c27d7569fbcabdb1c8ea1d576120986a3
+index 0000000..978b188
 --- /dev/null
 +++ b/src/components/room-decoupled-tabs-ide.dom.test.ts
-@@ -0,0 +1,389 @@
+@@ -0,0 +1,395 @@
 +// @vitest-environment happy-dom
 +import { act, createElement } from "react";
 +import { createRoot, type Root } from "react-dom/client";
@@ -7777,6 +8471,12 @@ index 0000000000000000000000000000000000000000..91bd3b7c27d7569fbcabdb1c8ea1d576
 +    expect(threadLeft.roomViewByGroup["core-room"]).toBe("thread");
 +    expect(threadLeft.forkPanel).toEqual(openedRight.forkPanel);
 +
++    // Re-selecting the room without an explicit roomView (e.g. window focus read sync) stays in "thread" instead of jumping back to Room Home
++    const refocused = reducer(threadLeft, { type: "select", id: "core-room" });
++    expect(refocused.roomViewByGroup["core-room"]).toBe("thread");
++    const explicitHome = reducer(refocused, { type: "select", id: "core-room", roomView: "home" });
++    expect(explicitHome.roomViewByGroup["core-room"]).toBe("home");
++
 +    // Opening Room Home in right pane sets loading: false immediately
 +    const roomHomeRight = reducer(threadLeft, {
 +      type: "openForkPanel",
@@ -7882,7 +8582,7 @@ index 0000000000000000000000000000000000000000..91bd3b7c27d7569fbcabdb1c8ea1d576
 +  });
 +});
 diff --git a/src/components/room-feed/RoomFeedRow.tsx b/src/components/room-feed/RoomFeedRow.tsx
-index a37eff594338531836df65a87e25d5f2ee0ab078..704633d19befdefc64744e6d3d292a68d73cd09b 100644
+index a37eff5..704633d 100644
 --- a/src/components/room-feed/RoomFeedRow.tsx
 +++ b/src/components/room-feed/RoomFeedRow.tsx
 @@ -105,7 +105,7 @@ export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you,
@@ -7895,7 +8595,7 @@ index a37eff594338531836df65a87e25d5f2ee0ab078..704633d19befdefc64744e6d3d292a68
      deletable: actions?.deletable !== false });
    const fromBot = "botId" in row.speaker;
 diff --git a/src/components/room-feed/RoomFeedView.tsx b/src/components/room-feed/RoomFeedView.tsx
-index 927a6f5f4df5ab153eabd437654d1fe44ef7c730..135577befa66094214eafed3e940179b554c8b2a 100644
+index 927a6f5..4621611 100644
 --- a/src/components/room-feed/RoomFeedView.tsx
 +++ b/src/components/room-feed/RoomFeedView.tsx
 @@ -1,14 +1,19 @@
@@ -8052,7 +8752,19 @@ index 927a6f5f4df5ab153eabd437654d1fe44ef7c730..135577befa66094214eafed3e940179b
              {hasArchived && rows !== null && <button type="button" data-feed-archived-toggle="" aria-pressed={showArchived} onClick={() => setShowArchived((shown) => !shown)}
                className="mt-2 inline-flex h-7 items-center self-center rounded-md px-2 text-[13px] font-medium leading-4 text-ink-secondary hover:text-ink">
                {showArchived ? t("room.feed.hideArchived") : t("room.feed.showArchived")}
-@@ -166,6 +229,6 @@ export function RoomFeedView({ group }: { group: Group }) {
+@@ -162,10 +225,18 @@ export function RoomFeedView({ group }: { group: Group }) {
+             )}
+           </div>
+         </div>
++        <div
++          aria-hidden="true"
++          className="pointer-events-none absolute inset-x-0 top-0 z-20"
++          style={{
++            height: "calc(var(--glass-top, 0px) + 12px)",
++            background: "linear-gradient(to bottom, var(--color-app) calc(max(0px, var(--glass-top, 0px) - 12px)), transparent 100%)",
++          }}
++        />
+         <div ref={composerDockRef} className="absolute inset-x-0 bottom-0 z-[2] chat-column-dock">
            <FeedComposer group={group} members={members} onPending={waiting} onStarted={started} />
          </div>
        </GlassScrollFrame>
@@ -8061,7 +8773,7 @@ index 927a6f5f4df5ab153eabd437654d1fe44ef7c730..135577befa66094214eafed3e940179b
    );
  }
 diff --git a/src/components/room-feed/ThreadPanelHeading.tsx b/src/components/room-feed/ThreadPanelHeading.tsx
-index 87b06de057483f48d81565dee83112ffb6fb75c8..c5b2ab40ba7fee43e6a5ee6e39224257b26703b2 100644
+index 87b06de..c5b2ab4 100644
 --- a/src/components/room-feed/ThreadPanelHeading.tsx
 +++ b/src/components/room-feed/ThreadPanelHeading.tsx
 @@ -26,7 +26,7 @@ export function ThreadPanelHeading({ group, task, messages, working }: { group:
@@ -8074,7 +8786,7 @@ index 87b06de057483f48d81565dee83112ffb6fb75c8..c5b2ab40ba7fee43e6a5ee6e39224257
      onDelete: (thread) => { close(); actions.onDelete(thread); },
      onPin: actions.onPin,
 diff --git a/src/components/room-feed/start-thread.test.ts b/src/components/room-feed/start-thread.test.ts
-index 1e216f2b4d07eaa249061c0edb86f0bd41187d30..976f47df3e38e8f12d9efd13313bea5677fcc9f3 100644
+index 1e216f2..976f47d 100644
 --- a/src/components/room-feed/start-thread.test.ts
 +++ b/src/components/room-feed/start-thread.test.ts
 @@ -6,18 +6,18 @@ type SendGroup = Extract<Action, { type: "sendGroup" }>;
@@ -8103,7 +8815,7 @@ index 1e216f2b4d07eaa249061c0edb86f0bd41187d30..976f47df3e38e8f12d9efd13313bea56
  
    it("writes a retried send to the thread it already started", async () => {
 diff --git a/src/components/room-feed/start-thread.ts b/src/components/room-feed/start-thread.ts
-index d1e9d671030f313da917723efbca8dc5dbcf5ee7..11088f246a788f2e02cdc80008a6b1def2fd811f 100644
+index d1e9d67..11088f2 100644
 --- a/src/components/room-feed/start-thread.ts
 +++ b/src/components/room-feed/start-thread.ts
 @@ -1,5 +1,4 @@
@@ -8140,7 +8852,7 @@ index d1e9d671030f313da917723efbca8dc5dbcf5ee7..11088f246a788f2e02cdc80008a6b1de
    return threadId;
  }
 diff --git a/src/components/room-feed/use-room-threads.ts b/src/components/room-feed/use-room-threads.ts
-index ed6e6ce95c70747a0c9ef20d7adf1b641491c810..604a10b9fc041a82221b357856472319982ea523 100644
+index ed6e6ce..604a10b 100644
 --- a/src/components/room-feed/use-room-threads.ts
 +++ b/src/components/room-feed/use-room-threads.ts
 @@ -3,7 +3,7 @@ import type { RoomThreadSummariesResponse, RoomThreadSummary } from "../../../sh
@@ -8154,7 +8866,7 @@ index ed6e6ce95c70747a0c9ef20d7adf1b641491c810..604a10b9fc041a82221b357856472319
    task: GroupTask;
 diff --git a/src/components/sidebar-new-window-context-menu.dom.test.ts b/src/components/sidebar-new-window-context-menu.dom.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..5ea0925b22fd04ef4d9b9397625fe85a1344ad87
+index 0000000..5ea0925
 --- /dev/null
 +++ b/src/components/sidebar-new-window-context-menu.dom.test.ts
 @@ -0,0 +1,267 @@
@@ -8425,8 +9137,68 @@ index 0000000000000000000000000000000000000000..5ea0925b22fd04ef4d9b9397625fe85a
 +    expect(openWorkspaceWindowMock).toHaveBeenCalledWith({ kind: "group", ownerId: "core-room", threadId: "rt-1" });
 +  });
 +});
+diff --git a/src/components/sidebar-thread-labels.test.ts b/src/components/sidebar-thread-labels.test.ts
+index 05375f6..105b571 100644
+--- a/src/components/sidebar-thread-labels.test.ts
++++ b/src/components/sidebar-thread-labels.test.ts
+@@ -62,6 +62,22 @@ describe("a bot's threads under its sidebar row", () => {
+     expect(ids(threadLabels(bot(tasks), {}, { unfolded: true, rowThreadId: "main", now: NOW }))).toEqual(["main", "nda", "run"]);
+   });
+ 
++  it("keeps a bot-opened thread listed when a person wrote in it or forked from it after leaving its page", () => {
++    const opener = { botId: "x", name: "X", at: 1 };
++    const tasks = [
++      thread("fork-child", 0, { origin: { threadId: "fork-source", messageId: "m1" } }),
++      thread("adopted", 1, { openedBy: opener, personAsked: true }),
++      thread("fork-source", 2, { openedBy: opener }),
++      thread("pure-helper", 1, { openedBy: opener }),
++    ];
++    expect(canUnfold(bot(tasks, "fork-child"))).toBe(true);
++    expect(ids(threadLabels(bot(tasks, "fork-child"), {}, { unfolded: true, current: "fork-child", rowThreadId: "fork-child", now: NOW }))).toEqual([
++      "fork-child",
++      "adopted",
++      "fork-source",
++    ]);
++  });
++
+   it("shows three running threads and counts the others as running", () => {
+     const working = { busy: true, activity: "working" as const };
+     const tasks = [thread("main", 1), ...["w1", "w2", "w3", "w4", "w5"].map((id, index) => thread(id, index + 1, working))];
+diff --git a/src/components/sidebar-thread-labels.ts b/src/components/sidebar-thread-labels.ts
+index 5e8c9ac..8c459d3 100644
+--- a/src/components/sidebar-thread-labels.ts
++++ b/src/components/sidebar-thread-labels.ts
+@@ -1,5 +1,6 @@
+ import type { Bot, Task } from "@/state/store";
+ import { botOpensTo } from "@/state/thread-navigation";
++import { forkSourceThreadIds, isPersonAdoptedThread } from "../../shared/wire";
+ import { runningRoutineRuns, sidebarBotActivityTasks } from "./SidebarBotActivity";
+ import { isArchived, isSnoozed, isWorking, orderedThreadList, threadRecency } from "./SidebarThreadRow";
+ 
+@@ -15,11 +16,18 @@ export interface ThreadLabels { rows: LabelRow[]; more: number; runningMore: num
+ 
+ type LabelBot = Pick<Bot, "threadId"> & Partial<Pick<Bot, "mainThreadId" | "tasks" | "busy" | "activity" | "unread" | "waitingForTeammates">>;
+ 
+-/** The person started it: not a routine run, and not opened by a bot (its own new thread, a burst or a hand-off). */
+-export const ownThread = (task: Pick<Task, "routineRunId" | "openedBy">): boolean => !task.routineRunId && !task.openedBy;
++/** The person started or adopted it: not a routine run, and either opened by a person, written in by a person, or forked from. */
++export const ownThread = (
++  task: Pick<Task, "routineRunId" | "openedBy"> & Partial<Pick<Task, "threadId" | "personAsked">>,
++  forkSources?: ReadonlySet<string>,
++): boolean => !task.routineRunId && (!task.openedBy || isPersonAdoptedThread(task, forkSources));
+ 
+ /** The threads a bot unfolds to: the person's own open ones, and its main thread whoever opened it and whatever its state. */
+-const ownOpen = (bot: Pick<LabelBot, "tasks" | "mainThreadId">) => (bot.tasks ?? []).filter((task) => task.threadId === bot.mainThreadId || (ownThread(task) && !isArchived(task) && !isSnoozed(task)));
++const ownOpen = (bot: Pick<LabelBot, "tasks" | "mainThreadId">) => {
++  const tasks = bot.tasks ?? [];
++  const forkSources = forkSourceThreadIds(tasks);
++  return tasks.filter((task) => task.threadId === bot.mainThreadId || (ownThread(task, forkSources) && !isArchived(task) && !isSnoozed(task)));
++};
+ 
+ /** Only a bot with more than one thread of the person's own has anything to unfold. */
+ export const canUnfold = (bot: Pick<LabelBot, "tasks" | "mainThreadId">): boolean => ownOpen(bot).length > 1;
 diff --git a/src/components/skill-burger/BurgerPill.tsx b/src/components/skill-burger/BurgerPill.tsx
-index e21672a80f80acfb8ff5e6c191317a2c8a66f6f5..5743eab93ecd8a9d6305dce04694bbafb101ec00 100644
+index e21672a..5743eab 100644
 --- a/src/components/skill-burger/BurgerPill.tsx
 +++ b/src/components/skill-burger/BurgerPill.tsx
 @@ -64,12 +64,15 @@ export function BurgerPill({ marks, label, tone = "normal", open, controls, togg
@@ -8449,10 +9221,10 @@ index e21672a80f80acfb8ff5e6c191317a2c8a66f6f5..5743eab93ecd8a9d6305dce04694bbaf
      <div
 diff --git a/src/components/thread-tab-groups.test.ts b/src/components/thread-tab-groups.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..1a4d4809b09bbabc83697a391eb118d8b8f5b7d2
+index 0000000..401b692
 --- /dev/null
 +++ b/src/components/thread-tab-groups.test.ts
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,149 @@
 +import { describe, expect, it } from "vitest";
 +import type { Bot, Task } from "@/state/store";
 +import {
@@ -8460,10 +9232,17 @@ index 0000000000000000000000000000000000000000..1a4d4809b09bbabc83697a391eb118d8
 +  buildBotGroupTabs,
 +  buildBotTabGroups,
 +  buildHeaderTabGroups,
++  clearSessionTabStrip,
 +  flatNeighbourOf,
 +  flattenVisibleTabs,
++  readExpandedTabGroupBots,
++  readHiddenTabGroupBots,
++  readVisitedThreadTabs,
++  recordForkedSessionTabs,
 +  removeVisitedOwner,
 +  removeVisitedThreadTab,
++  writeExpandedTabGroupBots,
++  writeHiddenTabGroupBots,
 +} from "./thread-tab-groups";
 +
 +const task = (threadId: string, title: string, at: number, extra: Partial<Task> = {}): Task => ({
@@ -8572,58 +9351,75 @@ index 0000000000000000000000000000000000000000..1a4d4809b09bbabc83697a391eb118d8
 +    ]);
 +    expect(flatNeighbourOf(after, "tuowei", "t2")?.tabKey).toBe("tuowei::main");
 +  });
++
++  it("preserves both the source conversation and its fork in session tabs and re-expands collapsed groups", () => {
++    const storage = new Map<string, string>();
++    const fakeSessionStorage = {
++      getItem: (key: string) => storage.get(key) ?? null,
++      setItem: (key: string, value: string) => { storage.set(key, value); },
++      removeItem: (key: string) => { storage.delete(key); },
++    } as unknown as Storage;
++    const prev = (globalThis as { sessionStorage?: Storage }).sessionStorage;
++    Object.defineProperty(globalThis, "sessionStorage", { value: fakeSessionStorage, configurable: true });
++    try {
++      clearSessionTabStrip();
++      writeExpandedTabGroupBots(new Set(["tuowei"]), "left");
++      writeHiddenTabGroupBots(new Set(["otto"]), "left");
++      recordForkedSessionTabs("bot", "otto", "phase-one", "phase-one-fork");
++      expect(readVisitedThreadTabs().otto).toEqual(["phase-one", "phase-one-fork"]);
++      expect(readExpandedTabGroupBots("left")?.has("otto")).toBe(true);
++      expect(readHiddenTabGroupBots("left").has("otto")).toBe(false);
++    } finally {
++      Object.defineProperty(globalThis, "sessionStorage", { value: prev, configurable: true });
++    }
++  });
 +});
 diff --git a/src/components/thread-tab-groups.ts b/src/components/thread-tab-groups.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..6989b676abe1661fa1a32980de0caf638adc00bd
+index 0000000..849116f
 --- /dev/null
 +++ b/src/components/thread-tab-groups.ts
-@@ -0,0 +1,722 @@
+@@ -0,0 +1,612 @@
 +import type { NewChat } from "@/state/new-chat";
 +import { isNewChatThread, newChatThreadId } from "@/state/new-chat";
 +import { isRoomHomeThread, ROOM_HOME_THREAD_ID, roomTabGroupKey } from "@/lib/room-home";
 +import { roomThreadWorking } from "@/lib/room-threads";
++import {
++  addVisitedThreadTab,
++  clearSessionTabStrip,
++  readExpandedTabGroupBots,
++  readHiddenTabGroupBots,
++  readVisitedThreadTabs,
++  recordForkedSessionTabs,
++  removeVisitedOwner,
++  removeVisitedThreadTab,
++  subscribeSessionTabs,
++  writeExpandedTabGroupBots,
++  writeHiddenTabGroupBots,
++  writeVisitedThreadTabs,
++  type TabOwnerKind,
++  type TabStripPane,
++} from "@/lib/session-tab-strip";
 +import type { Bot, Group, GroupTask, Task } from "@/state/store";
 +import { isArchived, isWorking } from "./SidebarThreadRow";
 +import { openTabId, type TabsBot, type ThreadTab } from "./thread-tabs";
 +
-+const EXPANDED_BOTS_KEY = "omb-thread-tab-groups-expanded";
-+const RIGHT_EXPANDED_BOTS_KEY = "omb-thread-tab-groups-expanded-right";
-+const HIDDEN_BOTS_KEY = "omb-thread-tab-groups-hidden";
-+const RIGHT_HIDDEN_BOTS_KEY = "omb-thread-tab-groups-hidden-right";
-+const SESSION_VISITED_KEY = "omb-thread-tab-session-open";
-+
-+export type TabStripPane = "left" | "right";
-+export type TabOwnerKind = "bot" | "group";
-+
-+type SessionTabsListener = (reset: boolean) => void;
-+const sessionTabsListeners = new Set<SessionTabsListener>();
-+
-+function notifySessionTabsChanged(reset = false): void {
-+  for (const listener of sessionTabsListeners) listener(reset);
-+}
-+
-+/** Subscribes to same-window session tab updates (e.g. syncing left/right split panes or targeted window resets). */
-+export function subscribeSessionTabs(listener: SessionTabsListener): () => void {
-+  sessionTabsListeners.add(listener);
-+  return () => {
-+    sessionTabsListeners.delete(listener);
-+  };
-+}
-+
-+/** Clears this window's session tab strip state so a newly targeted window starts strictly from its target page. */
-+export function clearSessionTabStrip(): void {
-+  const ss = safeSessionStorage();
-+  try {
-+    ss?.removeItem(SESSION_VISITED_KEY);
-+    ss?.removeItem(EXPANDED_BOTS_KEY);
-+    ss?.removeItem(RIGHT_EXPANDED_BOTS_KEY);
-+    ss?.removeItem(HIDDEN_BOTS_KEY);
-+    ss?.removeItem(RIGHT_HIDDEN_BOTS_KEY);
-+  } catch {
-+  }
-+  notifySessionTabsChanged(true);
-+}
++export {
++  addVisitedThreadTab,
++  clearSessionTabStrip,
++  readExpandedTabGroupBots,
++  readHiddenTabGroupBots,
++  readVisitedThreadTabs,
++  recordForkedSessionTabs,
++  removeVisitedOwner,
++  removeVisitedThreadTab,
++  subscribeSessionTabs,
++  writeExpandedTabGroupBots,
++  writeHiddenTabGroupBots,
++  writeVisitedThreadTabs,
++  type TabOwnerKind,
++  type TabStripPane,
++};
 +
 +export interface FlatGroupTab extends ThreadTab {
 +  /** Entity kind owning this tab ("bot" by default for backward compatibility). */
@@ -8675,111 +9471,6 @@ index 0000000000000000000000000000000000000000..6989b676abe1661fa1a32980de0caf63
 +
 +export const flatHeaderTabKey = (kind: TabOwnerKind, ownerId: string, threadId: string): string =>
 +  kind === "group" ? `${roomTabGroupKey(ownerId)}::${threadId}` : flatTabKey(ownerId, threadId);
-+
-+function readSessionStringArray(key: string): string[] | null {
-+  try {
-+    const raw = safeSessionStorage()?.getItem(key);
-+    if (raw === null || raw === undefined) return null;
-+    const parsed = JSON.parse(raw);
-+    if (!Array.isArray(parsed)) return null;
-+    return parsed.filter((item): item is string => typeof item === "string" && item.length > 0);
-+  } catch {
-+    return null;
-+  }
-+}
-+
-+function writeJson(storage: Storage | undefined, key: string, value: unknown): void {
-+  try {
-+    storage?.setItem(key, JSON.stringify(value));
-+  } catch {
-+  }
-+}
-+
-+function safeSessionStorage(): Storage | undefined {
-+  try {
-+    return typeof sessionStorage !== "undefined" ? sessionStorage : undefined;
-+  } catch {
-+    return undefined;
-+  }
-+}
-+
-+export function readExpandedTabGroupBots(pane: TabStripPane = "left"): Set<string> | null {
-+  const list = readSessionStringArray(pane === "right" ? RIGHT_EXPANDED_BOTS_KEY : EXPANDED_BOTS_KEY);
-+  return list ? new Set(list) : null;
-+}
-+
-+export function writeExpandedTabGroupBots(expanded: ReadonlySet<string>, pane: TabStripPane = "left"): void {
-+  writeJson(safeSessionStorage(), pane === "right" ? RIGHT_EXPANDED_BOTS_KEY : EXPANDED_BOTS_KEY, [...expanded]);
-+}
-+
-+export function readHiddenTabGroupBots(pane: TabStripPane = "left"): Set<string> {
-+  return new Set(readSessionStringArray(pane === "right" ? RIGHT_HIDDEN_BOTS_KEY : HIDDEN_BOTS_KEY) ?? []);
-+}
-+
-+export function writeHiddenTabGroupBots(hidden: ReadonlySet<string>, pane: TabStripPane = "left"): void {
-+  writeJson(safeSessionStorage(), pane === "right" ? RIGHT_HIDDEN_BOTS_KEY : HIDDEN_BOTS_KEY, [...hidden]);
-+}
-+
-+export function readVisitedThreadTabs(): Record<string, string[]> {
-+  try {
-+    const raw = safeSessionStorage()?.getItem(SESSION_VISITED_KEY);
-+    if (!raw) return {};
-+    const parsed = JSON.parse(raw);
-+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-+    const result: Record<string, string[]> = {};
-+    for (const [botId, ids] of Object.entries(parsed as Record<string, unknown>)) {
-+      if (Array.isArray(ids)) {
-+        const clean = ids.filter((id): id is string => typeof id === "string" && id.length > 0);
-+        if (clean.length > 0) result[botId] = clean;
-+      }
-+    }
-+    return result;
-+  } catch {
-+    return {};
-+  }
-+}
-+
-+export function writeVisitedThreadTabs(visited: Record<string, string[]>): void {
-+  writeJson(safeSessionStorage(), SESSION_VISITED_KEY, visited);
-+  notifySessionTabsChanged(false);
-+}
-+
-+export function addVisitedThreadTab(
-+  visited: Record<string, string[]>,
-+  botId: string,
-+  threadId: string,
-+): Record<string, string[]> {
-+  if (!botId || !threadId || isNewChatThread(threadId)) return visited;
-+  const current = visited[botId] ?? [];
-+  if (current.includes(threadId)) return visited;
-+  return { ...visited, [botId]: [...current, threadId] };
-+}
-+
-+export function removeVisitedThreadTab(
-+  visited: Record<string, string[]>,
-+  botId: string,
-+  threadId: string,
-+): Record<string, string[]> {
-+  const current = visited[botId];
-+  if (!current || !current.includes(threadId)) return visited;
-+  const next = current.filter((id) => id !== threadId);
-+  if (next.length === 0) {
-+    const copy = { ...visited };
-+    delete copy[botId];
-+    return copy;
-+  }
-+  return { ...visited, [botId]: next };
-+}
-+
-+export function removeVisitedOwner(
-+  visited: Record<string, string[]>,
-+  ownerKey: string,
-+): Record<string, string[]> {
-+  if (!(ownerKey in visited)) return visited;
-+  const copy = { ...visited };
-+  delete copy[ownerKey];
-+  return copy;
-+}
 +
 +/**
 + * Builds the flat tab list for a single bot group strictly from session-opened (clicked) pages
@@ -9302,7 +9993,7 @@ index 0000000000000000000000000000000000000000..6989b676abe1661fa1a32980de0caf63
 +  return undefined;
 +}
 diff --git a/src/components/thread-tab-motion.ts b/src/components/thread-tab-motion.ts
-index 289b3c86ec82fa158a108c64ec714b5900dbd23f..2f491971d5a40e3a51b2f3a4040a5726725ae912 100644
+index 289b3c8..2f49197 100644
 --- a/src/components/thread-tab-motion.ts
 +++ b/src/components/thread-tab-motion.ts
 @@ -77,7 +77,7 @@ export type IndicatorBox = { left: number; width: number };
@@ -9328,8 +10019,70 @@ index 289b3c86ec82fa158a108c64ec714b5900dbd23f..2f491971d5a40e3a51b2f3a4040a5726
    useEffect(() => { if (box) placed.current = true; }, [box]);
    return { box, glide: placed.current && !reducedMotion() };
  }
+diff --git a/src/components/thread-tabs.test.ts b/src/components/thread-tabs.test.ts
+index 1b001f6..26cb1d4 100644
+--- a/src/components/thread-tabs.test.ts
++++ b/src/components/thread-tabs.test.ts
+@@ -24,6 +24,21 @@ describe("thread tabs", () => {
+     expect(threadTabs(bot(tasks, { threadId: "mine", switchingTo: "run" })).map((tab) => tab.threadId)).toEqual(["mine", "run"]);
+   });
+ 
++  it("keeps bot-opened threads in tabs when a person wrote in them or forked from them", () => {
++    const opener = { botId: "b", name: "Rio", at: 1 };
++    const tasks = [
++      task("fork-child", 10, { origin: { threadId: "fork-source", messageId: "m1" } }),
++      task("adopted", 9, { openedBy: opener, personAsked: true }),
++      task("fork-source", 8, { openedBy: opener }),
++      task("pure-helper", 7, { openedBy: opener }),
++    ];
++    expect(threadTabs(bot(tasks, { threadId: "fork-child" })).map((tab) => tab.threadId)).toEqual([
++      "fork-child",
++      "adopted",
++      "fork-source",
++    ]);
++  });
++
+   it("shows the strip only for two threads or more, the blank New thread chat counted", () => {
+     const one = bot([task("only", 1)]);
+     expect(showsTabs(threadTabs(one))).toBe(false);
+diff --git a/src/components/thread-tabs.ts b/src/components/thread-tabs.ts
+index 0f7219d..8272026 100644
+--- a/src/components/thread-tabs.ts
++++ b/src/components/thread-tabs.ts
+@@ -1,6 +1,7 @@
+ import type { Bot, Task } from "@/state/store";
+ import type { NewChat } from "@/state/new-chat";
+ import { isNewChatThread, newChatThreadId } from "@/state/new-chat";
++import { forkSourceThreadIds } from "../../shared/wire";
+ import { ownThread } from "./sidebar-thread-labels";
+ import { isArchived, isSnoozed, isWorking, orderedThreadList } from "./SidebarThreadRow";
+ 
+@@ -20,8 +21,10 @@ export type TabsBot = Pick<Bot, "id" | "threadId"> & Partial<Pick<Bot, "mainThre
+ /** The open thread: where a switch is going, or the blank New thread chat. */
+ export const openTabId = (bot: Pick<Bot, "threadId" | "switchingTo">): string => bot.switchingTo ?? bot.threadId;
+ 
+-const tabbed = (task: Task, open: string) =>
+-  task.threadId === open || task.pinned === true || (ownThread(task) && !isArchived(task) && !isSnoozed(task) && !task.closedBy);
++const tabbed = (task: Task, open: string, forkSources: ReadonlySet<string>) =>
++  task.threadId === open ||
++  task.pinned === true ||
++  (ownThread(task, forkSources) && !isArchived(task) && !isSnoozed(task) && (!task.closedBy || forkSources.has(task.threadId)));
+ 
+ /**
+  * A bot's threads as tabs, in its sidebar order: pinned first, then by recent use. The blank New thread chat sits where
+@@ -29,7 +32,9 @@ const tabbed = (task: Task, open: string) =>
+  */
+ export function threadTabs(bot: TabsBot): ThreadTab[] {
+   const open = openTabId({ threadId: bot.threadId, switchingTo: bot.switchingTo });
+-  const tasks = orderedThreadList((bot.tasks ?? []).filter((task) => tabbed(task, open)));
++  const allTasks = bot.tasks ?? [];
++  const forkSources = forkSourceThreadIds(allTasks);
++  const tasks = orderedThreadList(allTasks.filter((task) => tabbed(task, open, forkSources)));
+   const main = bot.mainThreadId;
+   const real = tasks.length;
+   const tabs: ThreadTab[] = tasks.map((task) => {
 diff --git a/src/hooks/use-popover-dismiss.ts b/src/hooks/use-popover-dismiss.ts
-index f29249521399c7a85323a618dc6d864c4062c3b4..3625d1eeb029f667b6207d2d61b507f4317e8c5c 100644
+index f292495..3625d1e 100644
 --- a/src/hooks/use-popover-dismiss.ts
 +++ b/src/hooks/use-popover-dismiss.ts
 @@ -9,7 +9,7 @@ type Containing = { contains(target: unknown): boolean };
@@ -9341,11 +10094,46 @@ index f29249521399c7a85323a618dc6d864c4062c3b4..3625d1eeb029f667b6207d2d61b507f4
    return !root.contains(target);
  }
  
+diff --git a/src/hooks/use-read-shown-chat.dom.test.ts b/src/hooks/use-read-shown-chat.dom.test.ts
+index 57ea5a0..c32977e 100644
+--- a/src/hooks/use-read-shown-chat.dom.test.ts
++++ b/src/hooks/use-read-shown-chat.dom.test.ts
+@@ -61,3 +61,30 @@ it("leaves a chat the person marked unread alone when the window gets focus back
+   expect(dispatched).toEqual([{ type: "select", id: "reviewer" }]);
+   holdMarkedUnread({ type: "select", id: "reviewer" }, store.state);
+ });
++
++it("preserves room thread view on window focus and ignores unread thread while viewing room home", () => {
++  const dispatched: Action[] = [];
++  store.dispatch = (action) => dispatched.push(action as Action);
++  const room = {
++    id: "room-1", name: "Core", threadId: "rt-1", memberIds: ["reviewer"],
++    defaultResponder: { kind: "auto" as const }, bulletin: "", unread: true, createdAt: 1, setupCompletedAt: 1,
++    messages: [], tasks: [{ threadId: "rt-1", title: "Topic", createdAt: 1, unread: true }],
++  };
++  store.state = {
++    ...initialState,
++    activeView: "chat",
++    selectedId: "room-1",
++    config: { features: { roomFeed: true, threadTabs: true } } as AppState["config"],
++    groups: [room],
++    roomViewByGroup: { "room-1": "home" },
++  };
++  root = createRoot(document.createElement("div"));
++  flushSync(() => root!.render(createElement(Shell)));
++  window.dispatchEvent(new Event("focus"));
++  expect(dispatched).toEqual([]);
++
++  store.state = { ...store.state, roomViewByGroup: { "room-1": "thread" } };
++  flushSync(() => root!.render(createElement(Shell)));
++  window.dispatchEvent(new Event("focus"));
++  expect(dispatched).toEqual([{ type: "select", id: "room-1", roomView: "thread" }]);
++});
 diff --git a/src/hooks/use-read-shown-chat.ts b/src/hooks/use-read-shown-chat.ts
-index 4702a36e692ce445ee6952e02906850974a0bb86..c3d7c9d012198af54716f9bd599b5ec5825f1242 100644
+index 4702a36..0fff478 100644
 --- a/src/hooks/use-read-shown-chat.ts
 +++ b/src/hooks/use-read-shown-chat.ts
-@@ -1,21 +1,24 @@
+@@ -1,21 +1,25 @@
  import { useEffect, useRef } from "react";
  import { shownChatIsUnread } from "@/lib/shown-chat-unread";
  import { shownChatHeldUnread } from "@/state/read-visible";
@@ -9369,7 +10157,8 @@ index 4702a36e692ce445ee6952e02906850974a0bb86..c3d7c9d012198af54716f9bd599b5ec5
 +      const current = latest.current.state();
 +      const { selectedId, newChat } = current;
 +      if (selectedId && newChat?.botId !== selectedId && shownChatIsUnread(current) && !shownChatHeldUnread(current)) {
-+        latest.current.dispatch({ type: "select", id: selectedId });
++        const roomView = current.roomViewByGroup?.[selectedId];
++        latest.current.dispatch(roomView ? { type: "select", id: selectedId, roomView } : { type: "select", id: selectedId });
 +      }
      };
      window.addEventListener("focus", readShownChat);
@@ -9378,7 +10167,7 @@ index 4702a36e692ce445ee6952e02906850974a0bb86..c3d7c9d012198af54716f9bd599b5ec5
 +  }, []);
  }
 diff --git a/src/hooks/use-usage-snapshot.ts b/src/hooks/use-usage-snapshot.ts
-index aa70ca518a1fe683386227a128a31919102dc4b5..c25a04e99f1b89b6e4d24910623aeb32d6c40ed0 100644
+index aa70ca5..c25a04e 100644
 --- a/src/hooks/use-usage-snapshot.ts
 +++ b/src/hooks/use-usage-snapshot.ts
 @@ -3,7 +3,9 @@ import { preloadConnectedApps } from "@/lib/connected-apps";
@@ -9420,7 +10209,7 @@ index aa70ca518a1fe683386227a128a31919102dc4b5..c25a04e99f1b89b6e4d24910623aeb32
      const timer = setInterval(check, SNAPSHOT_CHECK_MS);
      return () => clearInterval(timer);
 diff --git a/src/lib/app-load.ts b/src/lib/app-load.ts
-index 7fd50bbda392ea71c3d0f3b2cfc74aba9c49a4df..4e9c9c39ca087eff6b92d772b7c117f6a3d837a6 100644
+index 7fd50bb..4e9c9c3 100644
 --- a/src/lib/app-load.ts
 +++ b/src/lib/app-load.ts
 @@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
@@ -9446,7 +10235,7 @@ index 7fd50bbda392ea71c3d0f3b2cfc74aba9c49a4df..4e9c9c39ca087eff6b92d772b7c117f6
      if (waiting !== null || sent.current.ready) return;
      sent.current.ready = true;
 diff --git a/src/lib/drafts.ts b/src/lib/drafts.ts
-index 0da105fbe18317bf3ead0f0b4b0a3cf2e0412859..960ed6555ace91544277a4585e807f5f027a0e8e 100644
+index 0da105f..960ed65 100644
 --- a/src/lib/drafts.ts
 +++ b/src/lib/drafts.ts
 @@ -1,6 +1,12 @@
@@ -9593,9 +10382,18 @@ index 0da105fbe18317bf3ead0f0b4b0a3cf2e0412859..960ed6555ace91544277a4585e807f5f
    const store = getStore();
    const current = getDraft(store, id);
 diff --git a/src/lib/focus-message.ts b/src/lib/focus-message.ts
-index 545e27ad72be217efe44b68336c1205abb326f17..c22bf38cef0a751ff7d6084f0cf24fc3b8488ada 100644
+index 545e27a..151e12a 100644
 --- a/src/lib/focus-message.ts
 +++ b/src/lib/focus-message.ts
+@@ -44,7 +44,7 @@ export async function landOnSearchHit(
+   if (!ownerId || (!bot && !group)) throw new Error(t("chat.conversationGone"));
+ 
+   const switchAlone = bot && bot.threadId !== hit.threadId && !threadsShown ? bot : undefined;
+-  if (!switchAlone) dispatch({ type: "select", id: ownerId });
++  if (!switchAlone) dispatch({ type: "select", id: ownerId, ...(group ? { roomView: "thread" } : {}) });
+   if (bot && bot.threadId !== hit.threadId && !switchAlone) {
+     const result = await api(`/api/bots/${bot.id}/tasks/${hit.threadId}`, { method: "POST" });
+     if (result?.bot) dispatch({ type: "taskSwitched", bot: result.bot });
 @@ -122,7 +122,25 @@ export function useFocusMessage(threadId: string, ready: boolean, rootRef?: RefO
          return;
        }
@@ -9624,7 +10422,7 @@ index 545e27ad72be217efe44b68336c1205abb326f17..c22bf38cef0a751ff7d6084f0cf24fc3
        // A reply split into bubbles and table cards has several text roots; a quoted reply's text is not the message's.
        const found = target.querySelectorAll<HTMLElement>(".chat-md, .chat-text");
 diff --git a/src/lib/last-conversation.ts b/src/lib/last-conversation.ts
-index 0686fd93ccac327a293ccf039d0b77eb504b3c57..0c993cf5690a660bd147ccc5b8970aa3ece8652c 100644
+index 0686fd9..0c993cf 100644
 --- a/src/lib/last-conversation.ts
 +++ b/src/lib/last-conversation.ts
 @@ -1,8 +1,10 @@
@@ -9648,8 +10446,245 @@ index 0686fd93ccac327a293ccf039d0b77eb504b3c57..0c993cf5690a660bd147ccc5b8970aa3
    } catch {
    }
  }
+diff --git a/src/lib/native-view-obscured.dom.test.ts b/src/lib/native-view-obscured.dom.test.ts
+index f25ef38..922a97e 100644
+--- a/src/lib/native-view-obscured.dom.test.ts
++++ b/src/lib/native-view-obscured.dom.test.ts
+@@ -4,6 +4,7 @@ import { act } from "react";
+ import { createRoot, type Root } from "react-dom/client";
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ 
++import { Layer } from "@/components/Layer";
+ import { nativeViewOverlayIntersects } from "./local-vm-workspace";
+ import { useNativeViewObscured } from "./native-view-obscured";
+ 
+@@ -111,3 +112,65 @@ describe("where the page cannot hit-test", () => {
+     expect(seen.at(-1)).toBe(true);
+   });
+ });
++
++describe("registry and zero-cost streaming updates", () => {
++  it("triggers zero DOM queries when streaming text nodes are appended inside #root", async () => {
++    await page(`<div id="root"><div id="chat-log"></div><div data-native-view-host></div></div>`);
++    await act(async () => root.render(createElement(Probe)));
++    await settle();
++    expect(seen.at(-1)).toBe(false);
++
++    const querySpy = vi.spyOn(document, "querySelectorAll");
++    const styleSpy = vi.spyOn(window, "getComputedStyle");
++    const chatLog = document.getElementById("chat-log")!;
++    for (let i = 0; i < 10; i++) {
++      const chunk = document.createElement("p");
++      chunk.textContent = `streaming token ${i}`;
++      chatLog.append(chunk);
++    }
++    await settle();
++
++    expect(querySpy).not.toHaveBeenCalled();
++    expect(styleSpy).not.toHaveBeenCalled();
++    expect(seen.at(-1)).toBe(false);
++  });
++
++  it("reports obscured when Layer mounts an overlay and restores false when unmounted", async () => {
++    await page(`<div id="root"><div data-native-view-host></div></div>`);
++
++    function Harness({ showLayer }: { showLayer: boolean }) {
++      const obscured = useNativeViewObscured(false);
++      seen.push(obscured);
++      if (!showLayer) return null;
++      return createElement(
++        Layer,
++        {
++          modal: true,
++          children: createElement("div", {
++            "data-testid": "modal-scrim",
++            className: "fixed inset-0 z-50",
++            style: { opacity: 1 },
++            ref: (el: HTMLDivElement | null) => {
++              if (!el) return;
++              boxes.set(el, rect(0, 0, 1280, 820));
++              el.checkVisibility = () => true;
++              topmost = () => el;
++            },
++          }),
++        },
++      );
++    }
++
++    await act(async () => root.render(createElement(Harness, { showLayer: false })));
++    await settle();
++    expect(seen.at(-1)).toBe(false);
++
++    await act(async () => root.render(createElement(Harness, { showLayer: true })));
++    await settle();
++    expect(seen.at(-1)).toBe(true);
++
++    await act(async () => root.render(createElement(Harness, { showLayer: false })));
++    await settle();
++    expect(seen.at(-1)).toBe(false);
++  });
++});
+diff --git a/src/lib/native-view-obscured.ts b/src/lib/native-view-obscured.ts
+index f21f666..cee600f 100644
+--- a/src/lib/native-view-obscured.ts
++++ b/src/lib/native-view-obscured.ts
+@@ -1,15 +1,44 @@
+ import { useEffect, useState } from "react";
+ import { nativeViewOverlayIntersects } from "@/lib/local-vm-workspace";
+ 
+-const NATIVE_VIEW_OVERLAY_SELECTOR = [
+-  '[aria-modal="true"]',
+-  '[role="dialog"]',
+-  '[role="menu"]',
+-  "[popover]",
+-  "[data-native-view-overlay]",
+-  ".fixed",
+-  ".absolute",
+-].join(",");
++const EXPLICIT_OVERLAY_SELECTOR =
++  '[aria-modal="true"], [role="dialog"], [role="menu"], [popover], [data-native-view-overlay]';
++
++const TOP_LEVEL_OVERLAY_SELECTOR = `${EXPLICIT_OVERLAY_SELECTOR}, .fixed, .absolute`;
++
++const registeredOverlays = new Set<HTMLElement>();
++const registryListeners = new Set<() => void>();
++
++function notifyRegistryListeners() {
++  for (const listener of registryListeners) listener();
++}
++
++/**
++ * Explicit registry for portal layers and overlays that paint above native views.
++ */
++export const NativeOcclusionRegistry = {
++  register(element: HTMLElement): () => void {
++    registeredOverlays.add(element);
++    notifyRegistryListeners();
++    return () => {
++      if (registeredOverlays.delete(element)) {
++        notifyRegistryListeners();
++      }
++    };
++  },
++  subscribe(listener: () => void): () => void {
++    registryListeners.add(listener);
++    return () => {
++      registryListeners.delete(listener);
++    };
++  },
++  getElements(): readonly HTMLElement[] {
++    return [...registeredOverlays];
++  },
++  get size(): number {
++    return registeredOverlays.size;
++  },
++};
+ 
+ /** Rendered at all: a closed <details>' content, display:none, visibility:hidden or opacity 0 is not. */
+ function rendered(candidate: HTMLElement, style: CSSStyleDeclaration): boolean {
+@@ -46,18 +75,37 @@ function paintsAbove(candidate: HTMLElement, style: CSSStyleDeclaration, rect: D
+   return tested ? false : undefined;
+ }
+ 
++function collectOverlayCandidates(): HTMLElement[] {
++  const candidates = new Set<HTMLElement>();
++  for (const element of registeredOverlays) {
++    if (element.isConnected) candidates.add(element);
++  }
++  for (const child of document.body.children) {
++    if (child instanceof HTMLElement && child.id !== "root" && child.matches(TOP_LEVEL_OVERLAY_SELECTOR)) {
++      candidates.add(child);
++    }
++  }
++  for (const topLayer of document.querySelectorAll<HTMLElement>("dialog[open], [popover]:popover-open")) {
++    candidates.add(topLayer);
++  }
++  return [...candidates];
++}
++
+ /**
+  * Electron's native views always paint above the renderer, so an overlay or popover that paints above the view's host
+  * where they meet counts, portals included.
+  */
+-function rendererOverlayIntersectsNativeView() {
++function rendererOverlayIntersectsNativeView(): boolean {
++  const rawCandidates = collectOverlayCandidates();
++  if (rawCandidates.length === 0) return false;
++
+   const hosts = [...document.querySelectorAll<HTMLElement>("[data-native-view-host]")];
+   const hostRects = hosts
+     .map((host) => host.getBoundingClientRect())
+     .filter((rect) => rect.width > 0 && rect.height > 0);
+   if (hostRects.length === 0) return false;
+ 
+-  const candidates = [...document.querySelectorAll<HTMLElement>(NATIVE_VIEW_OVERLAY_SELECTOR)]
++  const candidates = rawCandidates
+     .filter(
+       (candidate) =>
+         !hosts.some(
+@@ -66,10 +114,7 @@ function rendererOverlayIntersectsNativeView() {
+     )
+     .map((candidate) => {
+       const style = window.getComputedStyle(candidate);
+-      const explicitlyOverlay =
+-        candidate.matches(
+-          '[aria-modal="true"], [role="dialog"], [role="menu"], [popover], [data-native-view-overlay]',
+-        );
++      const explicitlyOverlay = registeredOverlays.has(candidate) || candidate.matches(EXPLICIT_OVERLAY_SELECTOR) || candidate.matches("dialog[open], [popover]:popover-open");
+       const zIndex = Number.parseInt(style.zIndex, 10);
+       const rect = candidate.getBoundingClientRect();
+       const visible = rendered(candidate, style);
+@@ -103,39 +148,24 @@ export function useNativeViewObscured(explicit: boolean, watching = true) {
+       });
+     };
+     read();
+-    const observer = new MutationObserver(scheduleRead);
+-    observer.observe(document.body, {
+-      subtree: true,
+-      childList: true,
+-      attributes: true,
+-      attributeFilter: ["class", "style", "aria-hidden", "aria-modal", "role", "open", "popover"],
+-    });
++    const unsubscribeRegistry = NativeOcclusionRegistry.subscribe(scheduleRead);
++    const bodyObserver = new MutationObserver(scheduleRead);
++    bodyObserver.observe(document.body, { childList: true });
+     const resizeObserver = new ResizeObserver(scheduleRead);
+-    resizeObserver.observe(document.body);
+     for (const host of document.querySelectorAll<HTMLElement>("[data-native-view-host]")) {
+       resizeObserver.observe(host);
+     }
+-    const overlayEvents = [
+-      "toggle",
+-      "animationstart",
+-      "animationend",
+-      "transitionstart",
+-      "transitionend",
+-    ] as const;
+-    for (const eventName of overlayEvents) {
+-      document.addEventListener(eventName, scheduleRead, true);
+-    }
++    document.addEventListener("toggle", scheduleRead, true);
++    document.addEventListener("close", scheduleRead, true);
+     window.addEventListener("resize", scheduleRead);
+-    window.addEventListener("scroll", scheduleRead, true);
+     return () => {
+       if (frame) cancelAnimationFrame(frame);
+-      observer.disconnect();
++      unsubscribeRegistry();
++      bodyObserver.disconnect();
+       resizeObserver.disconnect();
+-      for (const eventName of overlayEvents) {
+-        document.removeEventListener(eventName, scheduleRead, true);
+-      }
++      document.removeEventListener("toggle", scheduleRead, true);
++      document.removeEventListener("close", scheduleRead, true);
+       window.removeEventListener("resize", scheduleRead);
+-      window.removeEventListener("scroll", scheduleRead, true);
+     };
+   }, [watching]);
+   return explicit || domOverlay;
 diff --git a/src/lib/room-feed.test.ts b/src/lib/room-feed.test.ts
-index 25b79e97926740a5edbf1e9b09cfefff75c42eb3..b2d2ec9a1ef9c4f786eabca1f8ae81eb6c6bd554 100644
+index 25b79e9..b2d2ec9 100644
 --- a/src/lib/room-feed.test.ts
 +++ b/src/lib/room-feed.test.ts
 @@ -25,39 +25,35 @@ describe("the room feed switch", () => {
@@ -9722,7 +10757,7 @@ index 25b79e97926740a5edbf1e9b09cfefff75c42eb3..b2d2ec9a1ef9c4f786eabca1f8ae81eb
  });
  
 diff --git a/src/lib/room-feed.ts b/src/lib/room-feed.ts
-index bacc4636d3e7a1a79d0920d9b13460fede6c6d7c..b1af478acaa7b251261cfa6a5145da627fe15605 100644
+index bacc463..b1af478 100644
 --- a/src/lib/room-feed.ts
 +++ b/src/lib/room-feed.ts
 @@ -10,8 +10,8 @@ const wideWindow = () => typeof window === "undefined" || typeof window.matchMed
@@ -9795,7 +10830,7 @@ index bacc4636d3e7a1a79d0920d9b13460fede6c6d7c..b1af478acaa7b251261cfa6a5145da62
  /** A feed room's line in the sidebar: the title of its thread that moved last, since its current thread need not be. */
 diff --git a/src/lib/room-home.ts b/src/lib/room-home.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..d6d46f0b9f849a57a572fc21f7be15e449c56d29
+index 0000000..d6d46f0
 --- /dev/null
 +++ b/src/lib/room-home.ts
 @@ -0,0 +1,61 @@
@@ -9862,7 +10897,7 @@ index 0000000000000000000000000000000000000000..d6d46f0b9f849a57a572fc21f7be15e4
 +}
 diff --git a/src/lib/runtime-scheduler.test.ts b/src/lib/runtime-scheduler.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..afcdfadc9996771e8f6d605a0b28568821cbd77a
+index 0000000..afcdfad
 --- /dev/null
 +++ b/src/lib/runtime-scheduler.test.ts
 @@ -0,0 +1,257 @@
@@ -10125,7 +11160,7 @@ index 0000000000000000000000000000000000000000..afcdfadc9996771e8f6d605a0b285688
 +});
 diff --git a/src/lib/runtime-scheduler.ts b/src/lib/runtime-scheduler.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..a9315165d9393011b82f6f8c7be715e3f3b9f50c
+index 0000000..a931516
 --- /dev/null
 +++ b/src/lib/runtime-scheduler.ts
 @@ -0,0 +1,443 @@
@@ -10572,8 +11607,227 @@ index 0000000000000000000000000000000000000000..a9315165d9393011b82f6f8c7be715e3
 +  activityInitialized = false;
 +  currentActivity = computeBaseActivity();
 +}
+diff --git a/src/lib/session-tab-strip.ts b/src/lib/session-tab-strip.ts
+new file mode 100644
+index 0000000..be8d0b9
+--- /dev/null
++++ b/src/lib/session-tab-strip.ts
+@@ -0,0 +1,171 @@
++import { roomTabGroupKey } from "@/lib/room-home";
++import { isNewChatThread } from "@/state/new-chat";
++
++const EXPANDED_BOTS_KEY = "omb-thread-tab-groups-expanded";
++const RIGHT_EXPANDED_BOTS_KEY = "omb-thread-tab-groups-expanded-right";
++const HIDDEN_BOTS_KEY = "omb-thread-tab-groups-hidden";
++const RIGHT_HIDDEN_BOTS_KEY = "omb-thread-tab-groups-hidden-right";
++const SESSION_VISITED_KEY = "omb-thread-tab-session-open";
++
++export type TabStripPane = "left" | "right";
++export type TabOwnerKind = "bot" | "group";
++
++type SessionTabsListener = (reset: boolean) => void;
++const sessionTabsListeners = new Set<SessionTabsListener>();
++
++function notifySessionTabsChanged(reset = false): void {
++  for (const listener of sessionTabsListeners) listener(reset);
++}
++
++/** Subscribes to same-window session tab updates (e.g. syncing left/right split panes or targeted window resets). */
++export function subscribeSessionTabs(listener: SessionTabsListener): () => void {
++  sessionTabsListeners.add(listener);
++  return () => {
++    sessionTabsListeners.delete(listener);
++  };
++}
++
++/** Clears this window's session tab strip state so a newly targeted window starts strictly from its target page. */
++export function clearSessionTabStrip(): void {
++  const ss = safeSessionStorage();
++  try {
++    ss?.removeItem(SESSION_VISITED_KEY);
++    ss?.removeItem(EXPANDED_BOTS_KEY);
++    ss?.removeItem(RIGHT_EXPANDED_BOTS_KEY);
++    ss?.removeItem(HIDDEN_BOTS_KEY);
++    ss?.removeItem(RIGHT_HIDDEN_BOTS_KEY);
++  } catch {
++  }
++  notifySessionTabsChanged(true);
++}
++
++function readSessionStringArray(key: string): string[] | null {
++  try {
++    const raw = safeSessionStorage()?.getItem(key);
++    if (raw === null || raw === undefined) return null;
++    const parsed = JSON.parse(raw);
++    if (!Array.isArray(parsed)) return null;
++    return parsed.filter((item): item is string => typeof item === "string" && item.length > 0);
++  } catch {
++    return null;
++  }
++}
++
++function writeJson(storage: Storage | undefined, key: string, value: unknown): void {
++  try {
++    storage?.setItem(key, JSON.stringify(value));
++  } catch {
++  }
++}
++
++function safeSessionStorage(): Storage | undefined {
++  try {
++    return typeof sessionStorage !== "undefined" ? sessionStorage : undefined;
++  } catch {
++    return undefined;
++  }
++}
++
++export function readExpandedTabGroupBots(pane: TabStripPane = "left"): Set<string> | null {
++  const list = readSessionStringArray(pane === "right" ? RIGHT_EXPANDED_BOTS_KEY : EXPANDED_BOTS_KEY);
++  return list ? new Set(list) : null;
++}
++
++export function writeExpandedTabGroupBots(expanded: ReadonlySet<string>, pane: TabStripPane = "left"): void {
++  writeJson(safeSessionStorage(), pane === "right" ? RIGHT_EXPANDED_BOTS_KEY : EXPANDED_BOTS_KEY, [...expanded]);
++}
++
++export function readHiddenTabGroupBots(pane: TabStripPane = "left"): Set<string> {
++  return new Set(readSessionStringArray(pane === "right" ? RIGHT_HIDDEN_BOTS_KEY : HIDDEN_BOTS_KEY) ?? []);
++}
++
++export function writeHiddenTabGroupBots(hidden: ReadonlySet<string>, pane: TabStripPane = "left"): void {
++  writeJson(safeSessionStorage(), pane === "right" ? RIGHT_HIDDEN_BOTS_KEY : HIDDEN_BOTS_KEY, [...hidden]);
++}
++
++export function readVisitedThreadTabs(): Record<string, string[]> {
++  try {
++    const raw = safeSessionStorage()?.getItem(SESSION_VISITED_KEY);
++    if (!raw) return {};
++    const parsed = JSON.parse(raw);
++    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
++    const result: Record<string, string[]> = {};
++    for (const [botId, ids] of Object.entries(parsed as Record<string, unknown>)) {
++      if (Array.isArray(ids)) {
++        const clean = ids.filter((id): id is string => typeof id === "string" && id.length > 0);
++        if (clean.length > 0) result[botId] = clean;
++      }
++    }
++    return result;
++  } catch {
++    return {};
++  }
++}
++
++export function writeVisitedThreadTabs(visited: Record<string, string[]>): void {
++  writeJson(safeSessionStorage(), SESSION_VISITED_KEY, visited);
++  notifySessionTabsChanged(false);
++}
++
++export function addVisitedThreadTab(
++  visited: Record<string, string[]>,
++  botId: string,
++  threadId: string,
++): Record<string, string[]> {
++  if (!botId || !threadId || isNewChatThread(threadId)) return visited;
++  const current = visited[botId] ?? [];
++  if (current.includes(threadId)) return visited;
++  return { ...visited, [botId]: [...current, threadId] };
++}
++
++export function removeVisitedThreadTab(
++  visited: Record<string, string[]>,
++  botId: string,
++  threadId: string,
++): Record<string, string[]> {
++  const current = visited[botId];
++  if (!current || !current.includes(threadId)) return visited;
++  const next = current.filter((id) => id !== threadId);
++  if (next.length === 0) {
++    const copy = { ...visited };
++    delete copy[botId];
++    return copy;
++  }
++  return { ...visited, [botId]: next };
++}
++
++export function removeVisitedOwner(
++  visited: Record<string, string[]>,
++  ownerKey: string,
++): Record<string, string[]> {
++  if (!(ownerKey in visited)) return visited;
++  const copy = { ...visited };
++  delete copy[ownerKey];
++  return copy;
++}
++
++/** Ensures both the source conversation and its newly forked sibling remain open and visible in the session tab strip. */
++export function recordForkedSessionTabs(
++  kind: TabOwnerKind,
++  ownerId: string,
++  sourceThreadId: string,
++  forkedThreadId: string,
++): void {
++  const ownerKey = kind === "group" ? roomTabGroupKey(ownerId) : ownerId;
++  let visited = readVisitedThreadTabs();
++  visited = addVisitedThreadTab(visited, ownerKey, sourceThreadId);
++  visited = addVisitedThreadTab(visited, ownerKey, forkedThreadId);
++  for (const pane of ["left", "right"] as const) {
++    const hidden = readHiddenTabGroupBots(pane);
++    if (hidden.has(ownerKey)) {
++      hidden.delete(ownerKey);
++      writeHiddenTabGroupBots(hidden, pane);
++    }
++    const expanded = readExpandedTabGroupBots(pane);
++    if (expanded && !expanded.has(ownerKey)) {
++      expanded.add(ownerKey);
++      writeExpandedTabGroupBots(expanded, pane);
++    }
++  }
++  writeVisitedThreadTabs(visited);
++}
+diff --git a/src/lib/shown-chat-unread.test.ts b/src/lib/shown-chat-unread.test.ts
+index befe733..a08f7d4 100644
+--- a/src/lib/shown-chat-unread.test.ts
++++ b/src/lib/shown-chat-unread.test.ts
+@@ -36,4 +36,12 @@ describe("shownChatIsUnread", () => {
+     expect(shownChatIsUnread(state({ selectedId: group.id, activeView: "routines" }))).toBe(false);
+     expect(shownChatIsUnread(state({ selectedId: "" }))).toBe(false);
+   });
++
++  it("is false while viewing room home, and true while viewing an unread room thread", () => {
++    const config = { features: { roomFeed: true, threadTabs: true } } as AppState["config"];
++    const readyRoom = { ...group, setupCompletedAt: 1, messages: [] } as Group;
++    expect(shownChatIsUnread(state({ selectedId: readyRoom.id, groups: [readyRoom], config, roomViewByGroup: {} }))).toBe(false);
++    expect(shownChatIsUnread(state({ selectedId: readyRoom.id, groups: [readyRoom], config, roomViewByGroup: { [readyRoom.id]: "home" } }))).toBe(false);
++    expect(shownChatIsUnread(state({ selectedId: readyRoom.id, groups: [readyRoom], config, roomViewByGroup: { [readyRoom.id]: "thread" } }))).toBe(true);
++  });
+ });
+diff --git a/src/lib/shown-chat-unread.ts b/src/lib/shown-chat-unread.ts
+index cb1bf76..888b56c 100644
+--- a/src/lib/shown-chat-unread.ts
++++ b/src/lib/shown-chat-unread.ts
+@@ -1,11 +1,18 @@
++import { roomFeedShows } from "@/lib/room-feed";
++import { roomHomeAvailable } from "@/lib/room-home";
+ import type { AppState } from "@/state/store";
+ 
+-type ShownChatState = Pick<AppState, "activeView" | "selectedId" | "bots" | "groups">;
++type ShownChatState = Pick<AppState, "activeView" | "selectedId" | "bots" | "groups" | "config" | "roomViewByGroup">;
+ 
+ export function shownChatIsUnread(state: ShownChatState): boolean {
+   if (state.activeView !== "chat" || !state.selectedId) return false;
+   const group = state.groups.find((candidate) => candidate.id === state.selectedId);
+-  if (group) return group.tasks?.find((task) => task.threadId === group.threadId)?.unread ?? group.unread;
++  if (group) {
++    const showingHome = (roomFeedShows(state.config, group) || roomHomeAvailable(state.config, group))
++      && (state.roomViewByGroup?.[group.id] ?? "home") === "home";
++    if (showingHome) return false;
++    return group.tasks?.find((task) => task.threadId === group.threadId)?.unread ?? group.unread;
++  }
+   const bot = state.bots.find((candidate) => candidate.id === state.selectedId);
+   if (!bot) return false;
+   const shown = bot.switchingTo ?? bot.threadId;
 diff --git a/src/lib/sidebar-layout.test.ts b/src/lib/sidebar-layout.test.ts
-index 706b98a9ada6cd8dfb40c9dfe07043d2d3dbe8fc..c403b49760c4867a8545099c0ee8b63f128aef19 100644
+index 706b98a..c403b49 100644
 --- a/src/lib/sidebar-layout.test.ts
 +++ b/src/lib/sidebar-layout.test.ts
 @@ -133,9 +133,13 @@ describe("sidebar virtual sections", () => {
@@ -10591,7 +11845,7 @@ index 706b98a9ada6cd8dfb40c9dfe07043d2d3dbe8fc..c403b49760c4867a8545099c0ee8b63f
  
    it("lists a group's pinned Chief with the pinned bots on every client; the main Chief keeps its own top slot", () => {
 diff --git a/src/lib/sidebar-layout.ts b/src/lib/sidebar-layout.ts
-index 95e9ad680db940d8447fdc25d841084a8d9c866e..781311b0a3b43d173835da2c7a8fb5c84b59aea3 100644
+index 95e9ad6..781311b 100644
 --- a/src/lib/sidebar-layout.ts
 +++ b/src/lib/sidebar-layout.ts
 @@ -126,9 +126,9 @@ export function partitionSidebarBots<T extends SidebarBot>(
@@ -10608,7 +11862,7 @@ index 95e9ad680db940d8447fdc25d841084a8d9c866e..781311b0a3b43d173835da2c7a8fb5c8
  }
 diff --git a/src/lib/window-peers.test.ts b/src/lib/window-peers.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..8620bc063cf220b519b9aac6961e1c36d35a4b76
+index 0000000..8620bc0
 --- /dev/null
 +++ b/src/lib/window-peers.test.ts
 @@ -0,0 +1,115 @@
@@ -10729,7 +11983,7 @@ index 0000000000000000000000000000000000000000..8620bc063cf220b519b9aac6961e1c36
 +});
 diff --git a/src/lib/window-peers.ts b/src/lib/window-peers.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..a63569cd7b486cd3606f3db4c4ddd77adeb5da2f
+index 0000000..a63569c
 --- /dev/null
 +++ b/src/lib/window-peers.ts
 @@ -0,0 +1,392 @@
@@ -11126,7 +12380,7 @@ index 0000000000000000000000000000000000000000..a63569cd7b486cd3606f3db4c4ddd77a
 +  snapshot = null;
 +}
 diff --git a/src/state/fork-panel.test.ts b/src/state/fork-panel.test.ts
-index 83ad6591c3539103f03a52c8d2524d6fcd55bb94..73b75a719a1f8ba0759c75e1f35f51276ceec639 100644
+index 83ad659..73b75a7 100644
 --- a/src/state/fork-panel.test.ts
 +++ b/src/state/fork-panel.test.ts
 @@ -70,3 +70,72 @@ it("prefers a live patch over an older fetched copy while loading", () => {
@@ -11203,11 +12457,12 @@ index 83ad6591c3539103f03a52c8d2524d6fcd55bb94..73b75a719a1f8ba0759c75e1f35f5127
 +  expect(edited.forkPanel?.messages.at(-1)).toMatchObject({ id: "optimistic-edit-1", text: "Edited" });
 +});
 diff --git a/src/state/fork-panel.ts b/src/state/fork-panel.ts
-index 2c69fe57e8af2ef68f265b4626831b64877a1eee..d51f32516b72fb1a70734eb8d4d1aa2ce46218a5 100644
+index 2c69fe5..fe9a22d 100644
 --- a/src/state/fork-panel.ts
 +++ b/src/state/fork-panel.ts
-@@ -1,14 +1,19 @@
+@@ -1,14 +1,20 @@
 +import { threadTabsEnabled } from "@/lib/feature-flags";
++import { recordForkedSessionTabs } from "@/lib/session-tab-strip";
 +import { isRoomHomeThread } from "@/lib/room-home";
  import { api } from "./api";
 -import { loadFullThread } from "./message-history";
@@ -11227,7 +12482,7 @@ index 2c69fe57e8af2ef68f265b4626831b64877a1eee..d51f32516b72fb1a70734eb8d4d1aa2c
    loading: boolean;
    loadId: string;
    loadFailed: boolean;
-@@ -18,19 +23,49 @@ export interface ForkPanelState {
+@@ -18,19 +24,49 @@ export interface ForkPanelState {
  export type ForkPanelAction =
    | { type: "forkMessage"; kind: "bot" | "group"; ownerId: string; threadId: string; messageId?: string; branchLeafId?: string; onSuccess?: () => void; onError?: (message: string) => void }
    | { type: "openForkPanel"; kind: "bot" | "group"; ownerId: string; threadId: string; loadId?: string; focusComposer?: boolean }
@@ -11282,7 +12537,7 @@ index 2c69fe57e8af2ef68f265b4626831b64877a1eee..d51f32516b72fb1a70734eb8d4d1aa2c
      case "forkPanelLoaded": {
        const panel = state.forkPanel;
        if (panel?.threadId !== action.threadId || panel.loadId !== action.loadId) return state;
-@@ -39,7 +74,7 @@ export function reduceForkPanel(state: AppState, action: ForkPanelAction): AppSt
+@@ -39,7 +75,7 @@ export function reduceForkPanel(state: AppState, action: ForkPanelAction): AppSt
        const messages = [...action.messages.map((message) => live.get(message.id) ?? message),
          ...panel.messages.filter((message) => !loaded.has(message.id))];
        return { ...state, forkPanel: { ...panel, messages, activeLeafId: panel.activeLeafId ?? action.activeLeafId,
@@ -11291,7 +12546,7 @@ index 2c69fe57e8af2ef68f265b4626831b64877a1eee..d51f32516b72fb1a70734eb8d4d1aa2c
      }
      case "forkPanelLoadFailed":
        return state.forkPanel?.threadId === action.threadId && state.forkPanel.loadId === action.loadId
-@@ -61,8 +96,14 @@ export function reduceForkPanel(state: AppState, action: ForkPanelAction): AppSt
+@@ -61,8 +97,14 @@ export function reduceForkPanel(state: AppState, action: ForkPanelAction): AppSt
      case "forkPanelActive":
        return state.forkPanel?.threadId === action.threadId
          ? { ...state, forkPanel: { ...state.forkPanel, activeLeafId: action.activeLeafId } } : state;
@@ -11307,7 +12562,7 @@ index 2c69fe57e8af2ef68f265b4626831b64877a1eee..d51f32516b72fb1a70734eb8d4d1aa2c
    }
  }
  
-@@ -81,6 +122,17 @@ export function addForkOptimistic(state: AppState, action: ForkSend): AppState {
+@@ -81,6 +123,17 @@ export function addForkOptimistic(state: AppState, action: ForkSend): AppState {
    return { ...state, forkPanel: { ...panel, messages: [...panel.messages, message], activeLeafId: message.id } };
  }
  
@@ -11325,8 +12580,11 @@ index 2c69fe57e8af2ef68f265b4626831b64877a1eee..d51f32516b72fb1a70734eb8d4d1aa2c
  export function removeForkOptimistic(state: AppState, action: Extract<Action, { type: "optimisticMessageRemoved" }>): AppState {
    const panel = state.forkPanel;
    const optimisticId = optimisticMessageId(action.sendId);
-@@ -106,7 +158,11 @@ export function runForkEffect(action: ForkEffect, dispatch: (action: Action) =>
+@@ -104,9 +157,14 @@ export function runForkEffect(action: ForkEffect, dispatch: (action: Action) =>
+       `/api/${owner}/${action.ownerId}/tasks/${action.threadId}/forks`,
+       { method: "POST", body: JSON.stringify(body) },
      ).then((result) => {
++      recordForkedSessionTabs(action.kind, action.ownerId, action.threadId, result.task.threadId);
        if (result.bot) dispatch({ type: "botPatched", bot: result.bot });
        if (result.group) dispatch({ type: "groupPatched", group: result.group });
 -      dispatch({ type: "openForkPanel", kind: action.kind, ownerId: action.ownerId, threadId: result.task.threadId, focusComposer: latest });
@@ -11338,7 +12596,7 @@ index 2c69fe57e8af2ef68f265b4626831b64877a1eee..d51f32516b72fb1a70734eb8d4d1aa2c
        action.onSuccess?.();
      }).catch((error) => {
        if (action.onError) action.onError(error instanceof Error ? error.message : String(error));
-@@ -114,11 +170,12 @@ export function runForkEffect(action: ForkEffect, dispatch: (action: Action) =>
+@@ -114,11 +172,12 @@ export function runForkEffect(action: ForkEffect, dispatch: (action: Action) =>
      });
      return;
    }
@@ -11355,7 +12613,7 @@ index 2c69fe57e8af2ef68f265b4626831b64877a1eee..d51f32516b72fb1a70734eb8d4d1aa2c
      showError(error);
 diff --git a/src/state/store-slices.test.ts b/src/state/store-slices.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..1e3359e504d516aebab8b79f4b8bbb69a61d3cbe
+index 0000000..1e3359e
 --- /dev/null
 +++ b/src/state/store-slices.test.ts
 @@ -0,0 +1,462 @@
@@ -11823,10 +13081,10 @@ index 0000000000000000000000000000000000000000..1e3359e504d516aebab8b79f4b8bbb69
 +});
 diff --git a/src/state/store-slices.ts b/src/state/store-slices.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..7d4da35ffbd80d277e1f00ab92a1659122241224
+index 0000000..d398343
 --- /dev/null
 +++ b/src/state/store-slices.ts
-@@ -0,0 +1,705 @@
+@@ -0,0 +1,707 @@
 +import { useMemo } from "react";
 +import { botUnreadCount } from "@/lib/bot-unread";
 +import { botChannel, groupChannel, type StoreChannel } from "./app-store";
@@ -12251,6 +13509,8 @@ index 0000000000000000000000000000000000000000..7d4da35ffbd80d277e1f00ab92a16591
 +    && a.link === b.link
 +    && a.approvalMode === b.approvalMode
 +    && a.autoApprove === b.autoApprove
++    && a.personAsked === b.personAsked
++    && sameShallowObject(a.origin, b.origin)
 +    && sameShallowObject(a.openedBy, b.openedBy)
 +    && sameShallowObject(a.closedBy, b.closedBy)
 +    && sameShallowObject(a.handoff, b.handoff)

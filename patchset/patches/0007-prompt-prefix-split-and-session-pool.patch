@@ -1,5 +1,5 @@
 diff --git a/server/delta-context.test.ts b/server/delta-context.test.ts
-index 7dc810c..702364a 100644
+index 7dc810c114e5343c49ca3da413c7488fd1859bb6..702364aa5ab99142e5f9a540bfc8b04211d4dddd 100644
 --- a/server/delta-context.test.ts
 +++ b/server/delta-context.test.ts
 @@ -65,15 +65,17 @@ describe("recordHanded", () => {
@@ -25,7 +25,7 @@ index 7dc810c..702364a 100644
  });
  
 diff --git a/server/delta-context.ts b/server/delta-context.ts
-index 67b860c..5377220 100644
+index 67b860c4c691bad3503cddf50046287370a69a18..53772209d4a4ed8186212a47bd4a198b7aa888b8 100644
 --- a/server/delta-context.ts
 +++ b/server/delta-context.ts
 @@ -42,9 +42,11 @@ export interface HandedState {
@@ -182,7 +182,7 @@ index 67b860c..5377220 100644
  
 diff --git a/server/drivers/acp-session-reuse.test.ts b/server/drivers/acp-session-reuse.test.ts
 new file mode 100644
-index 0000000..6a20b51
+index 0000000000000000000000000000000000000000..6a20b5121e06587122b282d6c9ccb34f96fc5a69
 --- /dev/null
 +++ b/server/drivers/acp-session-reuse.test.ts
 @@ -0,0 +1,586 @@
@@ -773,7 +773,7 @@ index 0000000..6a20b51
 +  });
 +});
 diff --git a/server/drivers/acp/acp.test.ts b/server/drivers/acp/acp.test.ts
-index db90a45..aebf1d2 100644
+index db90a4555359a2d69b107cde5faeec49cdbca4bc..f48cf79fd7d246c90ac257c4709cd6aa44ff34a7 100644
 --- a/server/drivers/acp/acp.test.ts
 +++ b/server/drivers/acp/acp.test.ts
 @@ -563,8 +563,7 @@ describe("ACP turns (fake CLI)", () => {
@@ -786,7 +786,7 @@ index db90a45..aebf1d2 100644
    });
  
    // usage() sets the context sizes the fake reports next turn; send() returns the prompt the agent received.
-@@ -1155,6 +1154,215 @@ describe("ACP turns (fake CLI)", () => {
+@@ -1155,6 +1154,258 @@ describe("ACP turns (fake CLI)", () => {
        ? { ...result, usage: { ...usage }, _meta: {} }
        : { ...result, _meta: { ...(result._meta as Record<string, unknown> | undefined), ...usage } });
  
@@ -956,6 +956,49 @@ index db90a45..aebf1d2 100644
 +    expect(JSON.stringify(recorder.events.filter(e => e.type === "content.delta"))).not.toContain("Individual quota reached");
 +  });
 +
++  it("rolls over and suppresses Third-party quota reached banners for Claude on pooled Antigravity accounts", async () => {
++    const thirdPartyWarning = "\n⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 50h19m40s.\n";
++    const steps = join(scratch, "3p-steps.json");
++    const updates = join(scratch, "3p-updates.json");
++    const error = { code: 429, status: "RESOURCE_EXHAUSTED", details: [
++      { "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "QUOTA_EXHAUSTED", metadata: { model: "claude-opus-5-5-medium", quotaResetDelay: "50h19m40s", quotaResetTimeStamp: "2026-12-23T13:33:52Z" } },
++    ] };
++    writeFileSync(steps, JSON.stringify([[14, "go"], [17, "Third-party quota reached. RESOURCE_EXHAUSTED (code 429): Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 50h19m40s.\n" + JSON.stringify({ error })]]));
++    writeFileSync(updates, JSON.stringify([{ update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: thirdPartyWarning } } }]));
++    const { AccountPoolStore } = await import("../../account-pool.ts");
++    const { AccountPoolCooldownLedger } = await import("../../account-pool-cooldown.ts");
++    const { AntigravityPoolController } = await import("../antigravity-pool.ts");
++    const { watchAntigravityPromptOutcome } = await import("../antigravity-turn-outcome.ts");
++    const store = new AccountPoolStore({ dataDir: scratch });
++    const cooldowns = new AccountPoolCooldownLedger();
++    const slots = Array.from({ length: 3 }, () => store.addAccount("antigravity", "antigravityAgent"));
++    const driver = createAcpDriver({
++      ...quotaFixture, modelVariants: true,
++      promptOutcome: (id, session) => watchAntigravityPromptOutcome("Google", join(scratch, id), session),
++    });
++    const controller = new AntigravityPoolController({
++      poolId: "antigravity", driverKind: "antigravityAgent", store, cooldowns,
++      createRawInstance: async account => {
++        const raw = await driver.create({
++          instanceId: account.accountId, displayName: "Test", enabled: true,
++          environment: account.accountId === slots[2]!.accountId
++            ? { FAKE_ACP_MODE: "happy" }
++            : { FAKE_ACP_MODE: "quota-native", FAKE_ACP_AGY_STEPS_FILE: steps, FAKE_ACP_UPDATES_FILE: updates },
++          config: { cli: FAKE_CLI, fullAuto: false },
++        });
++        return { ...raw, snapshot: async () => ({ state: "available" as const, authenticated: true }) };
++      },
++    });
++    instance = controller.createPooledInstance({ instanceId: "antigravity", displayName: "Test", enabled: true, config: {}, environment: {} });
++    recorder = recordEvents(instance.adapter);
++    const ack = await instance.adapter.sendTurn({ threadId: "claude-3p", text: "go", model: "m-one" });
++    const done = await recorder.until(e => e.type === "turn.completed");
++    expect(done).toMatchObject({ ok: true, turnId: ack.turnId });
++    expect(JSON.stringify(recorder.events)).not.toContain("Third-party quota reached");
++    expect(recorder.events.filter(e => e.type === "runtime.error")).toHaveLength(0);
++    for (const slot of slots) expectPrompt(slot.accountId);
++  });
++
 +  it.each(["quiet", "text", "thought", "tool", "plan", "tokens", "single", "cleanup-failed"])("guards pooled Antigravity refusal after %s", async (kind) => {
 +    const { watchAntigravityPromptOutcome } = await import("../antigravity-turn-outcome.ts");
 +    const driver = createAcpDriver({
@@ -1002,7 +1045,7 @@ index db90a45..aebf1d2 100644
    it("fails a refused turn in plain words that keep ACP's stop reason", async () => {
      splicePromptResult((result) => ({ ...result, stopReason: "refusal" }));
      await create();
-@@ -1292,7 +1500,7 @@ describe("ACP turns (fake CLI)", () => {
+@@ -1292,7 +1543,7 @@ describe("ACP turns (fake CLI)", () => {
      });
      expect(await recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
      expect(JSON.parse(readFileSync(`${dump}.mcp.json`, "utf8"))).toEqual([
@@ -1011,7 +1054,7 @@ index db90a45..aebf1d2 100644
        { name: "notes", command: process.execPath, args: ["/tmp/notes-mcp.js"], env: [] },
      ]);
      // The agent reaches this server's loopback URL around any proxy it was given.
-@@ -1319,7 +1527,7 @@ describe("ACP turns (fake CLI)", () => {
+@@ -1319,7 +1570,7 @@ describe("ACP turns (fake CLI)", () => {
        const sent = JSON.parse(readFileSync(`${dump}.mcp.json`, "utf8"));
        expect(sent[1]).toEqual({ name: "notes", command: process.execPath, args: ["/tmp/notes-mcp.js"], env: [] });
        expect(sent[0]).toEqual(form === "url"
@@ -1021,10 +1064,10 @@ index db90a45..aebf1d2 100644
        const { env } = JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string> };
        if (setting !== "0") for (const name of ["NO_PROXY", "no_proxy"]) expect(env[name]!.split(",")).toEqual(expect.arrayContaining(["127.0.0.1", "localhost", "::1"]));
 diff --git a/server/drivers/acp/core.ts b/server/drivers/acp/core.ts
-index 9fc44e0..fd05b49 100644
+index 9fc44e07ba222883a3a41dc380d3d6b8b7a3e74b..27d7c23572c21b9aaafe49fed4588cc8d8af25f1 100644
 --- a/server/drivers/acp/core.ts
 +++ b/server/drivers/acp/core.ts
-@@ -19,7 +19,7 @@ import { decodeInjectId } from "../local-inject.ts";
+@@ -19,13 +19,13 @@ import { decodeInjectId } from "../local-inject.ts";
  import { DeviceAuthController, deviceAuthInstanceSurface, type DeviceSignIn } from "../device-auth.ts";
  import { AcpBrowserAuth, acpBrowserAuthInstanceSurface, type AcpBrowserSignInSpec } from "./browser-auth.ts";
  import { commitPromptSplitReceipt, deletePromptSplitReceipt, type PendingPromptSplitReceipt } from "../prompt-split.ts";
@@ -1033,6 +1076,13 @@ index 9fc44e0..fd05b49 100644
  import { boxAudienceKey, describeSpawnFailure, killCliTree, sharedBoxScope, spawnCli } from "../../procs.ts"; import { execCliProbe } from "../../cli-probe-cache.ts"; import { stopEngineTree, stopEngineTrees } from "../../engine-stop.ts";
  import { applyOneShotEnv, oneShotTurnModel, runAcpOneShot } from "./background-text.ts"; import type { AcpBackgroundWork } from "./background-work.ts";
  import { acpCapabilities } from "./capabilities.ts"; import { readAcpMediaLinks } from "./media-links.ts";
+ import { acpNativeLogMessage } from "./tool-log.ts";
+ import { stripLeakedSystemHarnessMessages } from "../../../shared/system-message-guard.ts";
+-import { formatQuietLimit, lastSeenPhrase, LIMIT_WORDS, promptIdleTimeoutMs, type LogSignal } from "./quiet-status.ts"; import { startAcpQuietWatch } from "./quiet-watch.ts"; import { AppliedConfig } from "./applied-config.ts"; import { modelRefused, roomForReadBeside, startupRefresh } from "./startup-refresh.ts"; import { stderrFailureOf, watchStderrFailure, type StderrFailure } from "./harness-failure.ts"; import { timed, turnStartClock, type TurnStartClock } from "../../perf/turn-starts.ts";
++import { formatQuietLimit, lastSeenPhrase, LIMIT_WORDS, promptIdleTimeoutMs, type LogSignal } from "./quiet-status.ts"; import { startAcpQuietWatch } from "./quiet-watch.ts"; import { AppliedConfig } from "./applied-config.ts"; import { catalogModelUnloaded, modelRefused, roomForReadBeside, startupRefresh } from "./startup-refresh.ts"; import { stderrFailureOf, watchStderrFailure, type StderrFailure } from "./harness-failure.ts"; import { timed, turnStartClock, type TurnStartClock } from "../../perf/turn-starts.ts";
+ import { acpMissingSession, retryTransient } from "./rpc-error.ts"; import { busyOf, inconclusiveMark } from "../../harness/probe-hold.ts"; import { sessionNewRetried } from "./busy-start.ts";
+ import { readSessionReport } from "./session-reports.ts";
+ import { promptTokenUsage } from "./prompt-usage.ts";
 @@ -53,7 +53,7 @@ import type {
    TextGenerationOptions,
    TurnImageInput,
@@ -1213,7 +1263,7 @@ index 9fc44e0..fd05b49 100644
            }
          }
          if (await killCliTree(host.child)) return true;
-@@ -452,24 +487,24 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -452,35 +487,49 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
        };
        // A shared process holding closed sessions gives their memory back only by exiting: once none of its sessions has
        // run a turn for a while, it ends and each thread's next turn loads its session in a new one.
@@ -1244,11 +1294,16 @@ index 9fc44e0..fd05b49 100644
        };
      // Session allows the driver keeps when the agent offered no `allow_always`: exact operations per
      // thread, for the native session's life. A generic title with no input is never remembered.
-@@ -480,7 +515,19 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+       const sessionAllows = new Map<string, Set<string>>();
+       /** Native sessions whose saved history the agent can no longer send (a reported `acpSessionBroken`): never resumed. */
+       const brokenSessions = new Set<string>();
++      const CATALOG_MODEL_RETRY_BACKOFF_MS = [350, 1_000] as const;
++      const catalogModelRetries = new Map<string, number>();
+ 
        /** Each turn's start timings, by turn id, until its turn.completed writes the line (perf/turn-starts.ts). */
        const clocks = new Map<string, TurnStartClock>();
        const finishClock = (turnId: string | undefined, outcome: string) => { const clock = turnId ? clocks.get(turnId) : undefined; if (clock) { clocks.delete(turnId!); clock.finish(outcome, Date.now()); } };
-+      const ANTIGRAVITY_QUOTA_BANNER = /^⚠ Individual quota reached\. Please upgrade your subscription to increase your limits\. Resets in (?:\d+[dhms]){1,4}\.$/u;
++      const ANTIGRAVITY_QUOTA_BANNER = /^⚠\s*(?:Individual|Third-party|Model|Weekly|Five-hour|Session)?\s*quota reached\.\s+Please\s+(?:switch to [^\n.]+?\s+or\s+)?upgrade your subscription to increase your limits\.\s*Resets in (?:\d+(?:\.\d+)?\s*[dhms]\s*){1,4}\.?$/iu;
 +      const pendingQuota = new Map<string, { warning?: string; events: RuntimeEvent[]; accept: () => void }>();
 +      const midTurnQuotaBanner = new Map<string, { delta: string; messageId: string | null }>();
        const emit = (event: RuntimeEvent) => {
@@ -1264,7 +1319,7 @@ index 9fc44e0..fd05b49 100644
          if (event.type === "turn.completed") finishClock(event.turnId, event.stopReason ?? (event.ok ? "end_turn" : "failed"));
          for (const listener of listeners) listener(event);
        };
-@@ -497,26 +544,45 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -497,26 +546,46 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
        const startQuietWatch = (threadId: string, session: AcpSession, current: AcpTurn) => startAcpQuietWatch({ support, session, current, stuckAfterMs: ACP_STUCK_AFTER_MS,
          notice: (message, text) => emit({ ...base(threadId, current.turnId), type: "runtime.notice", message, text }) });
  
@@ -1287,6 +1342,7 @@ index 9fc44e0..fd05b49 100644
          const current = session.current;
          if (!current || current.state.settled) return;
          current.state.settled = true;
++        catalogModelRetries.delete(current.turnId);
          current.acknowledge();
 +        flushMidTurnBanner(threadId, current);
          current.stopQuietWatch?.();
@@ -1315,7 +1371,7 @@ index 9fc44e0..fd05b49 100644
          }
        };
  
-@@ -548,6 +614,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -548,6 +617,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
        };
  
        const openSession = (
@@ -1323,7 +1379,7 @@ index 9fc44e0..fd05b49 100644
          threadId: string,
          launch: { command: string; args?: string[]; ro?: readonly string[] },
          argv: string[],
-@@ -559,6 +626,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -559,6 +629,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
          const commandCwd = permissionLaunchCwd(cwd);
          const host = hostFor(threadId, launch, argv, env, cwd, hostKey);
          const acp = host.link(threadId, cwd);
@@ -1332,7 +1388,7 @@ index 9fc44e0..fd05b49 100644
          const send = (obj: unknown) => acp.send(obj); const nodeVersion = support.minNodeVersion ? readNodeVersion(env) : undefined;
  
          const handleServerRequest = (msg: any, current: AcpTurn) => {
-@@ -574,6 +643,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -574,6 +646,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
              return send({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "method not found" } });
            }
            const params = support.permissionRequest ? support.permissionRequest(msg.params ?? {}) : msg.params ?? {};
@@ -1340,7 +1396,7 @@ index 9fc44e0..fd05b49 100644
            current.flushAssistantText();
            const options: Array<{ optionId?: string; kind?: string; name?: string }> = Array.isArray(params.options) ? params.options : [];
            const optionFor = (want: "allow" | "reject") =>
-@@ -598,7 +668,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -598,7 +671,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
            }
            const kind = String(toolCall.kind ?? "");
            const operationKey = isQuestion || current.controlsHost ? null : acpSessionOperationKey(toolCall);
@@ -1349,7 +1405,7 @@ index 9fc44e0..fd05b49 100644
              const allow = optionFor("allow");
              if (allow) {
                return send({ jsonrpc: "2.0", id: msg.id, result: { outcome: { outcome: "selected", optionId: allow } } });
-@@ -641,9 +711,9 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -641,9 +714,9 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
                    ? optionAlways ?? optionFor("allow")
                    : optionFor(want);
              if (forSession && !optionAlways && optionId && operationKey) {
@@ -1361,7 +1417,7 @@ index 9fc44e0..fd05b49 100644
              }
              if (behavior !== "cancel" && !optionId) {
                if (!isQuestion) missing(want);
-@@ -658,7 +728,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -658,7 +731,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
              });
              // ACP means "cancelled" only while cancelling the prompt turn, so an agent may then wait for
              // session/cancel (Antigravity does): end the turn.
@@ -1370,7 +1426,7 @@ index 9fc44e0..fd05b49 100644
              emit({
                ...base(threadId, current.turnId),
                type: "request.resolved",
-@@ -706,10 +776,20 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -706,10 +779,20 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
              else session.appliedConfig.clear(); // a change between turns is not read: the next turn sends its values again
              return;
            }
@@ -1392,7 +1448,7 @@ index 9fc44e0..fd05b49 100644
            const u = filterUpdate ? filterUpdate(p.update ?? {}) : p.update ?? {};
            if (!u || (u.sessionUpdate === "agent_message_chunk" && typeof u.content?.text === "string" && current.steering?.swallow(u.content.text))) return;
            const finished = u.status === "completed" || u.status === "failed";
-@@ -725,6 +805,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -725,6 +808,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
                const content = u.content;
                const delta = content?.text;
                if (content?.type === "image" && typeof content.data === "string" && content.data) {
@@ -1400,7 +1456,7 @@ index 9fc44e0..fd05b49 100644
                  current.flushAssistantText();
                  trackAssistantImage(current.state);
                  emit({
-@@ -736,6 +817,13 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -736,6 +820,13 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
                  });
                } else if (typeof delta === "string" && delta) {
                  const messageId = typeof u.messageId === "string" ? u.messageId : null;
@@ -1414,7 +1470,7 @@ index 9fc44e0..fd05b49 100644
                  if (support.resendsReasoningReply && messageId && messageId === current.state.textMessageId
                      && isHermesReasoningReplay(delta, current.state.text)) break;
                  current.state.textMessageId = messageId;
-@@ -756,6 +844,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -756,6 +847,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
                break;
              }
              case "tool_call": {
@@ -1422,7 +1478,7 @@ index 9fc44e0..fd05b49 100644
                current.flushAssistantText();
                trackRunningTool(current, u, "pending");
                // ACP can send a tool_call already marked completed or failed (e.g. on a denied permission) with no
-@@ -831,7 +920,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -831,7 +923,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
              const current = session.current;
              if (!current || current.state.cancelling) return;
              emit({ ...base(threadId, current.turnId), type: "runtime.error", ...describeSpawnFailure(e, launch.command, cwd) });
@@ -1431,7 +1487,7 @@ index 9fc44e0..fd05b49 100644
            },
            exit: function exit(code, signal, found?: string | null) {
              session.dead = true;
-@@ -842,10 +931,14 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -842,10 +934,14 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
              if (current) {
                if (!current.state.stopped) emit({ ...base(threadId, current.turnId), type: "runtime.error",
                  ...exitBeforeResult(support.displayName, code, signal, session.stderr, support.minNodeVersion, found, session.host.startRefused) });
@@ -1450,7 +1506,7 @@ index 9fc44e0..fd05b49 100644
              }
            },
          };
-@@ -858,18 +951,20 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -858,18 +954,20 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
          const standIn = startup.standsIn(turn), startedAt = Date.now();
          if (startupModelRefresh && !standIn) await startupModelRefresh;
          const modelsWaitedMs = Date.now() - startedAt;
@@ -1477,7 +1533,7 @@ index 9fc44e0..fd05b49 100644
          const controlsHost = turn.integrations?.localComputer?.scope === "local-computer";
          if (controlsHost && turnConfig.fullAuto && turn.approvalMode !== "full") {
            throw new Error("local computer control requires interactive provider approvals");
-@@ -878,7 +973,6 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -878,7 +976,6 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
          const clock = (retryOf !== undefined ? clocks.get(turnId) : undefined) ?? turnStartClock(DRIVER_KIND, startedAt);
          if (clocks.has(turnId)) clock.retried(); else clocks.set(turnId, clock);
          clock.waited("models", modelsWaitedMs);
@@ -1485,7 +1541,7 @@ index 9fc44e0..fd05b49 100644
          const env = childEnv(turnConfig);
          if (
            support.requireAuthenticationBeforeSpawn
-@@ -895,8 +989,77 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -895,8 +992,77 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
          }
          const resolvedModel = support.resolveTurnModel?.(turn.model, env, catalog.models);
          const toolLimitKey = JSON.stringify([instanceId, resolvedModel ?? null]);
@@ -1565,7 +1621,7 @@ index 9fc44e0..fd05b49 100644
          support.applyTurnEnv?.(env, {
            model: resolvedModel, requestedModel: turn.model, fullAuto: turnConfig.fullAuto === true, botId: turn.botId, cwd, toolScope: turn.toolScope,
            threadId, mcpServers,
-@@ -943,37 +1106,48 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -943,37 +1109,48 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
          // The folder and the tool selection ride session/new, so threads differing only there can share a process (in the bot box, only one bot's); never two audiences of a Team Cloud, whose engine homes differ.
          const hostKey = support.shareProcess && inheritedScopeFingerprint === null ? JSON.stringify([...processContract, launchModel ?? null, engineHomes.scope(), sharedBoxScope(cwd)]) : null;
          const launchSession = () => {
@@ -1626,7 +1682,7 @@ index 9fc44e0..fd05b49 100644
          }
        // `session` rebinds when the establishment retry respawns the child: never capture its connection.
          const request = (
-@@ -989,9 +1163,20 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -989,9 +1166,20 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
          const state: AcpTurn["state"] = { settled: false, promptSent: false, text: "", textMessageId: null, producedItem: false, repliedText: false, startupActivity: false, stopped: false, toolsSinceShown: false, thoughtSinceTool: false, usagePeak: null, usageLast: null, usageCompacted: false, failedChunk: null, cancelling: false };
          let acknowledge = () => {};
          let rejectStartup = (_error: TurnNotStartedError) => {};
@@ -1650,7 +1706,7 @@ index 9fc44e0..fd05b49 100644
          }) : null;
          const asks = new Map<string, AcpAskFinish>();
          let reportedModel = turn.model;
-@@ -1047,26 +1232,27 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -1047,26 +1235,27 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
              if (current.interruptTimer) clearTimeout(current.interruptTimer);
              current.interruptTimer = setTimeout(() => {
                state.cancelling = true;
@@ -1684,7 +1740,7 @@ index 9fc44e0..fd05b49 100644
                    throw new Error(`${support.displayName} could not close its previous tool session. Try again.`);
                  }
                }
-@@ -1119,16 +1305,31 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -1119,16 +1308,31 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
              let init = session.initResult;
              const heldSystem = () => sessionSystem(support, init, instanceId, turn);
  
@@ -1718,7 +1774,7 @@ index 9fc44e0..fd05b49 100644
                let loaded = false;
                if (cursor && !brokenSessions.has(cursor) && (!support.closeBeforeLiveLoad || liveSessionId !== cursor || await request("session/close", { sessionId: cursor }, 30_000).then(() => { session.sessionId = session.sessionKey = null; return true; }, () => false))) {
                  try {
-@@ -1136,13 +1337,22 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -1136,13 +1340,22 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
                      link: session.acp, sessionId: cursor, quietMs: support.loadReplayQuietMs?.(turn), replayed: () => session.sessionConfigResult ?? {},
                      send: (receive) => request(
                        support.resumeMethod === "resume" ? "session/resume" : "session/load",
@@ -1743,7 +1799,7 @@ index 9fc44e0..fd05b49 100644
                          receiveModelVariants(result, true);
                        }
                      },
-@@ -1160,15 +1370,15 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -1160,15 +1373,15 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
                if (loaded) break;
                if (cursor && liveSessionId === cursor) {
                  session.current = null;
@@ -1762,7 +1818,7 @@ index 9fc44e0..fd05b49 100644
                if (cursor) {
                  if (!turn.recoveryText?.trim()) throw new Error(`${support.displayName} session could not be resumed and the turn carries no recovery text to rebuild from`);
                  const recovery = recoveryPromptFor({
-@@ -1179,9 +1389,9 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -1179,9 +1392,9 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
                  promptTurn = { ...turn, text: recovery.text };
                  rebuiltFromReplay = recovery.replayed;
                }
@@ -1774,7 +1830,7 @@ index 9fc44e0..fd05b49 100644
                  receiveModelVariants(result, true);
                }), () => session.child.exitCode === null && !session.closing && !session.dead); // a busy machine: once more, then plain words
                break;
-@@ -1258,7 +1468,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -1258,7 +1471,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
                // session.started is the only place the resume cursor is recorded.
                emitSessionStarted();
                if (error instanceof LiveSwitchRefused && !launchedThisTurn && retryOf === undefined && !state.stopped && !session.closing) {
@@ -1783,7 +1839,7 @@ index 9fc44e0..fd05b49 100644
                  return void sendTurn({ ...turn, startupRecovery: undefined, sessionReset: undefined, resumeCursor: sessionId }, turnId).catch((failure) => {
                    emit({ ...base(threadId, turnId), type: "runtime.error", message: failure instanceof Error ? failure.message : String(failure) });
                    emit({ ...base(threadId, turnId), type: "turn.completed", ok: false, stopReason: "rpc_error", cost: null });
-@@ -1267,7 +1477,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -1267,7 +1480,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
                throw error;
              }
              emitSessionStarted();
@@ -1793,7 +1849,7 @@ index 9fc44e0..fd05b49 100644
              if (split) { state.usagePeak = split.previous?.peakUsed ?? split.previous?.lastUsed ?? null; pendingSplitReceipt = split; }
              const text = support.buildPromptText
                ? support.buildPromptText(promptInput)
-@@ -1286,7 +1497,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -1286,7 +1500,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
              if (state.settled || state.stopped || session.closing) throw new Error("turn stopped");
              if (expectedModeId !== undefined && readSessionModes(session.sessionConfigResult)?.currentModeId !== expectedModeId) throw new Error(`${support.displayName} changed mode before the prompt`);
              state.promptSent = true; clock.promptSent(Date.now());
@@ -1802,7 +1858,7 @@ index 9fc44e0..fd05b49 100644
              const promptIdleMs = promptIdleTimeoutMs();
              const quiet = startQuietWatch(threadId, session, current);
              const result = await request(
-@@ -1305,10 +1516,22 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -1305,10 +1519,22 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
              const steersOut = current.steering?.promptAnswered();
              if (steersOut && !state.stopped) { current.flushAssistantText(); await steersOut; }
              const failure = state.failedChunk?.failure;
@@ -1827,7 +1883,7 @@ index 9fc44e0..fd05b49 100644
              const runOf = (answer: unknown) => support.steer && "run" in support.steer ? support.steer.run?.(answer) : undefined;
              for (const [index, answer] of answers.entries()) {
                const run = runOf(answer);
-@@ -1316,18 +1539,23 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -1316,41 +1542,86 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
                const tokens = promptTokenUsage(answer);
                if (tokens) emit({ ...base(threadId, turnId), type: "thread.token-usage.updated", ...tokens });
              }
@@ -1856,11 +1912,15 @@ index 9fc44e0..fd05b49 100644
              }
            } catch (raw) { const e = signIn.asked(raw) ?? support.reportedFailure?.(raw) ?? raw;
              if (pendingSplitReceipt && state.promptSent && state.usageCompacted) {
-@@ -1336,13 +1564,13 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+               deletePromptSplitReceipt(DRIVER_KIND, pendingSplitReceipt.key);
+             }
              if (!state.settled && !state.cancelling) {
-               const untouched = retryOf === undefined && !state.producedItem && !state.text && !current.runningTools.size && !asks.size && !state.stopped && !session.closing;
+-              const untouched = retryOf === undefined && !state.producedItem && !state.text && !current.runningTools.size && !asks.size && !state.stopped && !session.closing;
++              const noTurnOutput = !state.producedItem && !state.text && !current.runningTools.size && !asks.size && !state.stopped && !session.closing;
++              const untouched = retryOf === undefined && noTurnOutput;
                if (untouched && standIn && !state.promptSent && modelRefused(e)) { // the saved list was stale: read it, then once more
 -                acknowledge(); state.settled = true; session.current = null; current.stopQuietWatch?.(); closeSession(threadId, "stale-models");
++                catalogModelRetries.delete(turnId);
 +                acknowledge(); state.settled = true; session.current = null; current.stopQuietWatch?.(); closeSession(slotKey, "stale-models");
                  let stopped = false; // a Stop while the list is read ends the turn at once, and it is not tried again
 -                const stopWaiting = () => { if (stopped) return; stopped = true; active.delete(threadId); emit({ ...base(threadId, turnId), type: "turn.completed", ok: true, stopReason: "cancelled", cost: null }); };
@@ -1874,16 +1934,54 @@ index 9fc44e0..fd05b49 100644
                    return sendTurn({ ...turn, startupRecovery: undefined }, turnId);
                  }).catch((failure) => {
                    emit({ ...base(threadId, turnId), type: "runtime.error", message: failure instanceof Error ? failure.message : String(failure) });
-@@ -1350,7 +1578,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+                   emit({ ...base(threadId, turnId), type: "turn.completed", ok: false, stopReason: "rpc_error", cost: null });
                  });
                }
++              const catalogRetries = catalogModelRetries.get(turnId) ?? 0;
++              const catalogHasModel = Boolean(support.selectModel && (cliTurn.model || turn.model)
++                && catalog.models.options.some((option) => option.id === cliTurn.model || option.id === turn.model));
++              if (noTurnOutput && !standIn && !state.promptSent && catalogHasModel
++                  && catalogRetries < CATALOG_MODEL_RETRY_BACKOFF_MS.length && catalogModelUnloaded(e)) {
++                catalogModelRetries.set(turnId, catalogRetries + 1);
++                const buffered = pendingQuota.get(turnId);
++                if (buffered && !turn.resumeCursor) buffered.events = buffered.events.filter((ev) => ev.type !== "session.started");
++                acknowledge(); state.settled = true; session.current = null; current.stopQuietWatch?.(); closeSession(slotKey, "stale-models");
++                let stopped = false;
++                let backoffTimer: ReturnType<typeof setTimeout> | undefined;
++                let releaseBackoff: (() => void) | undefined;
++                const stopWaiting = () => {
++                  if (stopped) return;
++                  stopped = true;
++                  catalogModelRetries.delete(turnId);
++                  if (backoffTimer) clearTimeout(backoffTimer);
++                  releaseBackoff?.();
++                  active.delete(slotKey);
++                  emit({ ...base(threadId, turnId), type: "turn.completed", ok: true, stopReason: "cancelled", cost: null });
++                };
++                active.set(slotKey, { threadId, stop: stopWaiting, interrupt: stopWaiting, turnId, asks: new Map() });
++                const backoffMs = CATALOG_MODEL_RETRY_BACKOFF_MS[catalogRetries]!;
++                return void new Promise<void>((resolve) => {
++                  releaseBackoff = resolve;
++                  backoffTimer = setTimeout(resolve, backoffMs);
++                  backoffTimer.unref?.();
++                }).then(() => {
++                  if (stopped) return;
++                  if (active.get(slotKey)?.turnId === turnId) active.delete(slotKey);
++                  return sendTurn({ ...turn, startupRecovery: undefined }, turnId);
++                }).catch((failure) => {
++                  catalogModelRetries.delete(turnId);
++                  emit({ ...base(threadId, turnId), type: "runtime.error", message: failure instanceof Error ? failure.message : String(failure) });
++                  emit({ ...base(threadId, turnId), type: "turn.completed", ok: false, stopReason: "rpc_error", cost: null });
++                });
++              }
++              catalogModelRetries.delete(turnId);
                if (untouched && retryUnderToolLimit(e, { key: toolLimitKey, model: resolvedModel, engine: DRIVER_KIND, retry: () => {
 -                acknowledge(); state.settled = true; session.current = null; active.delete(threadId); current.stopQuietWatch?.();
 +                acknowledge(); state.settled = true; session.current = null; active.delete(slotKey); current.stopQuietWatch?.();
                  return sendTurn({ ...turn, startupRecovery: undefined, sessionReset: undefined, resumeCursor: session.sessionId ?? turn.resumeCursor }, turnId);
                }, failed: (error) => { acknowledge(); emit({ ...base(threadId, turnId), type: "runtime.error", message: error instanceof Error ? error.message : String(error) });
                  emit({ ...base(threadId, turnId), type: "turn.completed", ok: false, stopReason: "rpc_error", cost: null }); } })) return;
-@@ -1359,19 +1587,23 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -1359,19 +1630,23 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
                const needsAuth = code === "invalid_credentials" || code === "inactive_subscription"
                  || code === "insufficient_funds" || message === support.loginNote;
                const accountError = isAccountError(code);
@@ -1912,15 +2010,16 @@ index 9fc44e0..fd05b49 100644
                    return;
                  }
                  acknowledge();
-@@ -1380,6 +1612,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -1380,6 +1655,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
                    stopReason: state.stopped ? "cancelled" : "rpc_error", cost: null });
                  return;
                }
 +              if ((e as any)?.acpUsageLimit === true) midTurnQuotaBanner.delete(turnId);
++              acknowledge();
                // After the person's Stop, a request the stop cut short is not an error.
                if (!state.stopped) emit({
                  ...base(threadId, turnId), type: "runtime.error",
-@@ -1389,15 +1622,15 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -1389,15 +1666,15 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
                });
                // Never replay an accepted prompt (it may have run tools); evict before listeners start the next turn.
                if ((e as any)?.acpSessionBroken === true && session.sessionId) brokenSessions.add(session.sessionId);
@@ -1931,9 +2030,10 @@ index 9fc44e0..fd05b49 100644
 +                closeSession(slotKey, (e as any)?.acpPromptStall === true ? "prompt-stall" : "rpc-failure");
                } else if (approvalUnconfirmed && session.child.exitCode === null && !session.closing) {
 -                closeSession(threadId, "approval-unconfirmed");
-+                closeSession(slotKey, "approval-unconfirmed");
-               } else if (staleProcess && !state.promptSent && session.child.exitCode === null && !session.closing) {
+-              } else if (staleProcess && !state.promptSent && session.child.exitCode === null && !session.closing) {
 -                closeSession(threadId, "stale-models");
++                closeSession(slotKey, "approval-unconfirmed");
++              } else if ((staleProcess || modelRefused(e)) && !state.promptSent && session.child.exitCode === null && !session.closing) {
 +                closeSession(slotKey, "stale-models");
                }
 -              settle(threadId, session, state.stopped, state.stopped ? "cancelled" : needsAuth ? "auth_required" : (e as any)?.acpUsageLimit === true ? "quota" : "rpc_error");
@@ -1941,7 +2041,7 @@ index 9fc44e0..fd05b49 100644
              }
            }
          })();
-@@ -1499,22 +1732,36 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -1499,22 +1776,36 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
            provider: DRIVER_KIND,
            capabilities: acpCapabilities(support),
            sendTurn,
@@ -1990,7 +2090,7 @@ index 9fc44e0..fd05b49 100644
              }
            },
            onEvent: (listener) => {
-@@ -1525,15 +1772,15 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+@@ -1525,15 +1816,15 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
          dispose: async () => {
            disposing = true;
            await deviceSignIn?.dispose(); await browserSignIn?.dispose();
@@ -2012,7 +2112,7 @@ index 9fc44e0..fd05b49 100644
        };
      },
 diff --git a/server/drivers/acp/quiet-status.test.ts b/server/drivers/acp/quiet-status.test.ts
-index c806a98..c18ad92 100644
+index c806a98ef8aad09b72fe5c4d29febf2b4523d413..c18ad92d48cff676b1b4b7d831754f042b1cab4e 100644
 --- a/server/drivers/acp/quiet-status.test.ts
 +++ b/server/drivers/acp/quiet-status.test.ts
 @@ -1,15 +1,16 @@
@@ -2172,7 +2272,7 @@ index c806a98..c18ad92 100644
 +  });
 +});
 diff --git a/server/drivers/acp/quiet-status.ts b/server/drivers/acp/quiet-status.ts
-index 9437d4a..907e538 100644
+index 9437d4a9775ab2dd00633c74b98b4020886ada3a..907e538e13a86c2552361cf18859535ca604c81a 100644
 --- a/server/drivers/acp/quiet-status.ts
 +++ b/server/drivers/acp/quiet-status.ts
 @@ -28,6 +28,10 @@ export const formatQuietLimit = (ms: number): string =>
@@ -2292,7 +2392,7 @@ index 9437d4a..907e538 100644
        return `${name} is waiting on its model: no reply for ${quiet}, but its request is still open. Its model provider may be slow or busy${ownStop}.`;
      }
 diff --git a/server/drivers/acp/quiet-watch.ts b/server/drivers/acp/quiet-watch.ts
-index 01b57ac..7540702 100644
+index 01b57acb48b23a786ef7e9c388b5181431f648ae..7540702114a65cf14775013f575dee0a12ba76fd 100644
 --- a/server/drivers/acp/quiet-watch.ts
 +++ b/server/drivers/acp/quiet-watch.ts
 @@ -1,7 +1,7 @@
@@ -2443,7 +2543,7 @@ index 01b57ac..7540702 100644
    const timer = setInterval(() => { void tick(); }, tickMs);
    timer.unref?.();
 diff --git a/server/drivers/acp/session-system.ts b/server/drivers/acp/session-system.ts
-index b171d24..ee8ce17 100644
+index b171d2418d00e338f2a30ee5df9930f3ffced2a9..ee8ce1787d1bef7e7dba46dc1b7d8c5e64e7b045 100644
 --- a/server/drivers/acp/session-system.ts
 +++ b/server/drivers/acp/session-system.ts
 @@ -1,6 +1,14 @@
@@ -2541,8 +2641,155 @@ index b171d24..ee8ce17 100644
 +  const composed = splitSessionPrompt(halves.stable, halves.volatile, previous, promptTurn.system, promptTurn.text, false, reAnchorAfterTurns);
    return { input: { ...promptTurn, system: "", text: composed.text }, note: "", split: { key: receiptKey, receipt: composed.receipt, previous } };
  }
+diff --git a/server/drivers/acp/startup-refresh.test.ts b/server/drivers/acp/startup-refresh.test.ts
+index cce6aee7ec8f6b2787761152075b5eb416dc4855..6259d0a563012ab46dd2ff4d97057fecef802cf7 100644
+--- a/server/drivers/acp/startup-refresh.test.ts
++++ b/server/drivers/acp/startup-refresh.test.ts
+@@ -1,7 +1,16 @@
++import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { dirname, join } from "node:path";
++import { fileURLToPath } from "node:url";
+ import { describe, expect, it } from "vitest";
+ 
++import { ensureDirs } from "../../config.ts";
+ import type { ModelCatalog, SendTurnInput } from "../../contracts.ts";
+-import { modelRefused, startupRefresh } from "./startup-refresh.ts";
++import { recordEvents } from "../../testing/events.ts";
++import { createAcpDriver } from "./core.ts";
++import { catalogModelUnloaded, modelRefused, startupRefresh } from "./startup-refresh.ts";
++
++const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "testing", "fake-acp-cli.ts");
+ 
+ const catalog: ModelCatalog = { default: "gemini-3.8-flash", options: [{ id: "gemini-3.8-flash", label: "Flash" }] };
+ const turn = (model?: string) => ({ threadId: "t", text: "hello", ...(model ? { model } : {}) }) as SendTurnInput;
+@@ -39,8 +48,98 @@ describe("whether a saved model list stands in for the startup read", () => {
+ 
+   it("reads a refusal of the model a turn asked for", () => {
+     expect(modelRefused({ code: -32602, message: "Invalid params: model not found: gemini-old" })).toBe(true);
++    expect(modelRefused({ code: -32603, message: "Unknown model ID: gemini-4-carbon (session/set_config_option)" })).toBe(true);
++    expect(catalogModelUnloaded({ code: -32603, message: "Unknown model ID: gemini-4-carbon (session/set_config_option)" })).toBe(true);
+     expect(modelRefused(new Error("Google Gemini (Antigravity) did not switch to gemini-old (still gemini-3.8-flash)"))).toBe(true);
++    expect(catalogModelUnloaded(new Error("Google Gemini (Antigravity) did not switch to gemini-old (still gemini-3.8-flash)"))).toBe(false);
+     expect(modelRefused({ code: -32602, message: "Invalid params: sessionId" })).toBe(false);
+     expect(modelRefused(new Error("session/new timed out"))).toBe(false);
+   });
++
++  it("evicts a subprocess whose catalog fetch dropped a verified model and succeeds on respawn without surfacing an error", async () => {
++    ensureDirs();
++    const dir = mkdtempSync(join(tmpdir(), "acp-catalog-respawn-"));
++    const modelsFile = join(dir, "models.txt");
++    let spawns = 0;
++    let alwaysBroken = false;
++    const driver = createAcpDriver({
++      driverKind: "catalogRespawnTest",
++      displayName: "Catalog Respawn Test",
++      models: {
++        default: "gemini-4-neon",
++        options: [
++          { id: "gemini-4-neon", label: "Gemini Neon" },
++          { id: "gemini-4-carbon", label: "Gemini Carbon" },
++        ],
++      },
++      defaultCli: "fake-catalog-respawn",
++      nativeSource: "test.acp",
++      loginNote: "never reached",
++      selectModel: { configId: "model" },
++      spawnArgs: () => [],
++      resolveCommand: async () => {
++        spawns += 1;
++        // First subprocess starts with an incomplete model list (simulating a transient catalog fetch EOF),
++        // then the respawned subprocess loads the full catalog unless testing persistent exhaustion.
++        writeFileSync(modelsFile, alwaysBroken || spawns === 1 ? "gemini-4-neon" : "gemini-4-neon,gemini-4-carbon");
++        return { command: FAKE_CLI };
++      },
++      pickAuthMethod: () => null,
++      authFailure: "continue",
++      isAuthenticated: () => true,
++    });
++    const instance = await driver.create({
++      instanceId: "catalog-respawn",
++      displayName: "Catalog Respawn Test",
++      enabled: true,
++      environment: {
++        AGY_ACP_DEFAULT_MODEL: "",
++        FAKE_ACP_MODELS_FILE: modelsFile,
++      },
++      config: { cli: FAKE_CLI, fullAuto: false },
++    });
++    const recorder = recordEvents(instance.adapter);
++    try {
++      const { turnId } = await instance.adapter.sendTurn({
++        threadId: "thread-transient-empty-catalog",
++        text: "hello",
++        model: "gemini-4-carbon",
++        cwd: dir,
++      });
++      const done = await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId, 10_000);
++      expect(done).toMatchObject({ ok: true });
++      expect(recorder.events.filter((event) => event.type === "turn.started" && event.turnId === turnId)).toHaveLength(1);
++      expect(recorder.events.filter((event) => event.type === "runtime.error" && event.turnId === turnId)).toHaveLength(0);
++      expect(spawns).toBe(2);
++
++      // A model outside the verified catalog never triggers respawn retries.
++      const beforeBad = spawns;
++      const bad = await instance.adapter.sendTurn({
++        threadId: "thread-unoffered-model",
++        text: "hello",
++        model: "gemini-never-offered",
++        cwd: dir,
++      });
++      const badDone = await recorder.until((event) => event.type === "turn.completed" && event.turnId === bad.turnId, 10_000);
++      expect(badDone).toMatchObject({ ok: false });
++      expect(spawns - beforeBad).toBe(1);
++
++      // A verified catalog model that remains unavailable stops cleanly after 2 respawn retries (3 total spawns).
++      alwaysBroken = true;
++      const beforeExhausted = spawns;
++      const exhausted = await instance.adapter.sendTurn({
++        threadId: "thread-persistent-catalog-drop",
++        text: "hello",
++        model: "gemini-4-carbon",
++        cwd: dir,
++      });
++      const exhaustedDone = await recorder.until((event) => event.type === "turn.completed" && event.turnId === exhausted.turnId, 10_000);
++      expect(exhaustedDone).toMatchObject({ ok: false });
++      expect(spawns - beforeExhausted).toBe(3);
++      expect(recorder.events.filter((event) => event.type === "turn.started" && event.turnId === exhausted.turnId)).toHaveLength(1);
++    } finally {
++      await instance.dispose();
++      rmSync(dir, { recursive: true, force: true });
++    }
++  }, 20_000);
+ });
+diff --git a/server/drivers/acp/startup-refresh.ts b/server/drivers/acp/startup-refresh.ts
+index da73dd163e57d3f0660f5282209a996322cc906b..bee510ee7e102a231be491dd1138f2fbd14114b1 100644
+--- a/server/drivers/acp/startup-refresh.ts
++++ b/server/drivers/acp/startup-refresh.ts
+@@ -52,11 +52,20 @@ export function startupRefresh(input: {
+   };
+ }
+ 
++/** An agent's refusal naming the requested model as unknown or unadvertised (for example when its live catalog fetch
++ * dropped with an EOF before `session/set_config_option`), distinct from an accepted switch that kept the old model. */
++export function catalogModelUnloaded(error: unknown): boolean {
++  const value = error as { code?: unknown; message?: unknown } | null;
++  const message = typeof value?.message === "string" ? value.message : "";
++  return /\b(?:model not found|unknown model(?:\s+id)?|does not advertise model)\b/iu.test(message);
++}
++
+ /** An agent's refusal of the model a turn asked for: the setter's invalid-params answer, or the driver's own check that
+  * the session did not switch or does not list it. */
+ export function modelRefused(error: unknown): boolean {
+   const value = error as { code?: unknown; message?: unknown } | null;
+   const message = typeof value?.message === "string" ? value.message : "";
+-  return /\bdid not switch to\b|\bdoes not advertise model\b|\bmodel not found\b|\bchanged model before the prompt\b/iu.test(message)
++  return catalogModelUnloaded(error)
++    || /\bdid not switch to\b|\bchanged model before the prompt\b/iu.test(message)
+     || (value?.code === -32602 && /\bmodel\b/iu.test(message));
+ }
 diff --git a/server/drivers/acp/turn-state.ts b/server/drivers/acp/turn-state.ts
-index 1670755..28f169c 100644
+index 1670755a0334b24d8840c1895b89339870536447..28f169c43fcf2072f2528e90165c21ac63faf7a2 100644
 --- a/server/drivers/acp/turn-state.ts
 +++ b/server/drivers/acp/turn-state.ts
 @@ -82,6 +82,8 @@ export interface AcpSession {
@@ -2555,7 +2802,7 @@ index 1670755..28f169c 100644
  
  /** A `tool_call` without a status is pending (ACP's default); a `tool_call_update` without one leaves the call as it was. */
 diff --git a/server/drivers/agents-call.ts b/server/drivers/agents-call.ts
-index dbf409f..8795b95 100644
+index dbf409f8318c6d00d6d0fa3694ec206e35bced27..00ac7cad31553f2446f0cf51fa55843ccc28d959 100644
 --- a/server/drivers/agents-call.ts
 +++ b/server/drivers/agents-call.ts
 @@ -16,6 +16,7 @@ import type { HarnessClient, Json } from "./agents-client.ts";
@@ -2665,6 +2912,15 @@ index dbf409f..8795b95 100644
      const threadId = String(args.thread_id ?? "").trim();
      if (!threadId) return { text: "close_thread needs the thread_id from list_threads or start_thread.", isError: true };
      const r = await api(`/api/internal/threads/${encodeURIComponent(threadId)}/close`, { method: "POST", body: JSON.stringify({ fromBotId: BOT_ID, fromThreadId: THREAD_ID }) });
+@@ -487,7 +544,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
+       text: `${opened}${timing}${approval} Its result will be delivered to this conversation automatically (assignment id: ${assignmentId || "unknown"}). Acknowledge it, mention it to the person as #${threadTitle}, and finish your turn; do not check or wait for it in this turn.`,
+     };
+   }
+-  if (name === "burst") return callBurstTool(args, api);
++  if (name === "swarm") return callBurstTool(args, api);
+   if (name === "list_models") {
+     const search = typeof args.search === "string" ? args.search.trim() : "";
+     const r = await api(`/api/internal/models${search ? `?search=${encodeURIComponent(search)}` : ""}`);
 @@ -799,56 +856,66 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
          name: entryName,
          detail,
@@ -2773,7 +3029,7 @@ index dbf409f..8795b95 100644
      if (args.scope === "threads" && typeof args.thread_id === "string") return { text: threadReadText(await api(`/api/internal/session-search?${new URLSearchParams({ fromBotId: BOT_ID, fromThreadId: THREAD_ID, scope: "threads", threadId: args.thread_id.trim(), ...(typeof args.message_id === "string" && args.message_id.trim() ? { before: args.message_id.trim() } : {}), ...(typeof args.limit === "number" && Number.isFinite(args.limit) ? { limit: String(Math.trunc(args.limit)) } : {}) }).toString()}`)) };
 diff --git a/server/drivers/agents-catalog-goldens/antigravity-cli.tools-list.json b/server/drivers/agents-catalog-goldens/antigravity-cli.tools-list.json
 new file mode 100644
-index 0000000..f348fa3
+index 0000000000000000000000000000000000000000..828df6c90c1048a5b679a4ef23da118c22560f8a
 --- /dev/null
 +++ b/server/drivers/agents-catalog-goldens/antigravity-cli.tools-list.json
 @@ -0,0 +1,2762 @@
@@ -3114,7 +3370,7 @@ index 0000000..f348fa3
 +      }
 +    },
 +    {
-+      "name": "burst",
++      "name": "swarm",
 +      "inputSchema": {
 +        "type": "object",
 +        "additionalProperties": false,
@@ -5540,7 +5796,7 @@ index 0000000..f348fa3
 +  ]
 +}
 diff --git a/server/drivers/agents-catalog-goldens/bridged.profiles.json b/server/drivers/agents-catalog-goldens/bridged.profiles.json
-index 8293ed6..ecd4aca 100644
+index 8293ed6215d1fcfc2d1ebec62a1e99450635ee7c..b60b2987596607bb500b54ffa8c5eeb51e23320a 100644
 --- a/server/drivers/agents-catalog-goldens/bridged.profiles.json
 +++ b/server/drivers/agents-catalog-goldens/bridged.profiles.json
 @@ -1,7 +1,7 @@
@@ -5548,8 +5804,8 @@ index 8293ed6..ecd4aca 100644
    "default": {
 -    "bytes": 18101,
 -    "sha256": "4fac091dcd0b272bd485e5aeb3fb8479d3c0acfc1e414d6427b902d1a06208fa",
-+    "bytes": 18254,
-+    "sha256": "4bab6b5ff90556f6a04aed3c43a1af617d4ba3f6ec276d99b866c68b507cc63f",
++    "bytes": 18281,
++    "sha256": "5801c4d742ea5a248d8fea3d9841a9887e75d329453a280fa245c7a74da1dad9",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5559,8 +5815,8 @@ index 8293ed6..ecd4aca 100644
    "voice": {
 -    "bytes": 18882,
 -    "sha256": "f3e3e422c74829b516e21b5278db0443508a1e00e6df2901c030fc422805b98a",
-+    "bytes": 19035,
-+    "sha256": "7fd188501b163dbd175c5659813a0788b8879351aec29fb214dee07abc1e2587",
++    "bytes": 19062,
++    "sha256": "721062b0b9623afdb43704760581601efd2e0f526437449ca6d4a99810b68bd5",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5570,8 +5826,8 @@ index 8293ed6..ecd4aca 100644
    "shared": {
 -    "bytes": 18141,
 -    "sha256": "4f84e9f587861c245b471bc9f72d8b9c019d32878bb1656a1071744a781f35c3",
-+    "bytes": 18294,
-+    "sha256": "0fec0bf180167c0186254c91297a9a4e448fcee391620e1c64d2be9854ed8784",
++    "bytes": 18321,
++    "sha256": "b5c7230c680e481522d3d626f8daf4619265f510668a3a41966606b2370b669e",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5581,8 +5837,8 @@ index 8293ed6..ecd4aca 100644
    "shared+voice": {
 -    "bytes": 18922,
 -    "sha256": "13801b3ba4dadd63fdb084ca3d3abcb00a41526162c83c461afa616025ad4bbc",
-+    "bytes": 19075,
-+    "sha256": "72e5c15ef29f1bf4339fd1b0ef9fcf930901a27043afc1ae4d785c1167c0671f",
++    "bytes": 19102,
++    "sha256": "88c2a110f7e6e5b8eb6a341f4790501830cb78d016397d364b7175ec8349b33c",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5592,8 +5848,8 @@ index 8293ed6..ecd4aca 100644
    "skills": {
 -    "bytes": 18128,
 -    "sha256": "fcb45a34022a83dd82e59fcddc42ab5c02f3a3e7a3cc074249092cdc5f1b641e",
-+    "bytes": 18281,
-+    "sha256": "3778854150f7c62ff2c7b9a78ca3b64fc15074cba89d4578ada4bd157cd25f2a",
++    "bytes": 18308,
++    "sha256": "4b61ffc4cf192abccf17456bc42f7a41a694c507a5f20411121f16bcc2b88614",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5603,8 +5859,8 @@ index 8293ed6..ecd4aca 100644
    "skills+voice": {
 -    "bytes": 18909,
 -    "sha256": "4814d6ee5493cbd78cbd772ca1acb7bdd3156aae5412055cf0e0a64b66ace0d2",
-+    "bytes": 19062,
-+    "sha256": "b0e183878e4b866efc17d54903ebcbf21225fb19afc6f1287b98b7e869472eba",
++    "bytes": 19089,
++    "sha256": "967ffd68110fcd97de09d4a9f88c6c2888969d168a0c655e36be3a80a4d7f647",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5614,8 +5870,8 @@ index 8293ed6..ecd4aca 100644
    "skills+shared": {
 -    "bytes": 18168,
 -    "sha256": "8667307bad98f3fd329764303f5a1d3999d2089237c9d1be32d0c27e50c21d36",
-+    "bytes": 18321,
-+    "sha256": "0a19f77c374259051b2fcf2d9a2d01b01686ff6bb479082ea17f02ec6edf04df",
++    "bytes": 18348,
++    "sha256": "a8557e2cc4aeb5e3b8e96c418a2254b141d0c35cf8089df8f74f3968158d5265",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5625,8 +5881,8 @@ index 8293ed6..ecd4aca 100644
    "skills+shared+voice": {
 -    "bytes": 18949,
 -    "sha256": "cb2fb79bf1a40b3477f5ee5a7a9fd71c4df8e5e86477c6f9980859a5b9f91367",
-+    "bytes": 19102,
-+    "sha256": "15d322aa6c9290bf53960b6083da5e4056518ba4f74fd4f3a736a24d61ce1cd3",
++    "bytes": 19129,
++    "sha256": "80e0cd668bd86414ff5497cafe799399f198239ba682d92d57299ed594fcd490",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5636,8 +5892,8 @@ index 8293ed6..ecd4aca 100644
    "non-chief": {
 -    "bytes": 17984,
 -    "sha256": "559d805114b408f95a4ad47d7b8f046d8dd3dd782934e4a62f8d7c4c3f6dcb5f",
-+    "bytes": 18137,
-+    "sha256": "852b84f2c22a41964bb864676703f611a0f9d103ac64d0a9f1bc122de61dd3e3",
++    "bytes": 18164,
++    "sha256": "8fd65993374c54f1e331f90e1f9b0a848fa6fbb66ed6bba558bc8c21da4dab35",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5647,8 +5903,8 @@ index 8293ed6..ecd4aca 100644
    "voice+non-chief": {
 -    "bytes": 18765,
 -    "sha256": "70a5ad428af06aee25998b6945d9d51663e7f0a70bdb4a88da5e4b06194a71b7",
-+    "bytes": 18918,
-+    "sha256": "98b61d5639ca0adec0d126eed3b79f1c7fa97ebccb5284670e387a802bc354df",
++    "bytes": 18945,
++    "sha256": "dcacc42bc0ab98077ed2300745ea3ee1c4b0f17c1da38ce84d068720cac553b0",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5658,8 +5914,8 @@ index 8293ed6..ecd4aca 100644
    "shared+non-chief": {
 -    "bytes": 18024,
 -    "sha256": "6ae606c50d6e23cacb066fe558ed1ce8d8e04e0970af8b06e036d50b47afb890",
-+    "bytes": 18177,
-+    "sha256": "91320aad9d9d6bc17e7d48ffae8dc09a4ba06dd1822fe5ed0f3fec9271c69134",
++    "bytes": 18204,
++    "sha256": "12695b0fae8bb328e7a4b718436e0f4ac4ea65face79e719af28878915eb583a",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5669,8 +5925,8 @@ index 8293ed6..ecd4aca 100644
    "shared+voice+non-chief": {
 -    "bytes": 18805,
 -    "sha256": "72902dabb0c59ae79423cd28216e89adbf2d4403341babc7dcdc36f6791a4a43",
-+    "bytes": 18958,
-+    "sha256": "40134e0b744d2aee850f162172e063486882812c0b839e602e7bc3b051645d67",
++    "bytes": 18985,
++    "sha256": "a01e1297bb4303d06b93377c776797269e0f7b1839d9e2c013b967b75b3df44b",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5680,8 +5936,8 @@ index 8293ed6..ecd4aca 100644
    "skills+non-chief": {
 -    "bytes": 18011,
 -    "sha256": "4c45896a68e4c856bf659be5227493bd82f4602bbb8aa4b49eba8a61b95c6aa1",
-+    "bytes": 18164,
-+    "sha256": "b7954abc982972eec7dc4840e58662d87428bff2e1111552116f02c3a71aeecc",
++    "bytes": 18191,
++    "sha256": "1a18cf3a7e6a9cc7050861fdc216332a5fdc435cfb15abe2a2c9b80aa082081d",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5691,8 +5947,8 @@ index 8293ed6..ecd4aca 100644
    "skills+voice+non-chief": {
 -    "bytes": 18792,
 -    "sha256": "441bee9932f0c5b745c2edcb2466732dafc2f94af5881bd9582970ceb906fd6a",
-+    "bytes": 18945,
-+    "sha256": "53e4ad16aa7c52ee96e51477860956e904ca723aa6ba54ee8a4bc41bfdb67769",
++    "bytes": 18972,
++    "sha256": "008519554ee3e18d7c9ddb54777aff2b0efd360a80fd0734c9e7deb8e90c49cf",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5702,8 +5958,8 @@ index 8293ed6..ecd4aca 100644
    "skills+shared+non-chief": {
 -    "bytes": 18051,
 -    "sha256": "eb739fe9e39cbcc57e575c8e77d94b4c47bd5000e0e5f458ef7c4902dbc6ac0b",
-+    "bytes": 18204,
-+    "sha256": "2c63cc38b8654ae5fad7bdc195c9f66a8ed8f3e3bca066a786de8d7919bc2fe4",
++    "bytes": 18231,
++    "sha256": "923e4f634b17e7f3c06cfd97ab6b0c5663a40e5f899647cb1871992b4792c02a",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5713,8 +5969,8 @@ index 8293ed6..ecd4aca 100644
    "skills+shared+voice+non-chief": {
 -    "bytes": 18832,
 -    "sha256": "c8901768fb36729c9ea53031e69587792ac9220f70f835fa8b8ab7967cb41e6f",
-+    "bytes": 18985,
-+    "sha256": "48146279e0f78eb4311b64a872fc48dede1fcc38c6e4f34d65c30519801e1d12",
++    "bytes": 19012,
++    "sha256": "b073f5545e28af47e16af26bf1805b143d0e69907d0cfeefd8bdbb34c7e83a49",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5724,8 +5980,8 @@ index 8293ed6..ecd4aca 100644
    "skills+shared+voice+cloud-home": {
 -    "bytes": 18965,
 -    "sha256": "3a1b365b5c5ae0bc32e53bc16d34bac2686d52f847398611d81cae6a6ecebcee",
-+    "bytes": 19118,
-+    "sha256": "9f1596df868e417516aa2ea4197973f50b1f34b80e8fde1e82c1d1509bd41bcf",
++    "bytes": 19145,
++    "sha256": "edddf6e21e923597b0b2bc4cfb3118034bc9f0972c7f918e3df39acd288f56cb",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5735,8 +5991,8 @@ index 8293ed6..ecd4aca 100644
    "skills+shared+voice+non-chief+cloud-home": {
 -    "bytes": 18848,
 -    "sha256": "6e7d143f9f485f43bc237026d77af88239187cf84d6c18ba743fc82df5c5f0a6",
-+    "bytes": 19001,
-+    "sha256": "7350162efe6c9ebcd90b83731c05818782c3b879fda98bf0a0e5cadb88c97b5c",
++    "bytes": 19028,
++    "sha256": "0853e6a887fb0d827e41d4a4d7ab93169188b05a7dd2152a95a432f592db71be",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5746,8 +6002,8 @@ index 8293ed6..ecd4aca 100644
    "skills+shared+voice+x": {
 -    "bytes": 19010,
 -    "sha256": "bae9a1e91a8e6600aab35389fa4af76954537c82ce76d2d781eb60057897fe2e",
-+    "bytes": 19163,
-+    "sha256": "4a10fd9efe2d7c6ffb0f4f50690dfbef3bdb89e0c73640f2243cb614dab61666",
++    "bytes": 19190,
++    "sha256": "a73d662b0e251a82f82d7423a3bc0467173de9f7eedb5e5fc75da70fc2eb4320",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5757,8 +6013,8 @@ index 8293ed6..ecd4aca 100644
    "skills+shared+voice+x+team": {
 -    "bytes": 19010,
 -    "sha256": "bae9a1e91a8e6600aab35389fa4af76954537c82ce76d2d781eb60057897fe2e",
-+    "bytes": 19163,
-+    "sha256": "4a10fd9efe2d7c6ffb0f4f50690dfbef3bdb89e0c73640f2243cb614dab61666",
++    "bytes": 19190,
++    "sha256": "a73d662b0e251a82f82d7423a3bc0467173de9f7eedb5e5fc75da70fc2eb4320",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5768,8 +6024,8 @@ index 8293ed6..ecd4aca 100644
    "skills+shared+voice+x+team+images": {
 -    "bytes": 19038,
 -    "sha256": "fdd88d3a0912fad7bc3fa45e040ac1832288e9e985bb57fbf9f076674d4acbcb",
-+    "bytes": 19191,
-+    "sha256": "b5faa1240dedb01ba7538f43127ba28fcdcbe0e3410f739b5451dca75881586a",
++    "bytes": 19218,
++    "sha256": "c4a3b1dc03c56522212b959da94a95f0ffd4d73cd83579ff5a47bbfae9278d52",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5779,8 +6035,8 @@ index 8293ed6..ecd4aca 100644
    "default+legacy-switches": {
 -    "bytes": 18101,
 -    "sha256": "4fac091dcd0b272bd485e5aeb3fb8479d3c0acfc1e414d6427b902d1a06208fa",
-+    "bytes": 18254,
-+    "sha256": "4bab6b5ff90556f6a04aed3c43a1af617d4ba3f6ec276d99b866c68b507cc63f",
++    "bytes": 18281,
++    "sha256": "5801c4d742ea5a248d8fea3d9841a9887e75d329453a280fa245c7a74da1dad9",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5790,8 +6046,8 @@ index 8293ed6..ecd4aca 100644
    "default+mausbot": {
 -    "bytes": 18153,
 -    "sha256": "da14e71c913492d74a764f38db64554af74d7eab62cc814be86b71d01f80733c",
-+    "bytes": 18306,
-+    "sha256": "3c5e4b6d74564b5637646e5796b3a81845048d73bcfd49eb13dad2cf7dde45cd",
++    "bytes": 18333,
++    "sha256": "2a0f995e12c6fa3b30482d0a57c20542b3ceb879410a644b385f0393f85852f2",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5801,8 +6057,8 @@ index 8293ed6..ecd4aca 100644
    "skills+shared+voice+mausbot": {
 -    "bytes": 19001,
 -    "sha256": "627c6c4f0be1f86b61487b620ead43bed156f9a1b7e873ee803a0deb12197efd",
-+    "bytes": 19154,
-+    "sha256": "bd392751908b53ce88e729d2005955f9ff21c122e27225563aad20038d0f0e33",
++    "bytes": 19181,
++    "sha256": "30e7b367a3fc246ca868c5934a4f6acc6076446f9d5bc2a0a7912fbfd8c5ff53",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5812,8 +6068,8 @@ index 8293ed6..ecd4aca 100644
    "default+no-computer-pick": {
 -    "bytes": 16889,
 -    "sha256": "d2f171db7e8a6cba79d588b4d03188aa3ea77658ff1d8d6dceae3965ce6654b6",
-+    "bytes": 17042,
-+    "sha256": "8911e9be75b3408f390a6ee15945037785d0e116838156ec696fdf6264443b62",
++    "bytes": 17069,
++    "sha256": "b83e4e9c48b6eb089385685f3b0c35efa4ee3f7c07b5e481632624dd5cfa5322",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5823,8 +6079,8 @@ index 8293ed6..ecd4aca 100644
    "default+room": {
 -    "bytes": 16818,
 -    "sha256": "f88d0e3f6c78cc3bee64355b7c21a1ed3ba05ca22d57a1b7809464c2e7700293",
-+    "bytes": 16971,
-+    "sha256": "a9bd1f4e84833118dc92b787161d0ad47842b33826e9ca5898e89ff388fc4238",
++    "bytes": 16998,
++    "sha256": "65d2bfc2a58fffff513f11755f51ce4f01c9a173ddd40119d28fcfc447e6f97a",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5834,8 +6090,8 @@ index 8293ed6..ecd4aca 100644
    "non-chief+room": {
 -    "bytes": 16701,
 -    "sha256": "8a38959c0cd6c8156d3d90a0b54db85c4ee0d10031e5285582f99b7aa90ad838",
-+    "bytes": 16854,
-+    "sha256": "124958395cbbf93c29caca0ccf9de50bfe30ca211a3e0a03a2602f1b3c925042",
++    "bytes": 16881,
++    "sha256": "e6723a4e7b9a13bc9dcf6bd596bfa2e06c8f8d1181e2ffae7c8ee0830218f2be",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5845,8 +6101,8 @@ index 8293ed6..ecd4aca 100644
    "default+images": {
 -    "bytes": 18129,
 -    "sha256": "15c6811f9a0d140fbf2548cd944a22967e0f3e2eb365f8969435d5a934104ebf",
-+    "bytes": 18282,
-+    "sha256": "10e7ac20153d2f17bb1c647d8e106d2f132b9a5128db54c1e6095364e0a487d2",
++    "bytes": 18309,
++    "sha256": "9f4faa9e585514ce9643952f685b7aa0b7f8642f816811bda266a4d3e11b3304",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5856,8 +6112,8 @@ index 8293ed6..ecd4aca 100644
    "skills+shared+voice+x+team+images+hosting": {
 -    "bytes": 20240,
 -    "sha256": "2745125a29a3d69a858646ec5ca4966b368a31ab5d1c688e83673751209593d6",
-+    "bytes": 20393,
-+    "sha256": "46a9fef4ac9216803c9053f10afb7c79c1d0e8685a09bee241ee8938da0bb1dd",
++    "bytes": 20420,
++    "sha256": "6c9b114af710296b1e02fb7314231f1f85d7ce5f9625d7e0558eabb34d517592",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5867,8 +6123,8 @@ index 8293ed6..ecd4aca 100644
    "default+hosting": {
 -    "bytes": 19303,
 -    "sha256": "ebd39065170c0d0e62fccd5ed5c5f9e71ae614ca9b58fd7f4df8328b66dc8f36",
-+    "bytes": 19456,
-+    "sha256": "0bf645a6395a223edb2abaa55b2a8e315383319732b93f2c70afed85ca1783d3",
++    "bytes": 19483,
++    "sha256": "9e848070dbca80c54fd5d556d19c97ceaacfa09243961fff54c4770ecbef76ac",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5878,8 +6134,8 @@ index 8293ed6..ecd4aca 100644
    "skills+shared+voice+x+team+board": {
 -    "bytes": 19047,
 -    "sha256": "b952fee38047b56ab210b8accb5197a3e3f47a67afd3b0bcc78f1eb8b5d46292",
-+    "bytes": 19200,
-+    "sha256": "af68a2c4a8791bd5654fd0ae6342d081c77fd764934d4b500e97bd51605fa8f3",
++    "bytes": 19227,
++    "sha256": "b54cfe652facfccddd09595bfce8dc67d5e48f03c5cda253ceb4bc865c2745e2",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5889,8 +6145,8 @@ index 8293ed6..ecd4aca 100644
    "default+room+board": {
 -    "bytes": 16855,
 -    "sha256": "1da389a5178734674ca47b44d4c97f9c4e4660fea18840345b9831777865c103",
-+    "bytes": 17008,
-+    "sha256": "992d34cbb2dafd39de19ba0dbb5571bb27f13882bb07221c397fba552fb0a14f",
++    "bytes": 17035,
++    "sha256": "11fd90c79f719ac3db0bf98f1b526c46245fd1cf6537190ec1a018986c95e9fd",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -5900,13 +6156,13 @@ index 8293ed6..ecd4aca 100644
    "default+tools-off": {
 -    "bytes": 16444,
 -    "sha256": "1b468d3464d21ab53160b2c7c06f3d9a2f9c2202c7715f3bec41a11ac8e2a15b",
-+    "bytes": 16597,
-+    "sha256": "01172255cde7ee4609bd0d3d0258b9333a408f1ba718377352e8d332329542a6",
++    "bytes": 16624,
++    "sha256": "d7019ad505c3d03481fd7c843c3637bd9d7dc7cf6fd290ea4adeaa28886174c5",
      "tools": [
        "tool_result_read",
        "list_room_targets",
 diff --git a/server/drivers/agents-catalog-goldens/bridged.tools-list.json b/server/drivers/agents-catalog-goldens/bridged.tools-list.json
-index 5bf1265..87a56c0 100644
+index 5bf1265f1c37fb3c787bbeabb7c471afcf96dfaa..aa6ab34b09063e2973f477009a1cd95d841176de 100644
 --- a/server/drivers/agents-catalog-goldens/bridged.tools-list.json
 +++ b/server/drivers/agents-catalog-goldens/bridged.tools-list.json
 @@ -32,13 +32,18 @@
@@ -5930,6 +6186,15 @@ index 5bf1265..87a56c0 100644
        "inputSchema": {
          "type": "object",
          "additionalProperties": false,
+@@ -68,7 +73,7 @@
+           },
+           "thread": {
+             "type": "string",
+-            "description": "standing (default), new (its own history and run), or a threadId from your receipts or list_threads."
++            "description": "Omit to auto-parallelize across calls; new for a fresh parallel thread; standing or a threadId to queue serially in one thread."
+           },
+           "title": {
+             "type": "string",
 @@ -104,7 +109,7 @@
              "items": {
                "type": "string"
@@ -5959,8 +6224,17 @@ index 5bf1265..87a56c0 100644
        }
      },
      {
+@@ -562,7 +571,7 @@
+     },
+     {
+       "name": "find_tool",
+-      "description": "Find an OpenMausBot tool that is not in your tool list. Say what you want to do in a few words, or give the tool's name. Each match comes back with its description and exact input schema; run one with use_tool. Tools reached this way: list_shared_computers, shared_computer, assignment_status, usage_limits, list_threads, close_thread, rename_thread, run_workflow, workflow_edit, start_thread, burst, list_models, vm_exec, show_widget, show_html, unpublish_page, create_bot, list_team_setup, list_team_library, propose_team_setup, propose_bot_deletion, manage_room, x_search, research_search, research_endpoint, research_call, decide, extract, what_changed, edit_image, generate_image, report_bug, check_app_hosting, retry_thread, memory_log, session_search, trigger_info, trigger, delete_trigger, wait_until, list_waits, cancel_wait, check_back, propose_profile, propose_model, propose_team_memory, skills_list, skill_manage, mcp_server, app_settings.",
++      "description": "Find an OpenMausBot tool that is not in your tool list. Say what you want to do in a few words, or give the tool's name. Each match comes back with its description and exact input schema; run one with use_tool. Tools reached this way: list_shared_computers, shared_computer, assignment_status, usage_limits, list_threads, close_thread, rename_thread, run_workflow, workflow_edit, start_thread, swarm, list_models, vm_exec, show_widget, show_html, unpublish_page, create_bot, list_team_setup, list_team_library, propose_team_setup, propose_bot_deletion, manage_room, x_search, research_search, research_endpoint, research_call, decide, extract, what_changed, edit_image, generate_image, report_bug, check_app_hosting, retry_thread, memory_log, session_search, trigger_info, trigger, delete_trigger, wait_until, list_waits, cancel_wait, check_back, propose_profile, propose_model, propose_team_memory, skills_list, skill_manage, mcp_server, app_settings.",
+       "inputSchema": {
+         "type": "object",
+         "additionalProperties": false,
 diff --git a/server/drivers/agents-catalog-goldens/full.tools-list.json b/server/drivers/agents-catalog-goldens/full.tools-list.json
-index 83d683b..d51996f 100644
+index 83d683b742714107c4eccf33937ca8f753265bd9..054aa48d5780879648c408fac714a7ed9a08af18 100644
 --- a/server/drivers/agents-catalog-goldens/full.tools-list.json
 +++ b/server/drivers/agents-catalog-goldens/full.tools-list.json
 @@ -116,13 +116,18 @@
@@ -5984,6 +6258,15 @@ index 83d683b..d51996f 100644
        "inputSchema": {
          "type": "object",
          "additionalProperties": false,
+@@ -152,7 +157,7 @@
+           },
+           "thread": {
+             "type": "string",
+-            "description": "standing (default), new (its own history and run), or a threadId from your receipts or list_threads."
++            "description": "Omit to auto-parallelize across calls; new for a fresh parallel thread; standing or a threadId to queue serially in one thread."
+           },
+           "title": {
+             "type": "string",
 @@ -188,7 +193,7 @@
              "items": {
                "type": "string"
@@ -6016,6 +6299,15 @@ index 83d683b..d51996f 100644
            }
          },
          "required": [
+@@ -367,7 +379,7 @@
+     },
+     {
+       "name": "run_workflow",
+-      "description": "Run a saved Skill Burger exactly, without redoing it by hand: when the person writes /<its-name> or asks for what one does. Fill args from their request. It hands back only steps that need your judgement; do them, then call again with resume and response.",
++      "description": "Run a saved Skill Burger exactly, not by hand: when the person writes /<its-name> or asks for what one does. Fill args from their request. It hands back only steps needing your judgement; do them, then call again with resume and response. Also runs a skill whose references/script.md holds a program; see script-burgers.",
+       "inputSchema": {
+         "type": "object",
+         "additionalProperties": false,
 @@ -447,7 +459,7 @@
      },
      {
@@ -6025,6 +6317,25 @@ index 83d683b..d51996f 100644
        "inputSchema": {
          "type": "object",
          "additionalProperties": false,
+@@ -496,15 +508,15 @@
+       }
+     },
+     {
+-      "name": "burst",
+-      "description": "Propose running many independent parts of one job in parallel threads of yours, with one merged result back here. Use it when the person says to burst something, or a request is clearly many independent items. Split the job into items yourself unless they gave a list. A card shows the plan; nothing runs until the person presses Run, so end your turn after calling this.",
++      "name": "swarm",
++      "description": "Propose a swarm: many independent parts of one job run in parallel threads of yours, with one merged result back here. Use it when the person asks for a swarm, or a request is clearly many independent items. Split the job into items yourself unless they gave a list. A card shows the plan; nothing runs until the person presses Run, so end your turn after calling this.",
+       "inputSchema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+           "task": {
+             "type": "string",
+-            "description": "What this burst is for, one short line."
++            "description": "What this swarm is for, one short line."
+           },
+           "instructions": {
+             "type": "string",
 @@ -581,11 +593,15 @@
            "name": {
              "type": "string",
@@ -6078,7 +6389,7 @@ index 83d683b..d51996f 100644
          }
        },
 diff --git a/server/drivers/agents-catalog-goldens/profiles.json b/server/drivers/agents-catalog-goldens/profiles.json
-index d5f17b9..efb0861 100644
+index d5f17b9efb30fd65201e5dcd0d8b8e238a2924be..3382920271d5d2be68eb3c7e7ff4053523d66501 100644
 --- a/server/drivers/agents-catalog-goldens/profiles.json
 +++ b/server/drivers/agents-catalog-goldens/profiles.json
 @@ -1,7 +1,7 @@
@@ -6086,283 +6397,508 @@ index d5f17b9..efb0861 100644
    "default": {
 -    "bytes": 61786,
 -    "sha256": "8fef28ec7f165f998038c3a8527d918f90451428fddde67b0ae99e27b0e1da81",
-+    "bytes": 61967,
-+    "sha256": "6011c38c815e4d14577b58e19a5f86ce949708bedc120a7c33b664590fce03b3",
++    "bytes": 62057,
++    "sha256": "e130b38c8a8fefaadf5b03ec415f624aacd487358cf5b138341a1589fbf0af3d",
      "tools": [
        "tool_result_read",
        "list_room_targets",
+@@ -17,7 +17,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
 @@ -61,8 +61,8 @@
      ]
    },
    "voice": {
 -    "bytes": 62567,
 -    "sha256": "1948ed35962d65c153fc7b70fc10edfecc1bbe9656cb4936290a24ff4d778e8e",
-+    "bytes": 62748,
-+    "sha256": "05a41f3b0c13f1b8ad15a8d4b15a81745244bdf185705dbedd4307c8067d762a",
++    "bytes": 62838,
++    "sha256": "6c57ac5551b34907f4cfd6ff511b9ea736e16c974ba3c5e990d0b9791c06ead0",
      "tools": [
        "tool_result_read",
        "list_room_targets",
+@@ -78,7 +78,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
 @@ -123,8 +123,8 @@
      ]
    },
    "shared": {
 -    "bytes": 64051,
 -    "sha256": "5fee3bb2f5bd2d4bd3bab89f271d6ace0974e079123e4f170a33e14601996658",
-+    "bytes": 64232,
-+    "sha256": "43b27efadfb01892ba7444cc4f0e9254f91a6260a0a2ff2bbdb114c543cb7410",
++    "bytes": 64322,
++    "sha256": "15d277d4cc4caa0b238eadc9208f504f05a5a782659a1ccc7df532c210d9f803",
      "tools": [
        "tool_result_read",
        "list_shared_computers",
+@@ -142,7 +142,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
 @@ -186,8 +186,8 @@
      ]
    },
    "shared+voice": {
 -    "bytes": 64832,
 -    "sha256": "039c3f04aadb4effcfd6b64d78ecd9a36af2e225510946ba209d63cbdd59b78c",
-+    "bytes": 65013,
-+    "sha256": "562289e3a94c20bb71a5288b6be14b9fbedcaa593003237f62de18d73a0ec05e",
++    "bytes": 65103,
++    "sha256": "ccbe62feb00d8923898c2292cb7258ba47f71e7addea6cfb8dc0e76a884cebdf",
      "tools": [
        "tool_result_read",
        "list_shared_computers",
+@@ -205,7 +205,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
 @@ -250,8 +250,8 @@
      ]
    },
    "skills": {
 -    "bytes": 64209,
 -    "sha256": "f3d39535b7f7ffde9da5d35f415de566a12f7fb88e841e1708462abc119a771f",
-+    "bytes": 64390,
-+    "sha256": "97e826b1fe58d181fc8e24131cfe97bd234629b67e11f8b1a6bf8e1f8a128bbd",
++    "bytes": 64480,
++    "sha256": "335dc7c2ebcd8aaa50bbaed8dc95d1ad671afdb3f220690188c556e6871ccd6a",
      "tools": [
        "tool_result_read",
        "list_room_targets",
+@@ -267,7 +267,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
 @@ -313,8 +313,8 @@
      ]
    },
    "skills+voice": {
 -    "bytes": 64990,
 -    "sha256": "98d5ba7f7b8982221f573e5efa782a59a0e66a0f19a020bcc28d540e3a757772",
-+    "bytes": 65171,
-+    "sha256": "22c80b58bfa63a0c5d43ff9a744e04c3a30696cb196635981c23feb1d214d325",
++    "bytes": 65261,
++    "sha256": "3abe8ff4f2efe18156127f2936b1874a4d3680a145d21d2594282e939adb124b",
      "tools": [
        "tool_result_read",
        "list_room_targets",
+@@ -330,7 +330,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
 @@ -377,8 +377,8 @@
      ]
    },
    "skills+shared": {
 -    "bytes": 66474,
 -    "sha256": "f8602f0a8085afcc547b3e951037dc0d3de84958acc5bec7815dd39dd5323637",
-+    "bytes": 66655,
-+    "sha256": "7c8c6d81fd73c3c08d3386fdc51f01ddb2eb06d09b976fec3cefe65befc01098",
++    "bytes": 66745,
++    "sha256": "d9f8d5014d43a78a8d4cc5aaac4b54c16c450e5c742c1cac293fe9c9b85e0fc2",
      "tools": [
        "tool_result_read",
        "list_shared_computers",
+@@ -396,7 +396,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
 @@ -442,8 +442,8 @@
      ]
    },
    "skills+shared+voice": {
 -    "bytes": 67255,
 -    "sha256": "effdbd1fec661cdf7f7094cb87c067ee0bc07f2b063b5e18afb226e72cb0d44a",
-+    "bytes": 67436,
-+    "sha256": "e57348cc7414d03f9a4113fd58b36ea85af4f5c6e79600d86c0d889e04e6939d",
++    "bytes": 67526,
++    "sha256": "43ba0dd1400302311a1ce03f4cdc84f3ceeb865ae5c512e7473cd2e703294927",
      "tools": [
        "tool_result_read",
        "list_shared_computers",
+@@ -461,7 +461,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
 @@ -508,8 +508,8 @@
      ]
    },
    "non-chief": {
 -    "bytes": 53238,
 -    "sha256": "11dcbe1b650b5594fcb8dee761821311d641a4f764db68d2359a6a516b1d753b",
-+    "bytes": 53445,
-+    "sha256": "aab1fbdde251cb9b87bfb42fa150ad812361889c9a9b263872e2e68af38abe62",
++    "bytes": 53535,
++    "sha256": "47923b50040cf6506a1c9f0c1d740dc5a69e84284ef3115e131126e2355c4f12",
      "tools": [
        "tool_result_read",
        "list_room_targets",
+@@ -525,7 +525,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
 @@ -562,8 +562,8 @@
      ]
    },
    "voice+non-chief": {
 -    "bytes": 54019,
 -    "sha256": "fd0da22b8fb6e5bbb75598c4f4a95c948ce62afd002141633d019cbc18d318ff",
-+    "bytes": 54226,
-+    "sha256": "7a8beb011045942522e628235d0f270e44429ae95f385da8be2214978f535c16",
++    "bytes": 54316,
++    "sha256": "de2fe561be7ac64abbca587e4b93b7688c26afbb1aa2d9a9f7ff08169e3956de",
      "tools": [
        "tool_result_read",
        "list_room_targets",
+@@ -579,7 +579,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
 @@ -617,8 +617,8 @@
      ]
    },
    "shared+non-chief": {
 -    "bytes": 55503,
 -    "sha256": "00c4719ede4cffa7021c6c0b0c3b46bcc9608039273d09771ec889eb26e07509",
-+    "bytes": 55710,
-+    "sha256": "166f86cd0200b14b014d79fbdb52f8861377daa347305b53febf11522f087de5",
++    "bytes": 55800,
++    "sha256": "b7e8e77553818c293aa06e4ba573eef9eb1a0e5116910341c7ce15b79445c9cd",
      "tools": [
        "tool_result_read",
        "list_shared_computers",
+@@ -636,7 +636,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
 @@ -673,8 +673,8 @@
      ]
    },
    "shared+voice+non-chief": {
 -    "bytes": 56284,
 -    "sha256": "7d92acda7ea804a5d65e19091a344fb4b344281e0effc820fbaf90e7362bc876",
-+    "bytes": 56491,
-+    "sha256": "9240f3a2709a5fc57ada0990fabb2cd259d5f118092477420a96a2b7619294e4",
++    "bytes": 56581,
++    "sha256": "cbdcabdde714bc0f05953f02a447c9618d99f66be7c1f66ca58a421d06c0c03b",
      "tools": [
        "tool_result_read",
        "list_shared_computers",
+@@ -692,7 +692,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
 @@ -730,8 +730,8 @@
      ]
    },
    "skills+non-chief": {
 -    "bytes": 55661,
 -    "sha256": "78be33ea64f57ed7b017ffe5298ac1368816b6294ec563c4438f190fd80bdbab",
-+    "bytes": 55868,
-+    "sha256": "124c132d8d53d70d8e7bc6ee9db753a204c761cd068bd37560b16216cc020430",
++    "bytes": 55958,
++    "sha256": "d7940d06f870e1e49848f3467181ddd581ecbe0329e534f63f23875b422e1d36",
      "tools": [
        "tool_result_read",
        "list_room_targets",
+@@ -747,7 +747,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
 @@ -786,8 +786,8 @@
      ]
    },
    "skills+voice+non-chief": {
 -    "bytes": 56442,
 -    "sha256": "09f781ed0db3e954a4472b2ab8ecae350134b6f082c76fc6cfb3a2e9039727e0",
-+    "bytes": 56649,
-+    "sha256": "cac2bd13aae1556ac6ade923ecebc0b37bae13dcf8575c1216c907d6f706c029",
++    "bytes": 56739,
++    "sha256": "a54c47d6596618cacb18decf8e076a3ec946713a9030574a2cd4834558783fc9",
      "tools": [
        "tool_result_read",
        "list_room_targets",
+@@ -803,7 +803,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
 @@ -843,8 +843,8 @@
      ]
    },
    "skills+shared+non-chief": {
 -    "bytes": 57926,
 -    "sha256": "19296ac3fa4895ad356f16ae0de2c969bb72b5205c922d8d5843de7a67beb7e1",
-+    "bytes": 58133,
-+    "sha256": "388565adf12ede6fe4c130e20f100226a3a1d43ebc97cd7dd8cf94238a1de73a",
++    "bytes": 58223,
++    "sha256": "f7477c908386f4878d41bd0260153aef616a90c2ff6009e90a5645f763623036",
      "tools": [
        "tool_result_read",
        "list_shared_computers",
+@@ -862,7 +862,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
 @@ -901,8 +901,8 @@
      ]
    },
    "skills+shared+voice+non-chief": {
 -    "bytes": 58707,
 -    "sha256": "bb7c656302ad2d5fefced6784fe93e2800abda433e26844f1743b05d19acb0f4",
-+    "bytes": 58914,
-+    "sha256": "0511c67827e65510b306c3042692721e26a4510e66a7dfca4284e4104cbb92fc",
++    "bytes": 59004,
++    "sha256": "87532b93439cdd48930c0a05717b901370d0b68b1c35feb175944736d2d3a728",
      "tools": [
        "tool_result_read",
        "list_shared_computers",
+@@ -920,7 +920,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
 @@ -960,8 +960,8 @@
      ]
    },
    "skills+shared+voice+cloud-home": {
 -    "bytes": 67011,
 -    "sha256": "936445c5ce88243290c27b0d8c6f8e8d0179b8b779d512ca3329d6caa4d54038",
-+    "bytes": 67192,
-+    "sha256": "4ffb2dadb5ac66c57d5264a3572a2acd7b24789bf29f686c33cd0fe61827b3c4",
++    "bytes": 67282,
++    "sha256": "949c3d0736cbfe957547cafab0764296f0c3d9db2167a067adc0a1dfeb65cb66",
      "tools": [
        "tool_result_read",
        "list_shared_computers",
+@@ -979,7 +979,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "attach_file",
+       "show_widget",
 @@ -1026,8 +1026,8 @@
      ]
    },
    "skills+shared+voice+non-chief+cloud-home": {
 -    "bytes": 58463,
 -    "sha256": "73a3fb8a1206f0d0fbcb79563b40a0375d7d7c5853f774debcd8d9dc237cf8ff",
-+    "bytes": 58670,
-+    "sha256": "f3086a8d437cb60d19e9ba910fa75f823f2556a3195c7699f76f90c5a5c9780e",
++    "bytes": 58760,
++    "sha256": "8db45ceaa40f705088691ce371a8dc26543cd7268ecc628ecf43368a0a96cc8f",
      "tools": [
        "tool_result_read",
        "list_shared_computers",
+@@ -1045,7 +1045,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "attach_file",
+       "show_widget",
 @@ -1085,8 +1085,8 @@
      ]
    },
    "skills+shared+voice+x": {
 -    "bytes": 71094,
 -    "sha256": "023b62f4f3be938a669cbb50bbb15efef82cac0fd4d6a5ad030b0fe4324f2ef2",
-+    "bytes": 71275,
-+    "sha256": "9674dd873d9663a807ed4c98bce4c3a99bd7b13ec096391fade47e270a924570",
++    "bytes": 71365,
++    "sha256": "f51b09a0da39746e4e5522083d8b17f062f8af901d23db2c50817695018525b0",
      "tools": [
        "tool_result_read",
        "list_shared_computers",
+@@ -1104,7 +1104,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
 @@ -1155,8 +1155,8 @@
      ]
    },
    "skills+shared+voice+x+team": {
 -    "bytes": 71094,
 -    "sha256": "023b62f4f3be938a669cbb50bbb15efef82cac0fd4d6a5ad030b0fe4324f2ef2",
-+    "bytes": 71275,
-+    "sha256": "9674dd873d9663a807ed4c98bce4c3a99bd7b13ec096391fade47e270a924570",
++    "bytes": 71365,
++    "sha256": "f51b09a0da39746e4e5522083d8b17f062f8af901d23db2c50817695018525b0",
      "tools": [
        "tool_result_read",
        "list_shared_computers",
+@@ -1174,7 +1174,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
 @@ -1225,8 +1225,8 @@
      ]
    },
    "skills+shared+voice+x+team+images": {
 -    "bytes": 73041,
 -    "sha256": "090b7eccda9ffe75a5d3cf1006eacc237f221edcf366e796dfe528f107072e24",
-+    "bytes": 73222,
-+    "sha256": "4b8af985f599f980ebb259951edf746f3693cef72bfb58f4522137618aa1b419",
++    "bytes": 73312,
++    "sha256": "fad55dab79dc8ea3429e5e067a9919af7f0569e9675b35935f794ee8e380bf16",
      "tools": [
        "tool_result_read",
        "list_shared_computers",
+@@ -1244,7 +1244,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
 @@ -1297,8 +1297,8 @@
      ]
    },
    "default+legacy-switches": {
 -    "bytes": 61786,
 -    "sha256": "8fef28ec7f165f998038c3a8527d918f90451428fddde67b0ae99e27b0e1da81",
-+    "bytes": 61967,
-+    "sha256": "6011c38c815e4d14577b58e19a5f86ce949708bedc120a7c33b664590fce03b3",
++    "bytes": 62057,
++    "sha256": "e130b38c8a8fefaadf5b03ec415f624aacd487358cf5b138341a1589fbf0af3d",
      "tools": [
        "tool_result_read",
        "list_room_targets",
+@@ -1314,7 +1314,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
 @@ -1358,8 +1358,8 @@
      ]
    },
    "default+mausbot": {
 -    "bytes": 62437,
 -    "sha256": "e71818d3b029d88915f275d033efd65824bf856f10a42d416d70cb72deca109a",
-+    "bytes": 62618,
-+    "sha256": "cd264e8b8828cfd8c045f13468a3256f6e506eae2949ffe027a54984c9864bb1",
++    "bytes": 62708,
++    "sha256": "8d5a0eb7917fa1f6d8c79edb7dd371f566e9fd9ee9db29838ec00bfa719ae45d",
      "tools": [
        "tool_result_read",
        "list_room_targets",
+@@ -1375,7 +1375,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
 @@ -1421,8 +1421,8 @@
      ]
    },
    "skills+shared+voice+mausbot": {
 -    "bytes": 67906,
 -    "sha256": "6f2f9a44dd450fe75c8ece144154b535ca9a8e3f65f33c897f9e2f708b7ee488",
-+    "bytes": 68087,
-+    "sha256": "dda910a9c4bd19b62a3f32fbbc8f7b10f4048ab0dc466e344884903379eb5bbd",
++    "bytes": 68177,
++    "sha256": "d55036a82b8509d5ea5eb57559d93501afe932e820ef52d087b7a734ec5d34af",
      "tools": [
        "tool_result_read",
        "list_shared_computers",
+@@ -1440,7 +1440,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
 @@ -1489,8 +1489,8 @@
      ]
    },
    "default+no-computer-pick": {
 -    "bytes": 60574,
 -    "sha256": "caea065b9d1c1136843b9af9e3262b0d1cb2e7577a7a73ce1ab1868e8fdae7b9",
-+    "bytes": 60755,
-+    "sha256": "06137679935fe22f298317b7a960e69e9b123382a7390075975167277ce9f2ea",
++    "bytes": 60845,
++    "sha256": "66c567b9cd2f12504369a5da12eb42934dbec5d106411c3225c5cc9a22ada283",
      "tools": [
        "tool_result_read",
        "list_room_targets",
+@@ -1505,7 +1505,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
 @@ -1549,8 +1549,8 @@
      ]
    },
    "default+room": {
 -    "bytes": 57134,
 -    "sha256": "6bcd18bc424e26a4992a36104fcc0a4287b8aea9cefe41bb789a9ce30ac2c3aa",
-+    "bytes": 57315,
-+    "sha256": "bfb5658985d7271500d5685a693c152a2ce603e9d62d709d723a818f2eed96a7",
++    "bytes": 57407,
++    "sha256": "d24ad241032b3a3ec545369a26dd7a8898e047746fb74a08b2c307f84d692b84",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -6372,8 +6908,8 @@ index d5f17b9..efb0861 100644
    "non-chief+room": {
 -    "bytes": 48586,
 -    "sha256": "6860a81c1fa3c8531e621ee23ad0ee1e9a516a62f59327c9522b01c88ddb1f0d",
-+    "bytes": 48793,
-+    "sha256": "a31f766058a7304ad2ebe6e52d87d00b0b5ccde2e0a5f7db080b112258243e73",
++    "bytes": 48885,
++    "sha256": "0884ae7616de40bb78fe31dfa508ba0f511a0a9ddff5d74c57d40b71140a70a9",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -6383,52 +6919,88 @@ index d5f17b9..efb0861 100644
    "default+images": {
 -    "bytes": 63733,
 -    "sha256": "55363deedcadebbfe935019cd4ffddb73fd9fa21bcc84eb4387e4fa106f8cbcd",
-+    "bytes": 63914,
-+    "sha256": "67f44ce768696a04f7f6560879d07058d7a4437728402314ea1b65da01a665e1",
++    "bytes": 64004,
++    "sha256": "374cce3ab5190f82e9909c052ecbb0820a5626c1bbf18c31bc5216a4c0383080",
      "tools": [
        "tool_result_read",
        "list_room_targets",
+@@ -1667,7 +1667,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
 @@ -1713,8 +1713,8 @@
      ]
    },
    "skills+shared+voice+x+team+images+hosting": {
 -    "bytes": 74904,
 -    "sha256": "7512a828fd2a1c50c3e0b9e2ce0530b17d7030580d364c255d2485094dc92620",
-+    "bytes": 75085,
-+    "sha256": "5428ec67a1caa9f3f3e566631a98c07a4d904fcb106680174d38cdd139d9654b",
++    "bytes": 75175,
++    "sha256": "9d47999aa23350cb96c02111943921e97a5cc945fe7a35fee0549ded3c855e9e",
      "tools": [
        "tool_result_read",
        "list_shared_computers",
+@@ -1732,7 +1732,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
 @@ -1787,8 +1787,8 @@
      ]
    },
    "default+hosting": {
 -    "bytes": 63649,
 -    "sha256": "08f24e6b0483ffbe58c4b106a223d42df13a00e2765457e988eb5a2ea8c64e13",
-+    "bytes": 63830,
-+    "sha256": "ac6310fd6016ed863fe27e82559d0a6354242603c1bc88092bcc7dabfbbf73f9",
++    "bytes": 63920,
++    "sha256": "a081e655a09269b7af56916c612a1a70a059e2976745f88c677e40d715005c63",
      "tools": [
        "tool_result_read",
        "list_room_targets",
+@@ -1804,7 +1804,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
 @@ -1850,8 +1850,8 @@
      ]
    },
    "skills+shared+voice+x+team+board": {
 -    "bytes": 73149,
 -    "sha256": "c74a780ae454c2b44a9c8ae69d133492b142cc83eb6151e79b32b17796f87894",
-+    "bytes": 73330,
-+    "sha256": "b12161ac18a8664dac040f91492ab4fe1a31e17d8b5d6510d1afd9a732be53f4",
++    "bytes": 73420,
++    "sha256": "d4400112f077c31b3d4278c93753279170275a99bda41baf82eef532ff50d74b",
      "tools": [
        "tool_result_read",
        "list_shared_computers",
+@@ -1869,7 +1869,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
 @@ -1923,8 +1923,8 @@
      ]
    },
    "default+room+board": {
 -    "bytes": 59189,
 -    "sha256": "03a6429caec5fc69dfaa5eed72c02e6621bbb0bf960c097536dbd9347cbf907a",
-+    "bytes": 59370,
-+    "sha256": "7447c4063945f1ad669972a0749644fa137a04fba04a4ef2751101af457e2f3a",
++    "bytes": 59462,
++    "sha256": "2a278f722608d5a3017bddcc83253d41126a902ef573920828e60ccb6f8459bb",
      "tools": [
        "tool_result_read",
        "list_room_targets",
@@ -6438,13 +7010,22 @@ index d5f17b9..efb0861 100644
    "default+tools-off": {
 -    "bytes": 57469,
 -    "sha256": "1ff600e1d65c11cae40425671f6e35324a78c7eb7b8f74663ed8633c1ef03f6e",
-+    "bytes": 57650,
-+    "sha256": "35ddb291add111483cd2be6bb21cbedce60421b59586bdd1caa6592d9c6bb3d2",
++    "bytes": 57740,
++    "sha256": "698c983e9a2db679df72a42df49f5b528ae62c5a224430e0032e4e49b312f334",
      "tools": [
        "tool_result_read",
        "list_room_targets",
+@@ -1997,7 +1997,7 @@
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
 diff --git a/server/drivers/agents-catalog.ts b/server/drivers/agents-catalog.ts
-index e897091..661a42b 100644
+index e89709101f6fe1906a469c5cd7ec059c0938efa7..291c21dcc1754c856232da199f8b593eb68ae414 100644
 --- a/server/drivers/agents-catalog.ts
 +++ b/server/drivers/agents-catalog.ts
 @@ -24,6 +24,7 @@ import { RESEARCH_TOOL_DEFINITIONS, RESEARCH_TOOL_NAMES, X_TOOL_NAMES } from "./
@@ -6464,7 +7045,7 @@ index e897091..661a42b 100644
    {
      name: "create_options_card",
      description:
-@@ -174,10 +175,10 @@ const TOOL_DEFINITIONS = [
+@@ -174,20 +175,20 @@ const TOOL_DEFINITIONS = [
    },
    {
      name: "coordinate_bots",
@@ -6477,7 +7058,10 @@ index e897091..661a42b 100644
        message: { type: "string", minLength: 1, maxLength: MESSAGE_MAX, description: "The question or task; separate calls for different responsibilities." },
        reason: { type: "string", maxLength: 200, description: "Optional one line for the person on why (shown as a chip)." },
        rework: { type: "boolean", description: "True only to resend finished or failed work: a fix, a re-check or a retry." },
-@@ -187,7 +188,7 @@ const TOOL_DEFINITIONS = [
+-      thread: { type: "string", description: "standing (default), new (its own history and run), or a threadId from your receipts or list_threads." },
++      thread: { type: "string", description: "Omit to auto-parallelize across calls; new for a fresh parallel thread; standing or a threadId to queue serially in one thread." },
+       title: { type: "string", maxLength: 80, description: "With thread \"new\": its short sidebar name." }, in_my_folder: { type: "boolean", description: "Default true." },
+       reply: { type: "string", enum: ["resume", "none"], description: "none: a one-way notice; nothing comes back." },
        consult: { type: "boolean", description: "True for a question answered from what they know, acting on nothing." },
        done_when: { type: "string", maxLength: 1000, description: "What must be true to count as done; the teammate is held to it." },
        answers: { type: "string", description: "Only to answer a teammate's question: the assignment id its note names; message is the answer." },
@@ -6504,6 +7088,23 @@ index e897091..661a42b 100644
      inputSchema: {
        type: "object",
        additionalProperties: false,
+@@ -279,13 +280,13 @@ const TOOL_DEFINITIONS = [
+     },
+   },
+   {
+-    name: "burst",
+-    description: "Propose running many independent parts of one job in parallel threads of yours, with one merged result back here. Use it when the person says to burst something, or a request is clearly many independent items. Split the job into items yourself unless they gave a list. A card shows the plan; nothing runs until the person presses Run, so end your turn after calling this.",
++    name: "swarm",
++    description: "Propose a swarm: many independent parts of one job run in parallel threads of yours, with one merged result back here. Use it when the person asks for a swarm, or a request is clearly many independent items. Split the job into items yourself unless they gave a list. A card shows the plan; nothing runs until the person presses Run, so end your turn after calling this.",
+     inputSchema: {
+       type: "object",
+       additionalProperties: false,
+       properties: {
+-        task: { type: "string", description: "What this burst is for, one short line." },
++        task: { type: "string", description: "What this swarm is for, one short line." },
+         instructions: { type: "string", description: "Complete instructions every part gets; a part does not see this conversation." },
+         items: { type: "array", items: { type: "string" }, minItems: 2, description: "One entry per part: its slice of the job." },
+       },
 @@ -397,7 +398,7 @@ const TOOL_DEFINITIONS = [
              botId: { type: "string", description: "update: the bot's id from list_team_setup." },
              fields: { type: "object", additionalProperties: false, properties: {
@@ -6531,8 +7132,17 @@ index e897091..661a42b 100644
    const annotations = agentToolAnnotations(tool.name);
    return annotations ? { ...tool, annotations } : tool;
  });
+@@ -821,7 +822,7 @@ const WATCHER_TOOL_NAMES = new Set(["create_options_card"]);
+ 
+ const LOCAL_VM_TOOL_NAMES = new Set(["vm_exec"]);
+ /** Refused in a room's thread (routes/waits.ts), and list_waits, since a room holds no wait. */
+-const ROOM_REFUSED_TOOL_NAMES = new Set([...WAIT_TOOL_NAMES, ...CHECK_BACK_TOOL_NAMES, "burst", "rename_thread"]);
++const ROOM_REFUSED_TOOL_NAMES = new Set([...WAIT_TOOL_NAMES, ...CHECK_BACK_TOOL_NAMES, "swarm", "rename_thread"]);
+ const CLOUD_HOME_SURFACE = {
+   type: "string", enum: ["auto", "cloud", "browser"],
+   description: "auto = suitable configured computer, cloud = the bot's cloud computer, browser = built-in browser. Omit to list. This server runs in the cloud: the user's own computer and a Local VM are not places here.",
 diff --git a/server/drivers/agents-mcp-env.ts b/server/drivers/agents-mcp-env.ts
-index 4068bf1..155beeb 100644
+index 4068bf179ff144a349bf418d00c5ab67e1d19ffb..155beeb6cf1078d949a8b941564f1fcda9c0a0a9 100644
 --- a/server/drivers/agents-mcp-env.ts
 +++ b/server/drivers/agents-mcp-env.ts
 @@ -1,10 +1,11 @@
@@ -6549,7 +7159,7 @@ index 4068bf1..155beeb 100644
    // Claude's deferred catalog: the URL form carries it as the stdio proxy's environment does.
    DEFER_TOOLS_ENV] as const;
 diff --git a/server/drivers/agents-mcp.ts b/server/drivers/agents-mcp.ts
-index 15932e4..17fd009 100644
+index 15932e4f191a3ff17eb49ab25d63a856dcd0d9c9..17fd0092dd2dcaa5c74c1e0a25e965d3511b7ea8 100644
 --- a/server/drivers/agents-mcp.ts
 +++ b/server/drivers/agents-mcp.ts
 @@ -2,6 +2,8 @@
@@ -6573,7 +7183,7 @@ index 15932e4..17fd009 100644
  
  export function agentsMcp(env: NodeJS.ProcessEnv): (msg: Json) => Promise<Json | undefined> {
 diff --git a/server/drivers/agents-schema.test.ts b/server/drivers/agents-schema.test.ts
-index 198e768..4dba12f 100644
+index 198e768fa34a0869c57055660985a1a95f1275de..4dba12f215db4760436f5ec7212e71ce783342c1 100644
 --- a/server/drivers/agents-schema.test.ts
 +++ b/server/drivers/agents-schema.test.ts
 @@ -100,7 +100,7 @@ describe("the advertised agents tool schemas", () => {
@@ -6599,7 +7209,7 @@ index 198e768..4dba12f 100644
      expect(refused).toContain("and 2 more");
 diff --git a/server/drivers/agents-tools-schema.ts b/server/drivers/agents-tools-schema.ts
 new file mode 100644
-index 0000000..4b598f1
+index 0000000000000000000000000000000000000000..4b598f1516af77e1f62d9427b648e3a9f2969e99
 --- /dev/null
 +++ b/server/drivers/agents-tools-schema.ts
 @@ -0,0 +1,114 @@
@@ -6718,7 +7328,7 @@ index 0000000..4b598f1
 +  return undefined;
 +}
 diff --git a/server/drivers/antigravity-acp.ts b/server/drivers/antigravity-acp.ts
-index d6bb100..713c2e6 100644
+index d6bb100f8e67fed98710b2efbab2b9a68cbf6421..713c2e620288bd9fe57f8b0eeb56be5414eafc42 100644
 --- a/server/drivers/antigravity-acp.ts
 +++ b/server/drivers/antigravity-acp.ts
 @@ -28,10 +28,11 @@ import { existsSync, statSync } from "node:fs";
@@ -6886,7 +7496,7 @@ index d6bb100..713c2e6 100644
   * `--gemini-dir`, including when the value is absolute. */
  export function antigravityLaunchArgs(runtime: Pick<AntigravityRuntime, "harnessPath">, profileDirectory: string, platform: NodeJS.Platform = process.platform): string[] {
 diff --git a/server/drivers/antigravity-native-cli.test.ts b/server/drivers/antigravity-native-cli.test.ts
-index 622d518..755f3dd 100644
+index 622d518085a6c75e8bab7ceaa501aabe6e9259dc..755f3dd2b8af48b6900b34bc22ff29e560df8969 100644
 --- a/server/drivers/antigravity-native-cli.test.ts
 +++ b/server/drivers/antigravity-native-cli.test.ts
 @@ -505,7 +505,7 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
@@ -6942,7 +7552,7 @@ index 622d518..755f3dd 100644
      const thread = await systemThread("system-in-text", {});
      const [first, ...rest] = await thread.send("hello", RULES, MEMORY);
 diff --git a/server/drivers/antigravity-skills.ts b/server/drivers/antigravity-skills.ts
-index c73f2cd..a6ad0f7 100644
+index c73f2cd5e807450a5ced03aad512f368f4caf3f7..a6ad0f7b6c9fd9d0118e3a73af375b4e6ec451e9 100644
 --- a/server/drivers/antigravity-skills.ts
 +++ b/server/drivers/antigravity-skills.ts
 @@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
@@ -6975,7 +7585,7 @@ index c73f2cd..a6ad0f7 100644
          if (info.isDirectory()) { visit(full, path + "/"); continue; }
          if (!info.isFile() || info.size > SKILL_FOLDER_LIMITS.fileBytes) throw new Error("Antigravity skill contains an unsafe file.");
 diff --git a/server/drivers/antigravity.ts b/server/drivers/antigravity.ts
-index 5438289..ea0f08c 100644
+index 543828933022545e30b1430dc793053bae9b510f..99332fc09097e9a5a3c8f7332e7936255a43648c 100644
 --- a/server/drivers/antigravity.ts
 +++ b/server/drivers/antigravity.ts
 @@ -5,6 +5,7 @@ import type { ApprovalMode } from "../../shared/approval-mode.ts";
@@ -7019,7 +7629,7 @@ index 5438289..ea0f08c 100644
  
  export const STATIC_ANTIGRAVITY_MODELS: ModelCatalog = bundledEngineCatalog("antigravity");
  /** A live runtime that never answers session/new or session/resume gives up after this, as T3 Code's ACP startup does
-@@ -72,10 +84,26 @@ export const ANTIGRAVITY_SESSION_SETUP_TIMEOUT_MS = 90_000;
+@@ -72,10 +84,30 @@ export const ANTIGRAVITY_SESSION_SETUP_TIMEOUT_MS = 90_000;
  
  /** Bots saved before the thinking-level option hold ids like `gemini-3.8-flash-medium` or `gemini-4-neon-high`;
   * the official runtime offers only the base model with that option, so run the base at the saved level. A runtime
@@ -7044,12 +7654,16 @@ index 5438289..ea0f08c 100644
 +    }));
 +    return { ...turn, model: undefined, variant: undefined };
 +  }
-+  if (turn.variant !== undefined) return turn;
++  if (offeredModels.includes(rawModel)) return turn;
++  if (turn.variant !== undefined) {
++    const suffixed = `${rawModel}-${turn.variant}`;
++    return offeredModels.includes(suffixed) ? { ...turn, model: suffixed, variant: undefined } : turn;
++  }
 +  const split = splitAntigravityThinking(rawModel, offeredModels.map((id) => catalog?.options.find((option) => option.id === id) ?? { id }), true);
    return split ? { ...turn, ...split } : turn;
  }
  
-@@ -211,6 +239,18 @@ const support: AcpSupport = {
+@@ -211,6 +243,18 @@ const support: AcpSupport = {
    // Only the native CLI takes them; agy_acp_server keeps its stdio proxies.
    ownMcpOverHttp: "advertised",
    takesUnadvertisedHttpMcp: antigravityCliTakesHttpMcp,
@@ -7068,7 +7682,7 @@ index 5438289..ea0f08c 100644
    clientReadRoots: (turn) => (turn.skillFiles ?? []).map(dirname),
    sanitizeToolPayload: true,
    updateFilter: antigravityUpdateFilter,
-@@ -296,7 +336,14 @@ const support: AcpSupport = {
+@@ -296,7 +340,14 @@ const support: AcpSupport = {
        if (runtime.harnessPath === null) {
          // A CLI that could not answer leaves `authenticated` out, which no caller reads as signed out.
          const authenticated = await nativeSignedIn(instanceId, runtime, profile).catch(() => undefined);
@@ -7084,7 +7698,7 @@ index 5438289..ea0f08c 100644
          return { state: "available", version: runtime.version, nativeCli: true, ...(authenticated === undefined ? {} : { authenticated }), ...(account ? { account } : {}) };
        }
        return {
-@@ -336,10 +383,18 @@ const support: AcpSupport = {
+@@ -336,10 +387,18 @@ const support: AcpSupport = {
  
  const AcpAntigravityDriver = createAcpDriver(support);
  
@@ -7093,7 +7707,7 @@ index 5438289..ea0f08c 100644
 -  metadata: { ...AcpAntigravityDriver.metadata, signInAccount: "Google" },
 -  async create(input: DriverCreateInput<AcpConfig>): Promise<ProviderInstance> {
 +const sharedPoolStore = new AccountPoolStore({ dataDir: DATA_DIR });
-+const sharedPoolCooldowns = new AccountPoolCooldownLedger();
++const sharedPoolCooldowns = new AccountPoolCooldownLedger({ file: join(DATA_DIR, "account-pool-cooldowns.json") });
 +
 +export function getSharedAntigravityPoolStore(): AccountPoolStore {
 +  return sharedPoolStore;
@@ -7107,7 +7721,7 @@ index 5438289..ea0f08c 100644
      // A rebuilt instance may run another CLI, or the same one after a sign-in made outside MausBot.
      nativeSignIn.forget(input.instanceId);
      const base = await AcpAntigravityDriver.create(input);
-@@ -490,5 +545,42 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
+@@ -490,5 +549,42 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
          await base.dispose();
        },
      };
@@ -7151,7 +7765,7 @@ index 5438289..ea0f08c 100644
    },
  };
 diff --git a/server/drivers/own-mcp-http.test.ts b/server/drivers/own-mcp-http.test.ts
-index 128de90..0591e8e 100644
+index 128de90d5d5e4afabef8d42c9487f31adf77b99f..0591e8ef544e50db4dc9eaf2f1278c24ead3cff5 100644
 --- a/server/drivers/own-mcp-http.test.ts
 +++ b/server/drivers/own-mcp-http.test.ts
 @@ -13,11 +13,11 @@ const phone = { command: process.execPath, args: ["/app/phone-proxy.js"], env: {
@@ -7183,7 +7797,7 @@ index 128de90..0591e8e 100644
      expect(acpOwnMcpTransport({}, { [OWN_MCP_HTTP_ENV]: "1" }, true)).toBe("stdio");
      for (const boxed of [false, true]) {
 diff --git a/server/drivers/own-mcp-http.ts b/server/drivers/own-mcp-http.ts
-index 2a79c1f..68e7e79 100644
+index 2a79c1ff32e11d646176c5e7447a3f75fc13039b..68e7e79b5eb7188fb436845695fec708a8f9240a 100644
 --- a/server/drivers/own-mcp-http.ts
 +++ b/server/drivers/own-mcp-http.ts
 @@ -7,16 +7,17 @@
@@ -7226,7 +7840,7 @@ index 2a79c1f..68e7e79 100644
  }
 diff --git a/server/drivers/own-mcp-session-budget.test.ts b/server/drivers/own-mcp-session-budget.test.ts
 new file mode 100644
-index 0000000..272edcc
+index 0000000000000000000000000000000000000000..272edccf3f3047ba1df5276bd0efda9cc1500e90
 --- /dev/null
 +++ b/server/drivers/own-mcp-session-budget.test.ts
 @@ -0,0 +1,312 @@
@@ -7544,7 +8158,7 @@ index 0000000..272edcc
 +});
 diff --git a/server/drivers/own-mcp-session-budget.ts b/server/drivers/own-mcp-session-budget.ts
 new file mode 100644
-index 0000000..ccbd26e
+index 0000000000000000000000000000000000000000..ccbd26e49ddd3f275e5367cd5fce56ac171b4512
 --- /dev/null
 +++ b/server/drivers/own-mcp-session-budget.ts
 @@ -0,0 +1,237 @@
@@ -7787,7 +8401,7 @@ index 0000000..ccbd26e
 +}
 diff --git a/server/drivers/prompt-split-leaves.test.ts b/server/drivers/prompt-split-leaves.test.ts
 new file mode 100644
-index 0000000..c754693
+index 0000000000000000000000000000000000000000..c7546931f6ad2964654ba454b2e7f2a30dbbd31f
 --- /dev/null
 +++ b/server/drivers/prompt-split-leaves.test.ts
 @@ -0,0 +1,261 @@
@@ -8053,7 +8667,7 @@ index 0000000..c754693
 +  });
 +});
 diff --git a/server/drivers/prompt-split.ts b/server/drivers/prompt-split.ts
-index 64cd918..5f20ce4 100644
+index 64cd918e43b8921ce18f621ccc963fa874955308..5f20ce440465d1f003ac96ed62b3d73e7e2e6c41 100644
 --- a/server/drivers/prompt-split.ts
 +++ b/server/drivers/prompt-split.ts
 @@ -1,7 +1,7 @@
@@ -8423,7 +9037,7 @@ index 64cd918..5f20ce4 100644
  }
  
 diff --git a/server/drivers/session-idle.test.ts b/server/drivers/session-idle.test.ts
-index b0dddd0..1a93f7b 100644
+index b0dddd0e19a1c049926680ace73d2bcf54181435..1a93f7b3b2238f0c7c7ee0754cae357686e73c50 100644
 --- a/server/drivers/session-idle.test.ts
 +++ b/server/drivers/session-idle.test.ts
 @@ -229,6 +229,7 @@ describe("the cap on idle engines", () => {
@@ -8435,7 +9049,7 @@ index b0dddd0..1a93f7b 100644
      expect(idleEngineCap({ OMB_IDLE_ENGINES_MAX: "12" }, DESKTOP)).toBe(12);
      expect(idleEngineCap({ OMB_IDLE_ENGINES_MAX: "1" }, GB)).toBe(1);
 diff --git a/server/drivers/session-idle.ts b/server/drivers/session-idle.ts
-index a366aa2..afacb9c 100644
+index a366aa28c894406f2a8681fb648e00fefd6728ac..afacb9c0a66d4277052ceb54ce776fd8366678dc 100644
 --- a/server/drivers/session-idle.ts
 +++ b/server/drivers/session-idle.ts
 @@ -108,16 +108,30 @@ export interface WarmEngine {
@@ -8536,7 +9150,7 @@ index a366aa2..afacb9c 100644
  export const armedIdleCount = (): number => armed.size;
  
 diff --git a/server/drivers/turn-mcp.ts b/server/drivers/turn-mcp.ts
-index cd13bd6..f485901 100644
+index cd13bd6418c6ac012ec76bbf9f929434118167ec..f485901aed521ec36128c27e0e9eccc9a1653c9d 100644
 --- a/server/drivers/turn-mcp.ts
 +++ b/server/drivers/turn-mcp.ts
 @@ -4,7 +4,9 @@ import type { SendTurnInput } from "../contracts.ts";
@@ -8692,7 +9306,7 @@ index cd13bd6..f485901 100644
    });
  }
 diff --git a/server/host/room-sessions.test.ts b/server/host/room-sessions.test.ts
-index 5614f0e..c26ce72 100644
+index 5614f0e7e65545ca9248b9a779ade4d9c1341d1c..c26ce72a5b3b13358a18c68c2a2837521ab618a4 100644
 --- a/server/host/room-sessions.test.ts
 +++ b/server/host/room-sessions.test.ts
 @@ -174,11 +174,13 @@ describe("renderRoomDelta", () => {
@@ -8735,7 +9349,7 @@ index 5614f0e..c26ce72 100644
        r.say("Cut the intro.");
        const first = r.dispatch("editor", { instance });
 diff --git a/server/host/room-sessions.ts b/server/host/room-sessions.ts
-index 7d7a224..ad8749f 100644
+index 7d7a2248ba9ec7a8cbbf829920a11569da8e85d4..ad8749febf8c56d96c55f02cc3c074278d0a1672 100644
 --- a/server/host/room-sessions.ts
 +++ b/server/host/room-sessions.ts
 @@ -9,11 +9,26 @@ import { roomSessionsEnabled } from "../room-context-settings.ts";
@@ -9140,7 +9754,7 @@ index 7d7a224..ad8749f 100644
    };
  }
 diff --git a/server/host/room-transcript.ts b/server/host/room-transcript.ts
-index 875181e..0d29439 100644
+index 875181e05286fe24983e1a9c688d7afa606f57c4..0d294390a77dab0e37b9a4f7aa46008bf66ebef3 100644
 --- a/server/host/room-transcript.ts
 +++ b/server/host/room-transcript.ts
 @@ -1,5 +1,6 @@
@@ -9221,7 +9835,7 @@ index 875181e..0d29439 100644
          if (m.webhookPost && m.role === "bot") return `${webhookPostNote(m.from?.name ?? "Bot")}\n${speaker}: ${JSON.stringify(body)}`;
          const note = lineNote(m, { shared: false, name: () => person });
 diff --git a/server/host/skills-library.ts b/server/host/skills-library.ts
-index 782e884..547ad62 100644
+index 782e884814e5e7a9475542736cc8fe55e7c159d4..547ad620415a9be75a7723d6829949174e0f1f82 100644
 --- a/server/host/skills-library.ts
 +++ b/server/host/skills-library.ts
 @@ -1,5 +1,5 @@
@@ -9565,7 +10179,7 @@ index 782e884..547ad62 100644
      },
  
 diff --git a/server/host/thread-maps.ts b/server/host/thread-maps.ts
-index 15a6f55..5247743 100644
+index 15a6f55b3529643283cf3b1dbba4a980eb1a150b..5247743cefdf543f7731383a5a3741f9c6aa635d 100644
 --- a/server/host/thread-maps.ts
 +++ b/server/host/thread-maps.ts
 @@ -1,3 +1,5 @@
@@ -9596,7 +10210,7 @@ index 15a6f55..5247743 100644
    return task !== undefined && task.archivedAt === undefined;
  };
 diff --git a/server/imported-skills.test.ts b/server/imported-skills.test.ts
-index 9fd9a55..1e6b58a 100644
+index 9fd9a556f271b568b63b1e1a6526ba2e9bf4042a..1e6b58a4b9b64f4df5726d81b2ff6e0cd9072dfe 100644
 --- a/server/imported-skills.test.ts
 +++ b/server/imported-skills.test.ts
 @@ -8,7 +8,8 @@ import { DATA_DIR, type AppConfig } from "./config.ts";
@@ -9670,7 +10284,7 @@ index 9fd9a55..1e6b58a 100644
      expect(listed()).toEqual(["sales-pipeline"]);
      expect(setImportedSkillEnabled(bot, "tool-07", true)).toMatchObject({ enabled: true });
 diff --git a/server/imported-skills.ts b/server/imported-skills.ts
-index 4c4c2f5..472f858 100644
+index 4c4c2f55a8192a69b2b10a4b4b34fc3b2c3872a4..472f85815ea7cdb713edbfa1ac0ae7c1b3fd2240 100644
 --- a/server/imported-skills.ts
 +++ b/server/imported-skills.ts
 @@ -21,7 +21,7 @@ import { rankSkills } from "../shared/skill-fit.ts";
@@ -10000,7 +10614,7 @@ index 4c4c2f5..472f858 100644
        `${count} more skill${count === 1 ? "" : "s"} from this computer ${count === 1 ? "is" : "are"} not listed here. When a task ` +
        "might need one, call skills_list with a few words about the task if it is available, and read the SKILL.md it names.",
 diff --git a/server/native-skills.ts b/server/native-skills.ts
-index 6b1daa3..5f03da0 100644
+index 6b1daa3c5582fe6559519c3fafb8e2819c7f5299..5f03da00d0801f2e87a3d1976b6329095caef91d 100644
 --- a/server/native-skills.ts
 +++ b/server/native-skills.ts
 @@ -28,29 +28,43 @@ function projectLevels(cwd: string, home: string): string[] {
@@ -10069,7 +10683,7 @@ index 6b1daa3..5f03da0 100644
  }
  
 diff --git a/server/new-bot-defaults.ts b/server/new-bot-defaults.ts
-index 479c94b..e6a2ad6 100644
+index 479c94bea26932034454d06408f8f411fb48de5d..e6a2ad675c574d23a16ecc1e23a1d52a273769b2 100644
 --- a/server/new-bot-defaults.ts
 +++ b/server/new-bot-defaults.ts
 @@ -55,6 +55,9 @@ export const botDefaultsProfileSchema = z.preprocess(withoutRetiredFields, profi
@@ -10083,7 +10697,7 @@ index 479c94b..e6a2ad6 100644
  
  const scheduleSchema = z.discriminatedUnion("type", [
 diff --git a/server/routes/bots-create.ts b/server/routes/bots-create.ts
-index 28cd6c4..6f7c1d1 100644
+index 28cd6c4e3759593c9b4439cfb02b115db96c1124..6f7c1d169181c515fcabe2bf5850f926c6842017 100644
 --- a/server/routes/bots-create.ts
 +++ b/server/routes/bots-create.ts
 @@ -11,6 +11,7 @@ import type { AppConfig } from "../config.ts";
@@ -10140,7 +10754,7 @@ index 28cd6c4..6f7c1d1 100644
          throw error;
        }
 diff --git a/server/routes/setup-import.test.ts b/server/routes/setup-import.test.ts
-index 5725df4..7261892 100644
+index 5725df49237b8d49541e9118d3a510184ba46b68..72618920e1a4019674eaf54ccdfb5cf39c0c159d 100644
 --- a/server/routes/setup-import.test.ts
 +++ b/server/routes/setup-import.test.ts
 @@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
@@ -10162,7 +10776,7 @@ index 5725df4..7261892 100644
      expect(cfg.mcpServers).toEqual({ notion: { type: "http", url: "https://mcp.notion.com/mcp", headers: { Authorization: "Bearer notion_secret" }, enabled: false } });
      expect(await (await call("GET", "/api/setup-import")).json()).toEqual({ skills: [], tools: [] });
 diff --git a/server/setup-import.e2e.test.ts b/server/setup-import.e2e.test.ts
-index 3c73e8e..11726dd 100644
+index 3c73e8e77872628eee016fb15003ec9ccbdc44e9..11726dd51a66821c449847d80ad28917b93ba1e9 100644
 --- a/server/setup-import.e2e.test.ts
 +++ b/server/setup-import.e2e.test.ts
 @@ -100,6 +100,14 @@ describe("bringing in another AI tool's setup through the desktop app's own serv
@@ -10181,7 +10795,7 @@ index 3c73e8e..11726dd 100644
        expect(JSON.parse(skills.text).skills).toEqual([
          expect.objectContaining({ name: "release-notes", enabled: true, source: "~/.claude/skills/release-notes", origin: "imported" }),
 diff --git a/server/setup-import.test.ts b/server/setup-import.test.ts
-index 6db1f41..63c824a 100644
+index 6db1f41445b6c561b0fc1de2ab72dbaeaafc44bc..63c824a50c7492d5858957051fea5cbb8c6dfe61 100644
 --- a/server/setup-import.test.ts
 +++ b/server/setup-import.test.ts
 @@ -6,7 +6,7 @@ import { dirname, join, relative, sep } from "node:path";
@@ -10235,7 +10849,7 @@ index 6db1f41..63c824a 100644
    it("stops copying a skill's files at its file count, and every skill's at the total size", () => {
 diff --git a/server/skill-context-scope.ts b/server/skill-context-scope.ts
 new file mode 100644
-index 0000000..d1a48bd
+index 0000000000000000000000000000000000000000..d1a48bd07ae494303f6d4128ae3608e0c0924ad8
 --- /dev/null
 +++ b/server/skill-context-scope.ts
 @@ -0,0 +1,656 @@
@@ -10897,7 +11511,7 @@ index 0000000..d1a48bd
 +}
 diff --git a/server/skill-contextualization.test.ts b/server/skill-contextualization.test.ts
 new file mode 100644
-index 0000000..619fec1
+index 0000000000000000000000000000000000000000..619fec16905d362760372f9e861e304d1e3bebb8
 --- /dev/null
 +++ b/server/skill-contextualization.test.ts
 @@ -0,0 +1,1032 @@
@@ -11934,9 +12548,17 @@ index 0000000..619fec1
 +  });
 +});
 diff --git a/server/skill-library.ts b/server/skill-library.ts
-index 57adc5c..d6af1e1 100644
+index 57adc5c824232b3716dcca4efe3672a0b26e26df..9de6ae5f80984d4c62ff0347780422fc54dbe57b 100644
 --- a/server/skill-library.ts
 +++ b/server/skill-library.ts
+@@ -1,5 +1,5 @@
+-import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
+-import { basename, join } from "node:path";
++import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
++import { basename, isAbsolute, join, relative, resolve } from "node:path";
+ import { createHash, randomUUID } from "node:crypto";
+ import { EventEmitter } from "node:events";
+ import { mkdirSync, renameSync } from "node:fs";
 @@ -8,7 +8,7 @@ import { z } from "zod";
  import { writeFileAtomic } from "./atomic.ts";
  import { DATA_DIR, type AppConfig } from "./config.ts";
@@ -11946,7 +12568,100 @@ index 57adc5c..d6af1e1 100644
  import type { GitHubSkillOrigin } from "../shared/skill-import.ts";
  import { isSkillName, parseSkillMd, SKILL_FILE_MAX_BYTES } from "../shared/skill-md.ts";
  import type { SkillPackageStamp } from "./skills.ts";
-@@ -79,6 +79,7 @@ export function loadBundledSkills(root = process.env.OMB_SKILLS_DIR || join(proc
+@@ -75,10 +75,99 @@ function loadSkillDirectory(directory: string): BundledSkill | null {
+   return { manifest, instructions, directory };
+ }
+ 
+-export function loadBundledSkills(root = process.env.OMB_SKILLS_DIR || join(process.cwd(), "skills")): BundledSkill[] {
++const SHA256_HEX = /^[a-f0-9]{64}$/i;
++
++function isPathInside(rootDir: string, targetPath: string): boolean {
++  const rel = relative(rootDir, targetPath);
++  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
++}
++
++function collectVerifiedOverlayFiles(rootDir: string, currentDir: string, out: string[]): boolean {
++  for (const entry of readdirSync(currentDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
++    if (isIgnoredMacOsMetadataFile(currentDir, entry.name)) continue;
++    const abs = join(currentDir, entry.name);
++    const st = lstatSync(abs);
++    if (st.isSymbolicLink()) return false;
++    if (st.isDirectory()) {
++      if (!collectVerifiedOverlayFiles(rootDir, abs, out)) return false;
++    } else if (st.isFile()) {
++      out.push(relative(rootDir, abs).split("\\").join("/"));
++    } else {
++      return false;
++    }
++  }
++  return true;
++}
++
++/** Resolves an active local-update bundled-skills overlay directory after full fail-closed containment and SHA-256 verification. */
++export function resolveVerifiedLocalUpdateSkillsDir(
++  env: NodeJS.ProcessEnv = process.env,
++  dataDir: string = DATA_DIR,
++): string | null {
++  if (
++    env.OMB_DISABLE_LOCAL_UPDATES === "1" ||
++    env.OMB_LOCAL_UPDATE_DISABLE === "1" ||
++    env.OMB_HOSTED === "1" ||
++    env.OMB_CLOUD_HOME === "1"
++  ) {
++    return null;
++  }
++  const activeRelease = env.OMB_LOCAL_UPDATE_RELEASE?.trim();
++  if (!activeRelease) return null;
++  const updatesRoot = join(dataDir, "local-updates");
++  const activePath = join(updatesRoot, "active.json");
++  if (!existsSync(activePath)) return null;
++  let active: Record<string, unknown>;
++  try {
++    const parsed = JSON.parse(readFileSync(activePath, "utf8")) as unknown;
++    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
++    active = parsed as Record<string, unknown>;
++  } catch {
++    return null;
++  }
++  if (active.releaseId !== activeRelease) return null;
++  const rawSkillsDir = typeof active.skillsDir === "string" ? active.skillsDir.trim() : "";
++  const manifestMap = active.skillsFilesSha256;
++  if (!rawSkillsDir || !manifestMap || typeof manifestMap !== "object" || Array.isArray(manifestMap)) return null;
++  let bundlesRoot: string;
++  let skillsDir: string;
++  try {
++    bundlesRoot = realpathSync(join(updatesRoot, "bundles"));
++    const st = lstatSync(rawSkillsDir);
++    if (!st.isDirectory() || st.isSymbolicLink()) return null;
++    skillsDir = realpathSync(rawSkillsDir);
++  } catch {
++    return null;
++  }
++  if (!isPathInside(bundlesRoot, skillsDir)) return null;
++  const actualFiles: string[] = [];
++  try {
++    if (!collectVerifiedOverlayFiles(skillsDir, skillsDir, actualFiles)) return null;
++  } catch {
++    return null;
++  }
++  const entries = Object.entries(manifestMap as Record<string, unknown>);
++  if (!actualFiles.length || entries.length !== actualFiles.length) return null;
++  for (const rel of actualFiles) {
++    const expected = (manifestMap as Record<string, unknown>)[rel];
++    if (typeof expected !== "string" || !SHA256_HEX.test(expected)) return null;
++    const target = resolve(skillsDir, rel);
++    if (!isPathInside(skillsDir, target)) return null;
++    try {
++      const actual = createHash("sha256").update(readFileSync(target)).digest("hex");
++      if (actual.toLowerCase() !== expected.toLowerCase()) return null;
++    } catch {
++      return null;
++    }
++  }
++  return skillsDir;
++}
++
++function loadBundledSkillsFromDir(root: string): BundledSkill[] {
    if (!existsSync(root)) return [];
    const skills: BundledSkill[] = [];
    for (const name of readdirSync(root).sort()) {
@@ -11954,7 +12669,34 @@ index 57adc5c..d6af1e1 100644
      const directory = join(root, name);
      const skill = loadSkillDirectory(directory);
      if (skill) skills.push(skill);
-@@ -96,6 +97,7 @@ export function loadUserSkills(root: string): BundledSkill[] {
+@@ -86,6 +175,26 @@ export function loadBundledSkills(root = process.env.OMB_SKILLS_DIR || join(proc
+   return skills;
+ }
+ 
++/** Merges a verified local-update skills overlay onto base bundled skills, letting overlay entries override matching ids. */
++export function mergeBundledSkillOverlays(base: readonly BundledSkill[], overlay: readonly BundledSkill[]): BundledSkill[] {
++  const byId = new Map(base.map((skill) => [skill.manifest.id, skill]));
++  for (const skill of overlay) byId.set(skill.manifest.id, skill);
++  return [...byId.values()];
++}
++
++export function loadBundledSkills(root?: string): BundledSkill[] {
++  const baseRoot = root ?? (process.env.OMB_SKILLS_DIR || join(process.cwd(), "skills"));
++  const base = loadBundledSkillsFromDir(baseRoot);
++  if (root !== undefined) return base;
++  const overlayDir = resolveVerifiedLocalUpdateSkillsDir();
++  if (!overlayDir) return base;
++  try {
++    return mergeBundledSkillOverlays(base, loadBundledSkillsFromDir(overlayDir));
++  } catch {
++    return base;
++  }
++}
++
+ export function loadUserSkills(root: string): BundledSkill[] {
+   if (!existsSync(root)) return [];
+   let names: string[];
+@@ -96,6 +205,7 @@ export function loadUserSkills(root: string): BundledSkill[] {
    }
    const skills: BundledSkill[] = [];
    for (const name of names) {
@@ -11962,7 +12704,7 @@ index 57adc5c..d6af1e1 100644
      try {
        const skill = loadSkillDirectory(join(root, name));
        if (skill) skills.push(skill);
-@@ -113,17 +115,63 @@ export function mergeSkills(bundled: readonly BundledSkill[], user: readonly Bun
+@@ -113,17 +223,63 @@ export function mergeSkills(bundled: readonly BundledSkill[], user: readonly Bun
    return [...byId.values()];
  }
  
@@ -12030,7 +12772,7 @@ index 57adc5c..d6af1e1 100644
  
 diff --git a/server/skill-macos-metadata.test.ts b/server/skill-macos-metadata.test.ts
 new file mode 100644
-index 0000000..cbae1ef
+index 0000000000000000000000000000000000000000..cbae1ef9a39f5b9e10ff24f89ab5e9176dd195ff
 --- /dev/null
 +++ b/server/skill-macos-metadata.test.ts
 @@ -0,0 +1,323 @@
@@ -12358,7 +13100,7 @@ index 0000000..cbae1ef
 +  });
 +});
 diff --git a/server/skill-review.e2e.test.ts b/server/skill-review.e2e.test.ts
-index bb78191..61d3447 100644
+index bb781911db32913a7eb5cb5718388564fb5b2a9e..61d34477fa98b9e031b2184358d498c7251a0532 100644
 --- a/server/skill-review.e2e.test.ts
 +++ b/server/skill-review.e2e.test.ts
 @@ -51,8 +51,14 @@ it("reviews a conversation in the background once its tool steps reach the thres
@@ -12396,7 +13138,7 @@ index bb78191..61d3447 100644
      const review = readFileSync(textLog, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { argv: string[]; prompt: string })
        .find((call) => call.prompt.includes(SKILL_REVIEW_MARKER));
 diff --git a/server/skill-review.ts b/server/skill-review.ts
-index 1f0ef6f..0215917 100644
+index 1f0ef6f0d4d928589b833dcb8baf88ccf48928c1..c36f9ee581016e77b9f591b93d3da14ac263dfc6 100644
 --- a/server/skill-review.ts
 +++ b/server/skill-review.ts
 @@ -7,6 +7,7 @@ import { mkdirSync, readFileSync } from "node:fs";
@@ -12519,12 +13261,13 @@ index 1f0ef6f..0215917 100644
    ].join("\n");
  }
  
-@@ -270,7 +279,28 @@ export function frontmatterName(skillMd: string): string | null {
+@@ -270,7 +279,30 @@ export function frontmatterName(skillMd: string): string | null {
    return line ? line[1]!.trim() : null;
  }
  
 -/** Updates only to shown learned skills (against the shown version), creates only under free names, one change per skill. */
 +const SAFE_REFERENCE_PATH = /^references\/[a-z0-9][a-z0-9._-]{0,63}\.md$/i;
++const RESERVED_REVIEW_REFERENCES = new Set(["references/script.md"]);
 +
 +function parseReviewReferences(raw: unknown): ReviewReferenceFile[] | null {
 +  if (raw === undefined || raw === null) return [];
@@ -12537,6 +13280,7 @@ index 1f0ef6f..0215917 100644
 +    const path = typeof rec.path === "string" ? rec.path.trim() : "";
 +    const content = typeof rec.content === "string" ? rec.content : "";
 +    if (!path || path.includes("..") || !SAFE_REFERENCE_PATH.test(path)) return null;
++    if (RESERVED_REVIEW_REFERENCES.has(path.toLowerCase())) return null;
 +    if (!content.trim() || seen.has(path)) continue;
 +    seen.add(path);
 +    out.push({ path, content });
@@ -12549,7 +13293,7 @@ index 1f0ef6f..0215917 100644
  export function parseSkillReview(text: string, skills: readonly ReviewSkill[], shown: ReadonlySet<string>): { changes: ReviewChange[]; note: string } {
    const parsed = jsonPayload(text);
    const object = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
-@@ -286,18 +316,23 @@ export function parseSkillReview(text: string, skills: readonly ReviewSkill[], s
+@@ -286,18 +318,23 @@ export function parseSkillReview(text: string, skills: readonly ReviewSkill[], s
      const action = typeof raw.action === "string" ? raw.action.trim().toLowerCase() : "";
      const skillMd = typeof raw.skill_md === "string" ? raw.skill_md : typeof raw.skillMd === "string" ? raw.skillMd : "";
      if ((action !== "create" && action !== "update") || !skillMd.trim()) continue;
@@ -12576,7 +13320,7 @@ index 1f0ef6f..0215917 100644
      }
      touched.add(name);
    }
-@@ -442,6 +477,14 @@ export function createSkillReview(deps: SkillReviewDeps): SkillReview {
+@@ -442,6 +479,14 @@ export function createSkillReview(deps: SkillReviewDeps): SkillReview {
      }
      const applied: string[] = [];
      for (const change of pending.changes) {
@@ -12592,7 +13336,7 @@ index 1f0ef6f..0215917 100644
          log(`${botId}: left "${change.name}" alone — it changed after the review read it`);
          continue;
 diff --git a/server/skill-share.ts b/server/skill-share.ts
-index b7df633..c370f84 100644
+index b7df633492feb97cedf9d7252f488fedcd5412da..c370f84b516048432cac2c4a0f8982002931f704 100644
 --- a/server/skill-share.ts
 +++ b/server/skill-share.ts
 @@ -24,6 +24,7 @@ import {
@@ -12618,7 +13362,7 @@ index b7df633..c370f84 100644
        return { error: "could not read the stored SKILL.md" };
      }
 diff --git a/server/skill-storage.ts b/server/skill-storage.ts
-index 4bc9178..be3c597 100644
+index 4bc917885c67a86a5f46b6a98e8a903dbd0aa9d5..be3c5972c02859d35037bf12c27b68346755ccc5 100644
 --- a/server/skill-storage.ts
 +++ b/server/skill-storage.ts
 @@ -45,6 +45,22 @@ export const REFERENCES_ADVICE =
@@ -12663,7 +13407,7 @@ index 4bc9178..be3c597 100644
      if (entries.length !== expected.length || entries.some((entry, index) => entry !== expected[index])) return false;
      const file = join(directory, "SKILL.md");
 diff --git a/server/skill-task-links.ts b/server/skill-task-links.ts
-index bdd804c..fb324a1 100644
+index bdd804cafd2dd13ed46ef40181ea8c79bf1d175b..fb324a14e6bf814b1f38a8b5bcf0cfbed318c325 100644
 --- a/server/skill-task-links.ts
 +++ b/server/skill-task-links.ts
 @@ -1,10 +1,42 @@
@@ -12755,7 +13499,7 @@ index bdd804c..fb324a1 100644
    return folder;
  }
 diff --git a/server/skills-library-migration.ts b/server/skills-library-migration.ts
-index 8662ca9..29e89bd 100644
+index 8662ca9a772e9029164cc60ed84ff0e41f3185db..29e89bdacc44ef4dd7436ac9d818d605f5c90355 100644
 --- a/server/skills-library-migration.ts
 +++ b/server/skills-library-migration.ts
 @@ -11,6 +11,7 @@ import {
@@ -12777,7 +13521,7 @@ index 8662ca9..29e89bd 100644
          continue;
        }
 diff --git a/server/skills.ts b/server/skills.ts
-index f9eae58..51fd83e 100644
+index f9eae584ae39368b3b060931a390e3fd6b4409a5..a7deef322c6b205353104c69ee57c4bdc704caf0 100644
 --- a/server/skills.ts
 +++ b/server/skills.ts
 @@ -29,14 +29,21 @@ import {
@@ -12867,8 +13611,23 @@ index f9eae58..51fd83e 100644
    const candidate = redactedFiles.find((file) => file.path === "SKILL.md" || file.path.endsWith("/SKILL.md"));
    if (candidate && Buffer.byteLength(candidate.content, "utf8") > STAGED_SKILL_FILE_MAX_BYTES) {
      const attempted = Buffer.byteLength(candidate.content, "utf8");
+@@ -1292,6 +1318,14 @@ export function skillsSystemPrompt(botId: string, assignedLibrary?: readonly str
+   return block(lines, omitted.length);
+ }
+ 
++/** SKILL.md of a named private (bot-owned) skill that is enabled and hash-intact for the bot. */
++export function privateEnabledSkillFile(botId: string, name: string): string | null {
++  const manifest = readManifest(botId);
++  const entry = manifest[name];
++  if (!entry?.enabled || !skillContentMatches(botId, name, entry)) return null;
++  return join(skillTarget(workspaceDir(botId), name, entry), "SKILL.md");
++}
++
+ export function enabledSkillFile(botId: string, name: string, assignedLibrary?: readonly string[]): string | null {
+   return enabledSkillFiles(botId, [name], assignedLibrary).get(name) ?? null;
+ }
 diff --git a/server/system-prompt.ts b/server/system-prompt.ts
-index b55c843..9c1824b 100644
+index b55c843a362c415f30f0b7071454056d43afa1ad..620cfe7668360ec900390609827ce305bbb7ce47 100644
 --- a/server/system-prompt.ts
 +++ b/server/system-prompt.ts
 @@ -1,5 +1,5 @@
@@ -12938,7 +13697,7 @@ index b55c843..9c1824b 100644
  }
  
  export const CLOUD_HOME_PLACE = "the user's My Cloud, their always-on OpenMausBot in the cloud, not on their own computer";
-@@ -295,7 +317,7 @@ export const BASH_MAX_TIMEOUT_MS = 24 * 60 * 60_000;
+@@ -295,14 +317,14 @@ export const BASH_MAX_TIMEOUT_MS = 24 * 60 * 60_000;
  /** The default cap; a person's own BASH_MAX_TIMEOUT_MS can be lower, so the guidance names this as the most it allows. */
  export const BASH_MAX_TIMEOUT_TEXT = `${BASH_MAX_TIMEOUT_MS}, which is ${BASH_MAX_TIMEOUT_MS / 60_000} minutes, unless a lower limit is set here`;
  const LONG_COMMANDS_TEXT =
@@ -12947,8 +13706,16 @@ index b55c843..9c1824b 100644
  const VM_LONG_COMMANDS_TEXT =
    " In your Local VM, vm_exec takes `timeout_seconds` instead (default 60, at most 300). The VM keeps running between calls, so a job longer than that may start detached inside it (`nohup <command> > /tmp/<job>.log 2>&1 &`); check its log with later vm_exec calls.";
  export function longCommandsPrompt(computer: ComputerPromptKind | null): string {
+   return LONG_COMMANDS_TEXT + (computer === "vm-private" || computer === "vm-shared" ? VM_LONG_COMMANDS_TEXT : "");
+ }
+ export const THREADS_PROMPT =
+-  " A thread is one conversation with its own history and run, a row under its bot; several can run at once. start_thread opens one on yourself for separate work; coordinate_bots with thread \"new\" gives a teammate a job in a fresh one; list_threads shows how yours are going. Write a thread's title as #Title so it links. Never use a ticket comment, note or room post as a stand-in for a thread. When the person says to burst something, or a request is clearly many independent items in parallel, use burst: it shows a card, nothing runs until they press Run, and results come back here as one merged reply.";
++  " A thread is one conversation with its own history and run, a row under its bot; several can run at once. start_thread opens one on yourself for separate work; coordinate_bots with thread \"new\" gives a teammate a job in a fresh one; list_threads shows how yours are going. Write a thread's title as #Title so it links. Never use a ticket comment, note or room post as a stand-in for a thread. When the person asks for a swarm, or a request is clearly many independent items in parallel, use swarm: it shows a card, nothing runs until they press Run, and results come back here as one merged reply.";
+ export const WIDGET_PROMPT =
+   " Unless the person asked (here or in your instructions) to check with them first, ask only what you cannot find or sensibly default, one thing at a time. For a pick among a few options (a time, a day, a choice), use show_widget: a Card with a Row of Buttons, one per option, whose onClickAction sends that option in one tap, at most six; the caption may say they can also type. To change something that exists (routine, reminder, booking, setting), show a form prefilled with its current values (each field's defaultValue), captioned as the current setting, with a confirm button that saves the change. Use a multi-field form only for that or when several required details truly cannot be defaulted. A plain yes or no needs no widget: ask in one short sentence; a word or 👍/👎 on your message comes back as their reply. Data and comparisons go in a markdown table, not a widget.";
+ const APPLIED_RESULT_PROMPT =
 diff --git a/server/team-setup-requests.test.ts b/server/team-setup-requests.test.ts
-index d05587c..78d65af 100644
+index d05587c7022116844b80cb27aefecbe7b000ba51..78d65af072f96afa48a9dd1e78328449d6af4ceb 100644
 --- a/server/team-setup-requests.test.ts
 +++ b/server/team-setup-requests.test.ts
 @@ -120,27 +120,30 @@ describe("reviewed Chief team setup", () => {
@@ -12991,7 +13758,7 @@ index d05587c..78d65af 100644
      if (change === "busy") h.peer.busy = true;
      if (change === "revision") h.peer.chiefOfStaff = true;
 diff --git a/server/team-setup-requests.ts b/server/team-setup-requests.ts
-index 57844da..08996fe 100644
+index 57844dafe62ceb919a612abb69b1702d328f4b3d..08996fe44936124e638f4c2ab9057abecd6cbfed 100644
 --- a/server/team-setup-requests.ts
 +++ b/server/team-setup-requests.ts
 @@ -7,6 +7,7 @@ import { fitsOnOneLine, parseBotProfilePatch } from "./bot-profile.ts";
@@ -13031,7 +13798,7 @@ index 57844da..08996fe 100644
        const bot = this.options.store.bot(id);
        if (bot) recordProfileChange(id, actor, via, profile, profileSnapshot(bot));
 diff --git a/shared/skill-fit.ts b/shared/skill-fit.ts
-index 007ef8c..64ba163 100644
+index 007ef8c89856841c8535403f05ddc583760f5d36..64ba1632189be46e803911352a5453ada27b2c5d 100644
 --- a/shared/skill-fit.ts
 +++ b/shared/skill-fit.ts
 @@ -14,13 +14,45 @@ const COMMON = new Set([
@@ -13086,7 +13853,7 @@ index 007ef8c..64ba163 100644
  }
  
 diff --git a/shared/skill-md.ts b/shared/skill-md.ts
-index 5df7cb4..1ec8623 100644
+index 5df7cb425c0fc68c71d49a8b13d75c1dd8c10cf1..1ec862397ec60082f1ba4d2f83327baea5551745 100644
 --- a/shared/skill-md.ts
 +++ b/shared/skill-md.ts
 @@ -9,6 +9,41 @@ export const SKILL_NAME_MAX = 64;
@@ -13132,7 +13899,7 @@ index 5df7cb4..1ec8623 100644
  export function isSkillName(name: string): boolean {
    return name.length >= 1 && name.length <= SKILL_NAME_MAX && SKILL_NAME.test(name);
 diff --git a/skills/data-dashboards/manifest.json b/skills/data-dashboards/manifest.json
-index 0690838..100a4ef 100644
+index 069083869e21de6656badcc92460ad702f5ef771..100a4ef3e631045564259a01e682717a75b126fc 100644
 --- a/skills/data-dashboards/manifest.json
 +++ b/skills/data-dashboards/manifest.json
 @@ -6,23 +6,33 @@
@@ -13178,7 +13945,7 @@ index 0690838..100a4ef 100644
    "requiredCapabilities": []
  }
 diff --git a/skills/openmausbot-docs/manifest.json b/skills/openmausbot-docs/manifest.json
-index 0934aa0..436d3d0 100644
+index 0934aa08c7348ca576169a3534c012100c9ae231..436d3d08a884539ca9757fbd9f726d81cd4376eb 100644
 --- a/skills/openmausbot-docs/manifest.json
 +++ b/skills/openmausbot-docs/manifest.json
 @@ -5,15 +5,25 @@

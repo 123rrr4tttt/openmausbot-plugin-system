@@ -1,0 +1,1188 @@
+diff --git a/docs/approval-levels.md b/docs/approval-levels.md
+index 6cb0dcbcbcc7e60c5c2d230945046695fe293504..d5b26380eb9b62f533ae76fffaff9aeaea30faad 100644
+--- a/docs/approval-levels.md
++++ b/docs/approval-levels.md
+@@ -32,7 +32,7 @@ from the operator's dedicated policy.
+ 
+ **A thread a bot opens from a conversation takes that conversation's level**
+ when the conversation has one of its own that differs from the bot's: its own
+-`start_thread` (with `report_back` too), a burst's parts, and a teammate's new
++`start_thread` (with `report_back` too), a swarm's parts, and a teammate's new
+ thread or work thread opened by a hand-off (`coordinate_bots`, `start_thread`
+ on a teammate). It works both ways: a chat set to Full access in its composer
+ opens Full access threads even on a bot saved at Ask, and a chat at Ask opens
+diff --git a/docs/self-hosting.md b/docs/self-hosting.md
+index b818b340d1066434a1c8ee9c480f055b8f0fee7b..b996b8bff6a05f144ff259d35d46dcc2deefa5c6 100644
+--- a/docs/self-hosting.md
++++ b/docs/self-hosting.md
+@@ -1858,7 +1858,7 @@ routine's run row, or in the Chief's "Problems to look at" chat.
+ | `OMB_CHIEF_INCIDENT_TURNS_PER_HOUR` | `6` | The turns a Chief of Staff is started for problems in an hour, across all the chats it hears about. Past that, the Chief is not started: you are notified of each such problem, and one line in its "Problems to look at" chat counts them, names the first five chats they came from and links the newest. From `1`. |
+ | `OMB_STARTUP_ROUTINE_GAP_MS` | `1800000` (30 minutes) | On a server not started by the desktop app, how soon after the start that last ran them routines set to "Also run when OpenMausBot starts" may run again. A start within that time leaves one row per routine: "Not run at 4 starts because OpenMausBot started again soon after the start that last ran it". `0` runs them at every start. |
+ | `OMB_ROUTINE_RESTART_STAGGER_MS` | `30000` (30 seconds) | The time between the runs a restart cut off as each starts again, so they do not all start at once. From `0`. |
+-| `OMB_BURST_PART_MAX_RESTARTS` | `2` | The times a burst's part, or its merge, starts again after a restart cut it off. Past that the part fails with "Not started again: OpenMausBot restarted while this part ran 3 times.", and the parts are posted as they came instead of merged. From `0`. |
++| `OMB_BURST_PART_MAX_RESTARTS` | `2` | The times a swarm's part, or its merge, starts again after a restart cut it off. Past that the part fails with "Not started again: OpenMausBot restarted while this part ran 3 times.", and the parts are posted as they came instead of merged. From `0`. |
+ | `OMB_ROUTINE_RUN_LIMIT_HOURS` | `3` | The hours of work a routine run may do when its routine sets no limit of its own. From `1` to `24`. |
+ | `OMB_ROUTINE_GOAL_RUN_LIMIT_HOURS` | `12` | The same for a room goal's run, which stays running across every member's turn. From `1` to `24`. |
+ 
+diff --git a/packages/phone-protocol/src/agents-tool-names.ts b/packages/phone-protocol/src/agents-tool-names.ts
+index 46de64ad2a3a53f920a632a5f5942917344a3e91..e27afd069238c02eef93e48c93935fe86d75e203 100644
+--- a/packages/phone-protocol/src/agents-tool-names.ts
++++ b/packages/phone-protocol/src/agents-tool-names.ts
+@@ -42,7 +42,11 @@ const as = (name: string, args: Args) => ({ name, arguments: args });
+ /** An id the call must carry to mean an update: empty when it was left out, so the tool refuses rather than creates. */
+ const required = (args: Args, key: string): Args => ({ ...args, [key]: args[key] ?? "" });
+ 
++/** A tool's earlier name, answered as the tool it became, and read as that tool in a saved tool selection. */
++export const RENAMED_AGENTS_TOOLS: Readonly<Record<string, string>> = { burst: "swarm" };
++
+ export const AGENTS_TOOL_ALIASES: Readonly<Record<string, AgentsAlias>> = {
++  ...Object.fromEntries(Object.entries(RENAMED_AGENTS_TOOLS).map(([old, tool]) => [old, { tools: [tool], resolve: (args: Args) => as(tool, args) }])),
+   list_triggers: { tools: ["trigger_info"], resolve: (args) => as("trigger_info", { ...args, action: "list" }) },
+   list_trigger_events: { tools: ["trigger_info"], resolve: (args) => as("trigger_info", { ...args, action: "events" }) },
+   create_trigger: { tools: ["trigger"], resolve: (args) => as("trigger", { ...args, action: "create" }) },
+@@ -87,6 +91,8 @@ function named(tool: string, member: string): string[] {
+ /** The names that identify an agents call in a tool selection. With no arguments (a tool being listed), one set per
+  * call the name can make. */
+ export function agentsCallIdentities(name: string, args?: unknown): string[][] {
++  const renamed = Object.entries(RENAMED_AGENTS_TOOLS).find(([old, tool]) => name === old || name === tool);
++  if (renamed) return [[renamed[1], renamed[0]]];
+   const alias = aliasOf(name);
+   if (alias) {
+     if (args === undefined) return alias.tools.map((tool) => named(tool, name));
+diff --git a/server/activity.ts b/server/activity.ts
+index 16f598c786b265b03fa1894b0898971bf154934a..fbc6a6baf671e3cd1c838083ab46aab5673ccd2a 100644
+--- a/server/activity.ts
++++ b/server/activity.ts
+@@ -144,7 +144,8 @@ const TEAM_ACTION_KEYS: Record<string, string> = {
+   run_workflow: "activity.tool.team.runWorkflow",
+   workflow_edit: "activity.tool.team.workflowEdit",
+   start_thread: "activity.tool.team.startThread",
+-  burst: "activity.tool.team.burst",
++  swarm: "activity.tool.team.burst",
++  burst: "activity.tool.team.burst", // the swarm tool's earlier name, in activity saved before it changed
+   tool_result_read: "activity.tool.team.toolResultRead",
+   unpublish_page: "activity.tool.team.unpublishPage",
+   update_html: "activity.tool.team.updateHtml",
+diff --git a/server/admission-golden.test.ts b/server/admission-golden.test.ts
+index f5387490443f4a6f90b316970f0ceee487a87fec..f0d09ea64a844dc8c61b6bf6af1124b1a38d9be8 100644
+--- a/server/admission-golden.test.ts
++++ b/server/admission-golden.test.ts
+@@ -15,6 +15,10 @@ describe("admission golden tables", () => {
+     expect(admit("direct-busy", { ...plain, followUp: "steer" })).toEqual({ action: "steer" });
+     expect(admit("direct-busy", { ...plain, followUp: "queue" })).toEqual({ action: "queue", chose: "queue" });
+     expect(admit("direct-busy", { ...plain, followUp: "restart" })).toEqual({ action: "queue", chose: "restart" });
++    // A command rewrites the text of the turn it starts, so it never joins a running one.
++    expect(admit("direct-busy", { ...plain, ownTurn: true })).toEqual({ action: "queue" });
++    expect(admit("direct-busy", { ...plain, ownTurn: true, followUp: "steer" })).toEqual({ action: "queue" });
++    expect(admit("direct-busy", { ...plain, ownTurn: true, followUp: "restart" })).toEqual({ action: "queue", chose: "restart" });
+     // A turn that cannot be steered queues whatever was asked; only restart still ends it.
+     expect(admit("direct-busy", { ...plain, engineCanSteer: false, followUp: "steer" })).toEqual({ action: "queue" });
+     expect(admit("direct-busy", { ...plain, engineCanSteer: false, followUp: "queue" })).toEqual({ action: "queue" });
+diff --git a/server/burst/burst-refused-model.e2e.test.ts b/server/burst/burst-refused-model.e2e.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..7872c2f06ef987ab1d9559e958a886de3cebdd95
+--- /dev/null
++++ b/server/burst/burst-refused-model.e2e.test.ts
+@@ -0,0 +1,95 @@
++// A swarm's parts start on the engine's small model. When the key may not use it, every part runs on the model of the
++// chat that asked instead, and neither that chat nor the bot is left on another model.
++import { createServer } from "node:http";
++import type { AddressInfo } from "node:net";
++import { expect, it } from "vitest";
++import { launchVerificationServer, runControlOmb } from "../../scripts/control-omb.ts";
++import { request } from "../../scripts/mcp-server.ts";
++import { readUsage } from "../usage-ledger.ts";
++
++const SOL = "gpt-5.4", TERRA = "gpt-5.2", LUNA = "gpt-5.4-mini";
++const PARTS = ["Acme", "Globex"];
++const on = (model: string) => ({ instanceId: "openai", model });
++
++type Item = { role: string; content?: unknown };
++const textOf = (item: Item | undefined): string => typeof item?.content === "string" ? item.content
++  : Array.isArray(item?.content) ? item.content.map((part: { text?: string }) => part.text ?? "").join("") : "";
++
++/** An OpenAI key whose project may not use Luna. `asked` holds the bot's turns, not the background text calls. */
++async function openAI() {
++  const asked: Array<{ model: string; user: string }> = [];
++  const server = createServer(async (req, res) => {
++    const json = (status: number, body: unknown) => { res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body)); };
++    if (req.url === "/v1/models") return json(200, { data: [SOL, TERRA, LUNA].map((id, age) => ({ id, created: 2_000_000_000 - age })) });
++    if (req.url !== "/v1/chat/completions") return json(404, { error: { message: "Not found" } });
++    let text = "";
++    for await (const chunk of req) text += chunk;
++    const { model, messages, tools, stream } = JSON.parse(text) as { model: string; messages: Item[]; tools?: Array<{ function: { name: string } }>; stream?: boolean };
++    const user = textOf(messages.findLast((message) => message.role === "user"));
++    if (tools?.length) asked.push({ model, user });
++    if (model === LUNA) return json(403, { error: { message: `Project \`proj_fixture\` does not have access to model \`${LUNA}\``, type: "invalid_request_error", param: null, code: "model_not_found" } });
++    // A server on this machine is given the agents tools behind use_tool.
++    const useTool = /SWARM-JOB[^\n]*$/.test(user) && messages.at(-1)!.role === "user" ? tools?.find((tool) => tool.function.name.endsWith("use_tool"))?.function.name : undefined;
++    const plan = { name: "swarm", arguments: { task: "Research companies", instructions: "Find when it was founded.", items: PARTS } };
++    const message = useTool
++      ? { role: "assistant", tool_calls: [{ index: 0, id: `call_${asked.length}`, type: "function", function: { name: useTool, arguments: JSON.stringify(plan) } }] }
++      : { role: "assistant", content: `Answered by ${model}.` };
++    const finish_reason = useTool ? "tool_calls" : "stop", usage = { prompt_tokens: 1_000, completion_tokens: 10, total_tokens: 1_010 };
++    if (!stream) return json(200, { choices: [{ index: 0, message, finish_reason }], usage });
++    res.writeHead(200, { "content-type": "text/event-stream" });
++    for (const chunk of [{ choices: [{ index: 0, delta: message, finish_reason }] }, { choices: [], usage }]) res.write(`data: ${JSON.stringify(chunk)}\n\n`);
++    res.end("data: [DONE]\n\n");
++  });
++  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
++  return {
++    asked, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`,
++    async close() { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); },
++  };
++}
++
++it("runs every part on the chat's own model when the key may not use the small one", async () => {
++  const provider = await openAI();
++  const session = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, undefined, [], undefined, undefined, (config) => {
++    config.instances.openai = { driver: "openai-compat", displayName: "OpenAI", config: { url: provider.url, key: "fixture-key", catalog: "openai" } };
++  }).catch(async (error: unknown) => { await provider.close(); throw error; });
++  const cli = (...args: string[]) => runControlOmb(args, { env: { OPENMAUSBOT_URL: session.info.url } }) as Promise<any>;
++  const api = (method: string, path: string, body?: unknown) =>
++    request(path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }, session.info.url) as Promise<any>;
++  const modelsFor = (text: string) => provider.asked.filter((one) => one.user.includes(text)).map((one) => one.model);
++  try {
++    await api("POST", "/api/instances/openai/refresh-models", {});
++    const { id, activeTaskId: chat } = (await cli("new-bot", "--name", "Researcher")).bot;
++    // The chat is on Terra. The bot is on Sol, and so are its new threads: the last model picked for a thread is Sol.
++    await api("PATCH", `/api/bots/${id}`, { modelSelection: on(SOL) });
++    await api("PATCH", `/api/bots/${id}/tasks/${chat}`, { modelSelection: on(TERRA), updateBotDefault: false });
++    const other = (await api("POST", `/api/bots/${id}/tasks`, { title: "Another thread" })).task.threadId;
++    await api("PATCH", `/api/bots/${id}/tasks/${other}`, { modelSelection: on(SOL), updateBotDefault: false });
++    const saved = async () => (await api("GET", "/api/bots")).bots.find((bot: any) => bot.id === id);
++    const cards = async () => (await api("GET", `/api/threads/${chat}/messages?limit=200`)).messages.filter((message: any) => message.kind === "burst").map((message: any) => message.burst);
++
++    await cli("send", "--bot", id, "--task", chat, "--text", "SWARM-JOB: research these two");
++    await expect.poll(cards, { timeout: 20_000 }).toMatchObject([{ phase: "preview", total: 2, modelName: `OpenAI · ${LUNA}` }]);
++    const { burstId } = (await cards())[0];
++    await api("POST", `/api/bursts/${burstId}/run`, {});
++    await expect.poll(async () => (await cards())[0].phase, { timeout: 30_000 }).toBe("done");
++    expect((await api("GET", `/api/bursts/${burstId}`)).children.map((part: any) => [part.title, part.status, part.error])).toEqual(PARTS.map((name) => [name, "done", undefined]));
++    for (const name of PARTS) expect(modelsFor(`This part: ${name}`), name).toEqual([LUNA, TERRA]);
++    expect(modelsFor("The swarm you ran")).toEqual([TERRA]);
++
++    const bot = await saved(), parts = bot.tasks.filter((task: any) => task.openedBy?.burstId === burstId);
++    expect({ bot: bot.modelSelection, newThreads: bot.newThreadModel, chat: bot.tasks.find((task: any) => task.threadId === chat).modelSelection, parts: parts.map((task: any) => task.modelSelection) })
++      .toEqual({ bot: on(SOL), newThreads: undefined, chat: on(TERRA), parts: [on(TERRA), on(TERRA)] });
++    const booked = () => readUsage(session.info.dataDir, { from: new Date(Date.now() - 86_400_000), to: new Date(Date.now() + 86_400_000) })
++      .filter((row) => parts.some((task: any) => task.threadId === row.threadId)).map((row) => row.model);
++    await expect.poll(booked, { timeout: 10_000 }).toEqual([TERRA, TERRA]);
++
++    // The refusal is remembered: the chat still answers on its own model, and its next swarm is planned on it.
++    expect((await cli("wait", "--bot", id, "--task", chat, "--timeout", "20")).status).toBe("settled");
++    await cli("send", "--bot", id, "--task", chat, "--text", "SWARM-JOB: and these two");
++    await expect.poll(cards, { timeout: 20_000 }).toMatchObject([{ phase: "done" }, { phase: "preview", modelName: `OpenAI · ${TERRA}` }]);
++    expect(new Set(modelsFor("SWARM-JOB: and these two"))).toEqual(new Set([TERRA]));
++  } finally {
++    await session.close();
++    await provider.close();
++  }
++}, 120_000);
+diff --git a/server/burst/burst.e2e.test.ts b/server/burst/burst.e2e.test.ts
+index e47704a604795fd384ff30cb0998ea0777ca14f6..41e989a7068005d092736f0230c95fac1ff4b4b1 100644
+--- a/server/burst/burst.e2e.test.ts
++++ b/server/burst/burst.e2e.test.ts
+@@ -17,10 +17,12 @@ it("previews, runs only on Run, and writes one merged result", async () => {
+     const planPath = join(session.info.dataDir, "room-plan.json");
+     writeFileSync(planPath, JSON.stringify({
+       [bot.id]: { script: [
+-        { key: "MERGE", match: ["The burst you ran"], reply: "MERGED: Acme, Globex and Initech." },
++        { key: "MERGE", match: ["The swarm you ran"], reply: "MERGED: Acme, Globex and Initech." },
+         ...PARTS.map((name) => ({ key: `PART-${name}`, match: [`This part: ${name}`], reply: `${name} was founded in 1990.` })),
+-        { key: "SLASH", match: ["The person used /burst for this request", "SLASH-JOB"], steps: [{ tool: "burst", arguments: { task: "Slash task", instructions: "Do it.", items: ["One", "Two"] } }], reply: "Press Run." },
+-        { key: "PROPOSE", match: ["BURST-JOB"], steps: [{ tool: "burst", arguments: { task: "Research companies", instructions: "Find when it was founded.", items: PARTS } }], reply: "Press Run to start." },
++        { key: "SLASH", match: ["The person used /swarm for this request", "SLASH-JOB"], steps: [{ tool: "swarm", arguments: { task: "Slash task", instructions: "Do it.", items: ["One", "Two"] } }], reply: "Press Run." },
++        // /burst and the burst tool are the earlier names: a person or an engine session may still use them.
++        { key: "ALIAS", match: ["The person used /swarm for this request", "ALIAS-JOB"], steps: [{ tool: "burst", arguments: { task: "Alias task", instructions: "Do it.", items: ["One", "Two"] } }], reply: "Press Run." },
++        { key: "PROPOSE", match: ["BURST-JOB"], steps: [{ tool: "swarm", arguments: { task: "Research companies", instructions: "Find when it was founded.", items: PARTS } }], reply: "Press Run to start." },
+       ] },
+     }));
+     const evidence = (): any[] => existsSync(`${planPath}.evidence.jsonl`)
+@@ -53,10 +55,14 @@ it("previews, runs only on Run, and writes one merged result", async () => {
+     const inbox = await api("/api/inbox", undefined, "GET");
+     expect(JSON.stringify(inbox)).toContain("MERGED: Acme, Globex and Initech.");
+ 
+-    await cli("send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", "/burst SLASH-JOB: two parts");
++    await cli("send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", "/swarm SLASH-JOB: two parts");
+     await expect.poll(async () => (await cards()).length, { timeout: 20_000 }).toBe(2);
+     expect((await cards())[1]).toMatchObject({ phase: "preview", total: 2, task: "Slash task" });
+-    expect((await lines()).some((message) => message.role === "user" && message.text === "/burst SLASH-JOB: two parts")).toBe(true);
++    expect((await lines()).some((message) => message.role === "user" && message.text === "/swarm SLASH-JOB: two parts")).toBe(true);
++
++    await cli("send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", "/burst ALIAS-JOB: two parts");
++    await expect.poll(async () => (await cards()).length, { timeout: 20_000 }).toBe(3);
++    expect((await cards())[2]).toMatchObject({ phase: "preview", total: 2, task: "Alias task" });
+   } finally {
+     await session.close();
+   }
+diff --git a/server/burst/command.test.ts b/server/burst/command.test.ts
+index 14e7e81bbe28030c333a3d5c7a70bb6702195fb2..8644f19eb40747ea840b39f4da7131cd8a5d8eae 100644
+--- a/server/burst/command.test.ts
++++ b/server/burst/command.test.ts
+@@ -2,25 +2,36 @@ import { describe, expect, it } from "vitest";
+ 
+ import { expandBurstTurnText, parseBurstCommand } from "./command.ts";
+ 
+-describe("/burst", () => {
++describe("/swarm", () => {
+   it("reads a request", () => {
++    expect(parseBurstCommand("/swarm research these 20 companies")).toEqual({ request: "research these 20 companies" });
++    expect(parseBurstCommand("  /SWARM\nline one\nline two ")).toEqual({ request: "line one\nline two" });
++  });
++
++  it("still reads /burst, its earlier name, as the same command", () => {
+     expect(parseBurstCommand("/burst research these 20 companies")).toEqual({ request: "research these 20 companies" });
+     expect(parseBurstCommand("  /BURST\nline one\nline two ")).toEqual({ request: "line one\nline two" });
++    expect(expandBurstTurnText("/burst research Acme and Globex")).toBe(expandBurstTurnText("/swarm research Acme and Globex"));
++    expect(expandBurstTurnText("/burst")).toBe(expandBurstTurnText("/swarm"));
+   });
+ 
+   it("leaves other text alone", () => {
++    expect(parseBurstCommand("swarm this")).toBeNull();
+     expect(parseBurstCommand("burst this")).toBeNull();
++    expect(parseBurstCommand("/swarming")).toBeNull();
+     expect(parseBurstCommand("/burstable")).toBeNull();
+     expect(expandBurstTurnText("hello")).toBe("hello");
+   });
+ 
+-  it("tells the bot to propose and not to do the work", () => {
++  it("tells the bot to propose and not to do the work, by the new names", () => {
+     const text = expandBurstTurnText("/burst research Acme and Globex");
+     expect(text).toContain("research Acme and Globex");
+-    expect(text).toContain("Call the burst tool");
++    expect(text).toContain("The person used /swarm for this request");
++    expect(text).toContain("Call the swarm tool");
++    expect(text).not.toMatch(/burst/i);
+   });
+ 
+   it("asks when there is nothing to run", () => {
+-    expect(expandBurstTurnText("/burst")).toContain("without a request");
++    expect(expandBurstTurnText("/swarm")).toContain("without a request");
+   });
+ });
+diff --git a/server/burst/command.ts b/server/burst/command.ts
+index 58b2c38e020d1c8bc4f8a7c133f8f394d14ff993..bb3d708b72ad5d1f032e38734dfbf5128b4b151d 100644
+--- a/server/burst/command.ts
++++ b/server/burst/command.ts
+@@ -1,5 +1,6 @@
+-// `/burst <task>`: like /setup, a rewrite of this turn's text only; the transcript keeps what the person typed.
+-const BURST_COMMAND = /^\/burst(?:\s+|$)([\s\S]*)$/i;
++// `/swarm <task>`: like /setup, a rewrite of this turn's text only; the transcript keeps what the person typed.
++// `/burst`, the command's earlier name, still works for people used to it, but no menu lists it.
++const BURST_COMMAND = /^\/(?:swarm|burst)(?:\s+|$)([\s\S]*)$/i;
+ 
+ export function parseBurstCommand(text: string): { request: string } | null {
+   const match = BURST_COMMAND.exec(text.trim());
+@@ -10,6 +11,6 @@ export function expandBurstTurnText(userText: string): string {
+   const burst = parseBurstCommand(userText);
+   if (!burst) return userText;
+   return burst.request
+-    ? `The person used /burst for this request: ${burst.request}\n\nCall the burst tool now with it: their list as items when they gave one, otherwise split it into one item per independent part yourself. Do none of the work here.`
+-    : "The person used /burst without a request. Ask them, in one short line, what they want run in parallel.";
++    ? `The person used /swarm for this request: ${burst.request}\n\nCall the swarm tool now with it: their list as items when they gave one, otherwise split it into one item per independent part yourself. Do none of the work here.`
++    : "The person used /swarm without a request. Ask them, in one short line, what they want run in parallel.";
+ }
+diff --git a/server/burst/manager.test.ts b/server/burst/manager.test.ts
+index 0b8bcfef665686d1e1c8822f0aff743415f1fb81..5f399a0624928730c44e09d5719d46d085121b52 100644
+--- a/server/burst/manager.test.ts
++++ b/server/burst/manager.test.ts
+@@ -102,7 +102,7 @@ describe("a burst", () => {
+     expect(manager.propose({ botId: "bot", threadId: "parent", task: "x", instructions: "", items: ["only one"], model: { instanceId: "i", model: "m" }, modelName: "m" })).toHaveProperty("refused");
+     const { burstId } = propose(items(2));
+     manager.run(burstId);
+-    expect(manager.run(burstId)).toEqual({ refused: "This burst has already started." });
++    expect(manager.run(burstId)).toEqual({ refused: "This swarm has already started." });
+   });
+ });
+ 
+diff --git a/server/burst/manager.ts b/server/burst/manager.ts
+index 1e69153ca878033aff1decca76824fb3188de8ed..ae2ca5186c3bb573fbab497f9fe8eff598f10197 100644
+--- a/server/burst/manager.ts
++++ b/server/burst/manager.ts
+@@ -75,7 +75,7 @@ const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+ const reasonOf = (text: string, fallback: string) => clip(oneLine(text) || fallback, REASON_MAX);
+ 
+ export function childOpening(burst: Pick<BurstRecord, "instructions" | "task">, child: Pick<BurstChild, "seq" | "item">, total: number): string {
+-  return `[Part ${child.seq + 1} of ${total} of a burst you run for this request: ${oneLine(burst.task)}. It is your own words, not the person's. Work on this part only and end with a clear result, since it will be merged with the others. Do not ask questions: if something is unclear, make a sensible choice and say so. Do not open other threads.]\n\n${burst.instructions}\n\nThis part: ${child.item}`;
++  return `[Part ${child.seq + 1} of ${total} of a swarm you run for this request: ${oneLine(burst.task)}. It is your own words, not the person's. Work on this part only and end with a clear result, since it will be merged with the others. Do not ask questions: if something is unclear, make a sensible choice and say so. Do not open other threads.]\n\n${burst.instructions}\n\nThis part: ${child.item}`;
+ }
+ 
+ export function mergePrompt(burst: Pick<BurstRecord, "task">, done: readonly BurstChild[], failed: readonly BurstChild[], cancelled: number): string {
+@@ -83,7 +83,7 @@ export function mergePrompt(burst: Pick<BurstRecord, "task">, done: readonly Bur
+   const parts = done.map((child) => `## ${child.title}\n${clip(child.result ?? "", each)}`);
+   const failures = failed.map((child) => `- ${child.title}: ${child.error ?? "it did not finish"}`);
+   const left = cancelled > 0 ? ` ${cancelled} more were cancelled.` : "";
+-  return `[The burst you ran for this request has finished: ${oneLine(burst.task)}. ${done.length} parts are done and ${failed.length} failed.${left} Write one merged result for the person here, in your own words, from the parts below: do not repeat the work or open threads. Then name every part that failed, and say why. Keep it as short as the result allows.]\n\n${parts.join("\n\n")}${failures.length ? `\n\nParts that failed:\n${failures.join("\n")}` : ""}`;
++  return `[The swarm you ran for this request has finished: ${oneLine(burst.task)}. ${done.length} parts are done and ${failed.length} failed.${left} Write one merged result for the person here, in your own words, from the parts below: do not repeat the work or open threads. Then name every part that failed, and say why. Keep it as short as the result allows.]\n\n${parts.join("\n\n")}${failures.length ? `\n\nParts that failed:\n${failures.join("\n")}` : ""}`;
+ }
+ 
+ type Slot = { burst: BurstRecord; child: BurstChild };
+@@ -264,8 +264,8 @@ export function createBurstManager(deps: BurstManagerDeps) {
+     propose(input: BurstProposal): BurstCardData | BurstRefusal {
+       const task = clip(oneLine(input.task), 500);
+       const items = input.items.map((item) => clip(item.trim(), ITEM_MAX)).filter(Boolean);
+-      if (!task) return { refused: "A burst needs a task." };
+-      if (items.length < 2) return { refused: "A burst needs at least two items. One item runs fine in this chat." };
++      if (!task) return { refused: "A swarm needs a task." };
++      if (items.length < 2) return { refused: "A swarm needs at least two items. One item runs fine in this chat." };
+       const kept = allowed(items);
+       const burst = store.create({ id: randomUUID(), botId: input.botId, threadId: input.threadId, task, instructions: input.instructions.trim().slice(0, INSTRUCTIONS_MAX),
+         model: input.model, modelName: input.modelName, requested: items.length, createdAt: now(), items: kept });
+@@ -274,10 +274,10 @@ export function createBurstManager(deps: BurstManagerDeps) {
+     /** Saves a change to a preview. Only a preview changes. */
+     edit(id: string, plan: { instructions?: string; items?: readonly string[] }): BurstCardData | BurstRefusal {
+       const burst = store.get(id);
+-      if (!burst) return { refused: "That burst is gone." };
+-      if (burst.phase !== "preview") return { refused: "This burst already ran." };
++      if (!burst) return { refused: "That swarm is gone." };
++      if (burst.phase !== "preview") return { refused: "This swarm already ran." };
+       const items = plan.items?.map((item) => clip(item.trim(), ITEM_MAX)).filter(Boolean);
+-      if (items && items.length < 2) return { refused: "A burst needs at least two items." };
++      if (items && items.length < 2) return { refused: "A swarm needs at least two items." };
+       const instructions = plan.instructions?.trim().slice(0, INSTRUCTIONS_MAX);
+       const next = store.replacePlan(id, { ...(instructions !== undefined ? { instructions } : {}), ...(items ? { items: allowed(items), requested: items.length } : {}) }) ?? burst;
+       return card(draw(next));
+@@ -285,8 +285,8 @@ export function createBurstManager(deps: BurstManagerDeps) {
+     /** Only a person's press reaches this. The plan is read again here, not taken from the preview. */
+     run(id: string): BurstCardData | BurstRefusal {
+       let burst = store.get(id);
+-      if (!burst) return { refused: "That burst is gone." };
+-      if (burst.phase !== "preview") return { refused: "This burst has already started." };
++      if (!burst) return { refused: "That swarm is gone." };
++      if (burst.phase !== "preview") return { refused: "This swarm has already started." };
+       const limit = deps.limits().maxTasks;
+       if (burst.counts.queued > limit) burst = store.replacePlan(id, { items: store.childrenIn(id, "queued").slice(0, limit).map((child) => child.item) }) ?? burst;
+       const running = store.update(id, { phase: "running" }) ?? burst;
+@@ -299,7 +299,7 @@ export function createBurstManager(deps: BurstManagerDeps) {
+     /** Cancel on the preview, or Cancel all once running. */
+     cancel(id: string): BurstCardData | BurstRefusal {
+       const burst = store.get(id);
+-      if (!burst) return { refused: "That burst is gone." };
++      if (!burst) return { refused: "That swarm is gone." };
+       if (burst.phase === "done" || burst.phase === "cancelled") return card(burst);
+       store.cancelQueued(id);
+       const stopping = store.childrenIn(id, "running");
+@@ -311,7 +311,7 @@ export function createBurstManager(deps: BurstManagerDeps) {
+     /** Failed parts run again, and the result is merged again. */
+     retryFailed(id: string): BurstCardData | BurstRefusal {
+       const burst = store.get(id);
+-      if (!burst) return { refused: "That burst is gone." };
++      if (!burst) return { refused: "That swarm is gone." };
+       if (burst.phase !== "running" && burst.phase !== "done") return { refused: "Nothing to retry right now." };
+       if (store.requeueFailed(id).length === 0) return { refused: "Nothing failed." };
+       const running = store.update(id, { phase: "running" }) ?? burst;
+diff --git a/server/commands-while-working.e2e.test.ts b/server/commands-while-working.e2e.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..356fb913c74d340eaf3dad71b93da37e706c9cb5
+--- /dev/null
++++ b/server/commands-while-working.e2e.test.ts
+@@ -0,0 +1,97 @@
++// A command sent while the bot works runs as that command once the turn ends. Each case holds the first turn open on a
++// gate file, so the send always lands inside a running turn that takes steering.
++import { existsSync, readFileSync, writeFileSync } from "node:fs";
++import { join } from "node:path";
++import { afterAll, beforeAll, expect, it } from "vitest";
++
++import { launchVerificationServer, runControlOmb, type VerificationServer } from "../scripts/control-omb.ts";
++import { request } from "../scripts/mcp-server.ts";
++import { hostTimeout } from "./testing/host-timeout.ts";
++
++let session: VerificationServer;
++beforeAll(async () => { session = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, { scripted: true }); }, hostTimeout(60_000));
++afterAll(async () => { await session?.close(); });
++
++const cli = (...args: string[]) => runControlOmb(args, { env: { OPENMAUSBOT_URL: session.info.url } }) as Promise<any>;
++const api = (method: string, path: string, body?: unknown) =>
++  request(path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }, session.info.url) as Promise<any>;
++
++async function workingBot(name: string) {
++  const bot = (await cli("new-bot", "--name", name)).bot;
++  const threadId: string = bot.activeTaskId;
++  const ready = join(session.info.dataDir, `${name}.ready`), gate = join(session.info.dataDir, `${name}.gate`);
++  writeFileSync(join(session.info.dataDir, "room-plan.json"), JSON.stringify({ [bot.id]: { script: [
++    { key: "FIRST", match: ["FIRST-JOB"], reply: "First done.", readyFile: ready, gateFile: gate, echoSteered: true },
++    { key: "SWARM", match: ["The person used /swarm for this request: TWO-PARTS"], reply: "Press Run.",
++      steps: [{ tool: "swarm", arguments: { task: "Two parts", instructions: "Do it.", items: ["One", "Two"] } }] },
++    { key: "OTHER", match: [], repeat: true, reply: "Read as ordinary text." },
++  ] } }));
++  const send = (text: string, extra: Record<string, unknown> = {}) => api("POST", `/api/bots/${bot.id}/messages`, { text, threadId, ...extra });
++  const rows = async () => (await api("GET", `/api/threads/${threadId}/messages?limit=100`)).messages as any[];
++  await send("FIRST-JOB");
++  await expect.poll(() => existsSync(ready), { timeout: hostTimeout(20_000) }).toBe(true);
++  const finish = () => writeFileSync(gate, "finish");
++  const swarmCard = () => expect.poll(async () => (await rows()).filter((row) => row.kind === "burst").map((row) => row.burst.task),
++    { timeout: hostTimeout(20_000) }).toEqual(["Two parts"]);
++  /** What the engine was handed for each turn that has ended. */
++  const prompts = () => readFileSync(join(session.info.dataDir, "room-plan.json.evidence.jsonl"), "utf8").trim().split("\n")
++    .map((line) => JSON.parse(line)).filter((turn) => turn.botId === bot.id).map((turn) => ({ prompt: JSON.stringify(turn.prompt), system: String(turn.system) }));
++  return { bot, threadId, send, rows, finish, swarmCard, prompts };
++}
++
++it.each(["swarm", "burst"])("runs /%s after the turn it was sent into, instead of steering it as text", async (command) => {
++  const { send, rows, finish, swarmCard } = await workingBot(`Sent ${command}`);
++  const receipt = await send(`/${command} TWO-PARTS`, { followUp: "steer" });
++  expect(receipt.queued).toBe(true);
++  expect(receipt.steered).toBeUndefined();
++  finish();
++  await swarmCard();
++  const texts = (await rows()).filter((row) => row.kind === "text").map((row) => row.text);
++  expect(texts).toContain("First done.");
++  expect(texts.filter((text) => text === `/${command} TWO-PARTS`)).toHaveLength(1);
++}, hostTimeout(90_000));
++
++it("still steers an ordinary message into the running turn", async () => {
++  const { send, rows, finish } = await workingBot("Ordinary");
++  expect((await send("one more thing", { followUp: "steer" })).steered).toBe(true);
++  finish();
++  await expect.poll(async () => (await rows()).some((row) => row.role === "bot" && row.text === "First done. + steered: one more thing"),
++    { timeout: hostTimeout(20_000) }).toBe(true);
++}, hostTimeout(90_000));
++
++it("keeps a queued command apart from the messages queued around it", async () => {
++  const { send, finish, swarmCard } = await workingBot("Neighbours");
++  await send("hello there", { followUp: "queue" });
++  await send("/swarm TWO-PARTS", { followUp: "queue" });
++  await send("thanks", { followUp: "queue" });
++  finish();
++  await swarmCard();
++}, hostTimeout(90_000));
++
++it("runs a queued command that replies to an earlier message", async () => {
++  const { send, rows, finish, swarmCard, prompts } = await workingBot("Reply");
++  const first = (await rows()).find((row) => row.text === "FIRST-JOB");
++  await send("/swarm TWO-PARTS", { replyToId: first.id, followUp: "queue" });
++  finish();
++  await swarmCard();
++  await expect.poll(() => prompts().length, { timeout: hostTimeout(20_000) }).toBe(2);
++  expect(prompts()[1]!.prompt).toContain("quoted excerpt");
++}, hostTimeout(90_000));
++
++it("coaches a /setup sent while the bot works, once its own turn starts", async () => {
++  const { send, finish, prompts } = await workingBot("Setup");
++  expect((await send("/setup sort my inbox", { followUp: "steer" })).queued).toBe(true);
++  finish();
++  await expect.poll(() => prompts().length, { timeout: hostTimeout(20_000) }).toBe(2);
++  expect(prompts()[1]!.prompt).toContain("Set yourself up for this job: sort my inbox");
++}, hostTimeout(90_000));
++
++it("keeps a queued command queued when it is asked to join the running turn", async () => {
++  const { bot, threadId, send, finish, swarmCard } = await workingBot("Join");
++  const { queueId } = await send("/swarm TWO-PARTS", { followUp: "queue" });
++  const joined = await api("POST", `/api/bots/${bot.id}/queue/${queueId}/steer`, { threadId });
++  expect(joined.queued).toBe(true);
++  expect(joined.steered).toBeUndefined();
++  finish();
++  await swarmCard();
++}, hostTimeout(90_000));
+diff --git a/server/drivers/agents-aliases.test.ts b/server/drivers/agents-aliases.test.ts
+index 37a979de8b206f51e9e293828916c4b2466d301b..f3d4a7577e08aded51c955f42c515e27bc6f881b 100644
+--- a/server/drivers/agents-aliases.test.ts
++++ b/server/drivers/agents-aliases.test.ts
+@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
+ 
+ import { isOutboundTool } from "../../shared/outbound.ts";
+ import { WIDGET_SAMPLES } from "../../shared/widget-samples.ts";
+-import { AGENTS_ACTION_TOOLS, AGENTS_TOOL_ALIASES, agentsCallIdentities, agentsCallMember, resolveAgentsCall } from "../../shared/agents-tool-names.ts";
++import { AGENTS_ACTION_TOOLS, AGENTS_TOOL_ALIASES, agentsCallIdentities, agentsCallMember, RENAMED_AGENTS_TOOLS, resolveAgentsCall } from "../../shared/agents-tool-names.ts";
+ import { allowsTool } from "../../shared/tool-scope.ts";
+ import { isReadOnlyAgentTool } from "../agent-tool-policy.ts";
+ import { callTool, type ToolCallContext } from "./agents-call.ts";
+@@ -46,9 +46,9 @@ async function run(name: string, args: Json) {
+ }
+ 
+ describe("the agents tools' aliases", () => {
+-  it("cover every member of every action tool that is not listed under its own name, and nothing else", () => {
++  it("cover every member of every action tool that is not listed under its own name, and every earlier tool name, and nothing else", () => {
+     const members = [...new Set(Object.values(AGENTS_ACTION_TOOLS).flatMap((tool) => tool.members))].filter((member) => !LISTED.has(member));
+-    expect(Object.keys(AGENTS_TOOL_ALIASES).sort()).toEqual(members.sort());
++    expect(Object.keys(AGENTS_TOOL_ALIASES).sort()).toEqual([...members, ...Object.keys(RENAMED_AGENTS_TOOLS)].sort());
+     expect(Object.keys(CALLS).sort()).toEqual(members.sort());
+     for (const [alias, { tools }] of Object.entries(AGENTS_TOOL_ALIASES)) {
+       expect(LISTED.has(alias), alias).toBe(false);
+@@ -84,6 +84,19 @@ describe("the agents tools' aliases", () => {
+     expect((await run("manage_trigger", { ...deleted, changes: { name: "A" } })).result).toEqual({ text: "delete_trigger takes only trigger_id and for_bot_id.", isError: true });
+   });
+ 
++  it("answer burst, the swarm tool's earlier name, as swarm, and a selection naming either governs both", async () => {
++    const args = { task: "Research", instructions: "Find when each was founded.", items: ["Acme", "Globex"] };
++    expect(LISTED.has("swarm")).toBe(true);
++    expect(resolveAgentsCall("burst", args)).toEqual({ name: "swarm", arguments: args });
++    expect(await run("burst", args)).toEqual(await run("swarm", args));
++    for (const selector of ["mcp:agents:burst", "mcp:agents:swarm"]) {
++      for (const name of ["burst", "swarm"]) {
++        expect(allowsTool({ deny: [selector] }, { kind: "mcp", server: "agents", name }, args), `${selector} ${name}`).toBe(false);
++        expect(allowsTool({ allow: [selector] }, { kind: "mcp", server: "agents", name }), `${selector} ${name}`).toBe(true);
++      }
++    }
++  });
++
+   it("run only where the action tool is listed, as the proxy's unknown-tool check sees them", async () => {
+     const call = (env: Record<string, string>, name: string) => agentsMcp({ ...EVERYTHING, OMB_HARNESS_URL: "http://127.0.0.1:9", ...env })(
+       { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: CALLS[name] } } as Json,
+diff --git a/server/drivers/agents-burst-tool.ts b/server/drivers/agents-burst-tool.ts
+index 81919091fade5fab5afe5ea8635759f1321b45cf..fc616209efab364f1f50d94c2e078a0d9c344bce 100644
+--- a/server/drivers/agents-burst-tool.ts
++++ b/server/drivers/agents-burst-tool.ts
+@@ -4,9 +4,9 @@ export async function callBurstTool(args: Record<string, unknown>, api: BurstApi
+   const task = String(args.task ?? "").trim();
+   const instructions = String(args.instructions ?? "").trim();
+   const items = Array.isArray(args.items) ? args.items.map((item) => String(item ?? "").trim()).filter(Boolean) : [];
+-  if (!task || !instructions || items.length === 0) return { text: "burst needs task, instructions and items, one item per part.", isError: true };
++  if (!task || !instructions || items.length === 0) return { text: "swarm needs task, instructions and items, one item per part.", isError: true };
+   const r = await api("/api/internal/bursts", { method: "POST", body: JSON.stringify({ task, instructions, items }) });
+-  if (r.error) return { text: `Couldn't propose that burst: ${String(r.error)}`, isError: true };
++  if (r.error) return { text: `Couldn't propose that swarm: ${String(r.error)}`, isError: true };
+   const cut = Number(r.requested) > Number(r.total) ? ` The plan runs ${String(r.total)} of the ${String(r.requested)} you listed.` : "";
+-  return { text: `Burst proposed: ${String(r.total)} parts, ${String(r.parallel)} at once, on ${String(r.modelName)}.${cut} A card with Run, Edit and Cancel is in the chat. Nothing runs until the person presses Run: say so in one short line and end your turn; do not do the work here.` };
++  return { text: `Swarm proposed: ${String(r.total)} parts, ${String(r.parallel)} at once, on ${String(r.modelName)}.${cut} A card with Run, Edit and Cancel is in the chat. Nothing runs until the person presses Run: say so in one short line and end your turn; do not do the work here.` };
+ }
+diff --git a/server/drivers/agents-catalog-wire.test.ts b/server/drivers/agents-catalog-wire.test.ts
+index 3ea56aabfaf494188e30a4dcc10b4e1b3a768a27..6289b7a3141545177f468174bb53766d3d5027b1 100644
+--- a/server/drivers/agents-catalog-wire.test.ts
++++ b/server/drivers/agents-catalog-wire.test.ts
+@@ -370,7 +370,7 @@ describe("agents proxy tools/list golden", () => {
+     const names = (name: string) => toolsOf(wires[name]!).map((tool) => tool.name);
+     expect(names("default+no-computer-pick")).toEqual(names("default").filter((tool) => tool !== "select_computer"));
+     for (const name of ["default", "non-chief"]) {
+-      expect(names(`${name}+room`), name).toEqual(names(name).filter((tool) => !["select_computer", "wait_until", "list_waits", "cancel_wait", "check_back", "burst", "rename_thread"].includes(tool)));
++      expect(names(`${name}+room`), name).toEqual(names(name).filter((tool) => !["select_computer", "wait_until", "list_waits", "cancel_wait", "check_back", "swarm", "rename_thread"].includes(tool)));
+     }
+     for (const [name, profile] of Object.entries(PROFILES)) {
+       expect(names(name).includes("select_computer"), name).toBe(profile.env.OMB_COMPUTER_SELECTION === "1");
+diff --git a/server/drivers/agents-tool-groups.ts b/server/drivers/agents-tool-groups.ts
+index 4fc2bd790efa155364c8de8da8156590d64181d6..5bdd7155086f155beab0eae5b6ab7113eff35afb 100644
+--- a/server/drivers/agents-tool-groups.ts
++++ b/server/drivers/agents-tool-groups.ts
+@@ -28,7 +28,7 @@ export const OWN_SWITCH_TOOLS: Readonly<Record<"memory" | "research", ReadonlySe
+ export const CORE_TOOLS: ReadonlySet<string> = new Set([
+   "tool_result_read", "list_shared_computers", "shared_computer", "ask_for_computer", "list_room_targets", "coordinate_bots",
+   "assignment_status", "list_bots", "usage_limits", "list_rooms", "select_computer", "reset_cloud_computer", "list_threads",
+-  "close_thread", "rename_thread", "start_thread", "burst", "list_models", "vm_exec", "attach_file", "show_widget", "create_options_card",
++  "close_thread", "rename_thread", "start_thread", "swarm", "list_models", "vm_exec", "attach_file", "show_widget", "create_options_card",
+   "post_to_room", "post_to_thread", "create_bot", "list_team_setup", "list_team_library", "propose_team_setup",
+   "propose_bot_deletion", "manage_room", "request_credential", "request_sign_in", "fill_login", "send_voice_note", "decide",
+   "extract", "what_changed", "message_person", "report_bug", "retry_thread", "session_search", "trigger_info", "trigger", "delete_trigger",
+diff --git a/server/host/burst-host.test.ts b/server/host/burst-host.test.ts
+index 6bcf36a1073549aeead78dd94e2544aa8460a3aa..3f7386f0a5efbfb61cf2c4d1fcf3f0e97416c470 100644
+--- a/server/host/burst-host.test.ts
++++ b/server/host/burst-host.test.ts
+@@ -39,10 +39,10 @@ describe("burst host", () => {
+     const card = propose(made, Array.from({ length: 20 }, (_, i) => `Item ${i}`)) as BurstCardData;
+     expect(card).toMatchObject({ total: 10, requested: 20, parallel: 2, taskLimit: 10, smallPlan: true });
+     expect([...messages.values()]).toHaveLength(1);
+-    expect(messages.get("m-0")).toMatchObject({ kind: "burst", role: "bot", burst: { total: 10 }, text: "Burst ready: 10 tasks. Press Run on its card to start." });
++    expect(messages.get("m-0")).toMatchObject({ kind: "burst", role: "bot", burst: { total: 10 }, text: "Swarm ready: 10 tasks. Press Run on its card to start." });
+     made.cancel(card.burstId);
+     expect([...messages.values()]).toHaveLength(1);
+-    expect(messages.get("m-0")).toMatchObject({ burst: { phase: "cancelled" }, text: "Burst cancelled." });
++    expect(messages.get("m-0")).toMatchObject({ burst: { phase: "cancelled" }, text: "Swarm cancelled." });
+   });
+ 
+   it("gives an open-source install its own number with no plan check", () => {
+diff --git a/server/host/burst-host.ts b/server/host/burst-host.ts
+index 037268cf4e9c71c81a8bad50d8f8a6a288651f2a..a6c85feff6575305445841fc257ecc8b43a13745 100644
+--- a/server/host/burst-host.ts
++++ b/server/host/burst-host.ts
+@@ -95,7 +95,7 @@ export function createBurstHost(deps: BurstHostDeps): BurstManager & { model(bot
+         onSettled: (result) => { done(outcomeOf(result)); }, onDispatchError: (message) => { done({ ok: false, text: message }); } }).then(() => undefined);
+     },
+     stopChild(burst, child) {
+-      if (child.threadId) deps.stop(burst.botId, child.threadId, "The person cancelled this burst.");
++      if (child.threadId) deps.stop(burst.botId, child.threadId, "The person cancelled this swarm.");
+     },
+     async startMerge(burst, text, done) {
+       if (!store.bot(burst.botId)) throw new Error("The bot is no longer here.");
+@@ -151,8 +151,8 @@ export function burstDefaultModel(input: { own: ModelSelection; catalog(instance
+   return input.usable(selection) ? selection : input.own;
+ }
+ 
+-export const BURST_ROOM_REFUSAL = "A burst runs from a bot's own chat, not a room. Ask the person to start it there.";
+-export const BURST_OUTSIDE_REFUSAL = "This work came in from outside, so it can't open a burst. Finish it here.";
++export const BURST_ROOM_REFUSAL = "A swarm runs from a bot's own chat, not a room. Ask the person to start it there.";
++export const BURST_OUTSIDE_REFUSAL = "This work came in from outside, so it can't open a swarm. Finish it here.";
+ 
+ /** Who may open a burst: a person's own request in the bot's own chat, the same rule as opening a thread on yourself. */
+ export function burstProposalRefusal(input: { owner: { group?: unknown } | null | undefined; outside: boolean; self: string | undefined }): string | null {
+diff --git a/server/routes/burst.test.ts b/server/routes/burst.test.ts
+index 472cb9c5c2c44b1d84c76814b7ab8760e719ceb0..acf7658aec6919e984770009d7577755e94aaa1a 100644
+--- a/server/routes/burst.test.ts
++++ b/server/routes/burst.test.ts
+@@ -47,8 +47,8 @@ describe("burst card routes", () => {
+ 
+   it("sends a refusal back as a conflict", async () => {
+     const { context, sent } = ctx("/api/bursts/b1/run", "POST");
+-    await createBurstRoutes(deps({ run: () => ({ refused: "This burst has already started." }) }))(context);
+-    expect(sent).toEqual({ status: 409, body: { error: "This burst has already started." } });
++    await createBurstRoutes(deps({ run: () => ({ refused: "This swarm has already started." }) }))(context);
++    expect(sent).toEqual({ status: 409, body: { error: "This swarm has already started." } });
+   });
+ 
+   it("validates an edit", async () => {
+@@ -83,7 +83,7 @@ describe("the burst tool's route", () => {
+ 
+   it("refuses a room or a hand-off", async () => {
+     const { context, sent } = ctx("/api/internal/bursts", "POST");
+-    await createBurstProposalRoutes({ ...base, refusal: () => "A burst runs from a bot's own chat, not a room." })(context);
++    await createBurstProposalRoutes({ ...base, refusal: () => "A swarm runs from a bot's own chat, not a room." })(context);
+     expect(sent.status).toBe(403);
+   });
+ 
+diff --git a/server/routes/burst.ts b/server/routes/burst.ts
+index 7a214229c0a0aea839644f69423eaecc797da97a..b689710691623dffd69da398c66c4d3a0230d38d 100644
+--- a/server/routes/burst.ts
++++ b/server/routes/burst.ts
+@@ -31,7 +31,7 @@ export function createBurstRoutes(deps: BurstRoutesDeps): RouteHandler {
+     if (!match) return PASS;
+     const [, id, action] = match;
+     const owner = deps.owner(id!);
+-    if (!owner || !deps.sees(auth, owner.threadId)) return json(res, 404, { error: "That burst is gone." });
++    if (!owner || !deps.sees(auth, owner.threadId)) return json(res, 404, { error: "That swarm is gone." });
+     if (!action) {
+       if (method !== "GET") return json(res, 405, { error: "method not allowed" });
+       return json(res, 200, deps.view(id!));
+@@ -76,7 +76,7 @@ export function createBurstProposalRoutes(deps: BurstProposalDeps): RouteHandler
+     const refused = deps.refusal();
+     if (refused) return json(res, 403, { error: refused });
+     const parsed = proposalSchema.safeParse(await deps.readBody());
+-    if (!parsed.success) return json(res, 400, { error: "A burst needs a task, instructions and a list of items." });
++    if (!parsed.success) return json(res, 400, { error: "A swarm needs a task, instructions and a list of items." });
+     const model = deps.model();
+     const card = deps.propose({ ...parsed.data, model: model.selection, modelName: model.name });
+     return "refused" in card ? json(res, 400, { error: card.refused }) : json(res, 201, card);
+diff --git a/server/steer-queue.ts b/server/steer-queue.ts
+index eb5a1aa35b1c0c7403c665e9b4555635dc4f1946..8efaa57547060f92f14006bb071365743e5a55a9 100644
+--- a/server/steer-queue.ts
++++ b/server/steer-queue.ts
+@@ -7,6 +7,7 @@ import { spokenLineFields } from "./live-call-record.ts";
+ import { workOriginSchema, type WorkOrigin } from "./peer-provenance.ts";
+ import type { BotQueuedMessages, ResolvedSender, SteerQueueReason } from "../shared/wire.ts";
+ import type { BotRecord, Message } from "./store.ts";
++import { isTurnCommand } from "./turn-commands.ts";
+ import type { UsageTrigger } from "./usage-ledger.ts";
+ 
+ export interface SteerStore {
+@@ -261,6 +262,8 @@ function coalesceIdentity(item: QueueEntry["items"][number]): string {
+   if (item.peerAsk?.incident) return "incident";
+   if (item.peerAsk) return `peer:${item.peerAsk.botId}:${item.unattended === true ? "unattended" : "attended"}:${JSON.stringify(item.origin ?? null)}`;
+   if (item.unattended === true) return "unattended";
++  // Joined to other lines, a command is no longer one.
++  if (isTurnCommand(item.text)) return `command:${item.messageId}`;
+   const person = item.sender ? `person:${item.sender.id ?? item.sender.name}` : "person:local";
+   return item.via === "call" ? `call:${item.callId ?? ""}|${person}` : person;
+ }
+diff --git a/server/turn-commands.test.ts b/server/turn-commands.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..2641d2ecd3f2953ff19cb880a3dc217a67561171
+--- /dev/null
++++ b/server/turn-commands.test.ts
+@@ -0,0 +1,28 @@
++import { describe, expect, it } from "vitest";
++
++import { SAVE_RUN_AS_SKILL_LINE } from "../shared/learn-request.ts";
++import { expandTurnCommand, isTurnCommand } from "./turn-commands.ts";
++
++describe("commands that start a turn of their own", () => {
++  it("knows the app's commands from ordinary words", () => {
++    for (const text of ["/swarm two parts", "/burst two parts", "/setup", " /setup my inbox", "/learn save this workflow", SAVE_RUN_AS_SKILL_LINE]) expect(isTurnCommand(text), text).toBe(true);
++    for (const text of ["swarm this", "please /swarm this", "/swarming", "/standup", "hello"]) expect(isTurnCommand(text), text).toBe(false);
++  });
++
++  it("expands a command at the start, and one behind a queued line's quote or label", () => {
++    expect(expandTurnCommand("/burst X", undefined, false)).toContain("The person used /swarm for this request: X");
++    const quoted = expandTurnCommand("Quoted: /swarm X\nCurrent message:\n/swarm X", "/swarm X", false);
++    expect(quoted).toMatch(/^Quoted: \/swarm X\nCurrent message:\nThe person used \/swarm for this request: X/);
++    expect(expandTurnCommand("[From Ada]\n/setup my inbox", "/setup my inbox", false)).toBe("[From Ada]\nSet yourself up for this job: my inbox");
++  });
++
++  it("leaves text alone when the person's own line is no command", () => {
++    expect(expandTurnCommand("Report:\n/swarm X", undefined, true)).toBe("Report:\n/swarm X");
++    expect(expandTurnCommand("Report:\n/swarm X", "what is this?", true)).toBe("Report:\n/swarm X");
++  });
++
++  it("offers the save-as-skill rewrite only where skills can be saved", () => {
++    expect(expandTurnCommand(SAVE_RUN_AS_SKILL_LINE, SAVE_RUN_AS_SKILL_LINE, false)).toBe(SAVE_RUN_AS_SKILL_LINE);
++    expect(expandTurnCommand(SAVE_RUN_AS_SKILL_LINE, SAVE_RUN_AS_SKILL_LINE, true)).toContain("[/learn]");
++  });
++});
+diff --git a/server/turn-commands.ts b/server/turn-commands.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..308df4e53eec7a856dd4ca91200fc4710accf68c
+--- /dev/null
++++ b/server/turn-commands.ts
+@@ -0,0 +1,29 @@
++// The app's own commands rewrite the text of the turn they start (/swarm and /burst, /setup, saving a run as a skill). A
++// running turn read its text long ago, so a command sent meanwhile waits for a turn of its own instead of being steered
++// into this one, where the engine would read it as ordinary words.
++import { expandBurstTurnText, parseBurstCommand } from "./burst/command.ts";
++import { expandSetupTurnText, parseSetupCommand } from "./setup-mode.ts";
++import { expandLearnTurnText, parseLearnCommand, parseSaveRunRequest } from "./skill-learn.ts";
++
++export function isTurnCommand(text: string): boolean {
++  return (
++    parseBurstCommand(text) !== null ||
++    parseSetupCommand(text) !== null ||
++    parseLearnCommand(text) !== null ||
++    parseSaveRunRequest(text) !== null
++  );
++}
++
++/** What the engine reads for a turn that starts with a command. `line`: the person's own words for this turn. A line that
++ * waited in the queue comes with its reply quote or sender label in front, so the command is not at the start of `prompt`. */
++export function expandTurnCommand(prompt: string, line: string | undefined, saveRun: boolean): string {
++  const expand = (text: string) => {
++    const expanded = expandBurstTurnText(expandSetupTurnText(text));
++    return saveRun ? expandLearnTurnText(expanded) : expanded;
++  };
++  const leading = expand(prompt);
++  if (leading !== prompt) return leading;
++  const typed = line?.trim() ?? "";
++  const at = typed && isTurnCommand(typed) ? prompt.lastIndexOf(typed) : -1;
++  return at < 0 ? prompt : prompt.slice(0, at) + expand(typed) + prompt.slice(at + typed.length);
++}
+diff --git a/server/user-errors.ts b/server/user-errors.ts
+index 26eb2c6f3c644c7bc3455c7a66a31a6f5b13def8..1aa80e953d3f5e4b66705720b3e88b22239ae439 100644
+--- a/server/user-errors.ts
++++ b/server/user-errors.ts
+@@ -105,7 +105,7 @@ export const USER_ERROR = {
+   "serverError.backup.dataQueryRunning": "{bot}'s Data query is still running and did not stop when asked. Fully quit and reopen OpenMausBot (or restart the hosted server) to stop it, then try again.",
+   "serverError.backup.dataCloseFailed": "{bot}'s Data tables could not be closed for the backup ({detail}). Fully quit and reopen OpenMausBot (or restart the hosted server), then try again.",
+   "serverError.backup.tooLargeData": "This installation exceeds the 10 GB backup limit; {size} of it is bots' Data tables.",
+-  "serverError.backup.legacyBursts": "This backup's burst records (bursts.db) are damaged, so nothing was restored and nothing here changed. Make a new backup where it came from.",
++  "serverError.backup.legacyBursts": "This backup's swarm records (bursts.db) are damaged, so nothing was restored and nothing here changed. Make a new backup where it came from.",
+   "serverError.setup.noTools": "This bot's AI can't set it up by itself. Tell the bot what you'd like it to do instead.",
+   "serverError.setup.missingConversation": "There is no such conversation.",
+   "serverError.setup.stopOwner": "Only the person who pressed Set me up, or an owner or admin, can stop it.",
+diff --git a/server/workspace-backup-databases.test.ts b/server/workspace-backup-databases.test.ts
+index 7f244f62fc70b8ef34c1224492895383a5baa426..bb9c3b4e6a654dafa10e6c8e4f6b8d119c6ad81a 100644
+--- a/server/workspace-backup-databases.test.ts
++++ b/server/workspace-backup-databases.test.ts
+@@ -326,7 +326,7 @@ describe("backups older releases made", () => {
+     writeFileSync(join(target, "notes.md"), "here");
+     const staged = await stageWorkspaceBackup(target, backup, { password: PASSWORD });
+     expect(() => commitPendingWorkspaceRestore(target, staged.id)).toThrow(expect.objectContaining({ errorKey: "serverError.backup.legacyBursts",
+-      message: "This backup's burst records (bursts.db) are damaged, so nothing was restored and nothing here changed. Make a new backup where it came from." }));
++      message: "This backup's swarm records (bursts.db) are damaged, so nothing was restored and nothing here changed. Make a new backup where it came from." }));
+     expect(applyPendingWorkspaceRestore(target)).toEqual({ restored: false });
+     expect(readFileSync(join(target, "notes.md"), "utf8")).toBe("here");
+   }, TIMEOUT_MS);
+diff --git a/server/workspace-backup-databases.ts b/server/workspace-backup-databases.ts
+index 61262e03a50e67eda1d43b46bfda59581e7249d7..6ea3e722dcd24f6233cb845fae6b137e5447942c 100644
+--- a/server/workspace-backup-databases.ts
++++ b/server/workspace-backup-databases.ts
+@@ -17,7 +17,7 @@ import { userErrorThrown } from "./user-errors.ts";
+ export const SNAPSHOT_DATABASES: Record<string, string> = { "messages.db": "messages-snapshot.db", "runtime.db": "runtime-snapshot.db", "bursts.db": "bursts-snapshot.db" };
+ /** The pages a snapshot copies in one step: every page, as a positive Int32, which is all Node accepts. */
+ export const ONE_STEP = 2_147_483_647;
+-const LABELS: Record<string, string> = { "messages.db": "message", "runtime.db": "runtime", "bursts.db": "burst" };
++const LABELS: Record<string, string> = { "messages.db": "message", "runtime.db": "runtime", "bursts.db": "swarm" };
+ 
+ /** The live WAL and shared-memory files of the snapshotted databases. */
+ export const LIVE_DATABASE_SIDECARS = new Set(Object.keys(SNAPSHOT_DATABASES).flatMap((name) => [`${name}-wal`, `${name}-shm`]));
+diff --git a/shared/skill-command.ts b/shared/skill-command.ts
+index 5b85952e68a35436d3cd330ed454f9fdcdbaec26..aa6dfcad65e4c53639b2e8c8bdb61688cb72184b 100644
+--- a/shared/skill-command.ts
++++ b/shared/skill-command.ts
+@@ -9,7 +9,7 @@ import { isSkillName } from "./skill-md.ts";
+ 
+ /** Commands the app already owns. A skill with one of these names keeps
+  * working through the prompt index, but `/name` stays the built-in. */
+-export const BUILT_IN_SLASH_COMMANDS: readonly string[] = ["goal", "learn", "setup", "burst"];
++export const BUILT_IN_SLASH_COMMANDS: readonly string[] = ["goal", "learn", "setup", "swarm", "burst"];
+ 
+ export interface SkillCommand {
+   name: string;
+diff --git a/src/components/BurstCard.test.ts b/src/components/BurstCard.test.ts
+index af5fe481f0f6de72ae20c5bb309b94f03447fffd..2af31b5cb0ee4497937bf679228b2ff711c212e4 100644
+--- a/src/components/BurstCard.test.ts
++++ b/src/components/BurstCard.test.ts
+@@ -18,7 +18,7 @@ const render = (data: BurstCardData) => renderToStaticMarkup(createElement(Burst
+ describe("BurstCard preview", () => {
+   it("offers Run, Edit and Cancel, with the plan and a sample of the tasks", () => {
+     const markup = render(card());
+-    expect(markup).toContain("Burst: Research these companies");
++    expect(markup).toContain("Swarm: Research these companies");
+     expect(markup).toContain("20 tasks");
+     expect(markup).toContain("10 at once");
+     expect(markup).toContain("about 6 min");
+diff --git a/src/components/Composer.slash.test.ts b/src/components/Composer.slash.test.ts
+index 4e40fd201b2a325d3afdea9b16c80b8757875aeb..768066b712fb716adcc430eb3154c2a43eaa7f48 100644
+--- a/src/components/Composer.slash.test.ts
++++ b/src/components/Composer.slash.test.ts
+@@ -4,20 +4,12 @@ import { createElement } from "react";
+ import { flushSync } from "react-dom";
+ import { createRoot, type Root } from "react-dom/client";
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+-import type { Bot } from "@/state/store";
++import { initialState, type Bot } from "@/state/store";
++import { StoreContext, type StoreValue } from "@/state/store-context";
+ import { restoreComposerDraft } from "@/lib/drafts";
+ 
+ const dispatch = vi.hoisted(() => vi.fn());
+ const ENGINE = "claude-3f0c2b1e-9d1a-4c55-8a51-0a3a6f1e2b7c";
+-vi.mock("@/state/store", async (importOriginal) => {
+-  const original = await importOriginal<typeof import("@/state/store")>();
+-  return { ...original, useStore: () => ({
+-    state: { ...original.initialState, bots: [bot], instances: [{
+-      instanceId: ENGINE, driverKind: "claudeAgent", displayName: "Claude", capabilities: { agentsMcp: true },
+-    }] },
+-    dispatch,
+-  }) };
+-});
+ vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
+ // The model picker in Advanced mode's footer reads a store this file does not build.
+ vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
+@@ -44,12 +36,31 @@ describe("the / menu in the composer", () => {
+   beforeEach(() => {
+     dispatch.mockClear();
+     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
++    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("[]", { status: 200 }));
+     vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
+     restoreComposerDraft(draftId, { text: "", attachments: [] });
+     container = document.createElement("div");
+     document.body.append(container);
++    const storeValue: StoreValue = {
++      state: {
++        ...initialState,
++        bots: [bot],
++        instances: [{
++          instanceId: ENGINE,
++          driverKind: "claudeAgent",
++          displayName: "Claude",
++          capabilities: { agentsMcp: true },
++          models: { default: "fake", options: [] },
++          snapshot: { state: "available" },
++        }],
++      },
++      dispatch,
++      flushBotPatches: async () => null,
++      refreshInstances: async () => {},
++      refreshModels: async () => {},
++    };
+     root = createRoot(container);
+-    flushSync(() => root.render(createElement(Composer, { bot })));
++    flushSync(() => root.render(createElement(StoreContext.Provider, { value: storeValue }, createElement(Composer, { bot }))));
+   });
+ 
+   afterEach(() => {
+@@ -73,7 +84,14 @@ describe("the / menu in the composer", () => {
+ 
+   it("offers the built-in commands and skills at the start of a message", () => {
+     fill("/");
+-    expect(labels()).toEqual(["/goal", "/learn", "/setup", "/burst", "/fork", "/fork-release", "/standup"]);
++    expect(labels()).toEqual(["/goal", "/learn", "/setup", "/swarm", "/fork", "/fork-release", "/standup"]);
++  });
++
++  it("lists /swarm and never /burst, its earlier name, which still works when typed", () => {
++    fill("/sw");
++    expect(labels()).toEqual(["/swarm"]);
++    fill("/burst");
++    expect(labels()).toEqual([]);
+   });
+ 
+   it("submits a complete /fork as a fork action instead of a message", () => {
+diff --git a/src/lib/composer-commands.test.ts b/src/lib/composer-commands.test.ts
+index d640b9f4e589e8f9348df3f1cfabeb75f414aa27..1840b78e467acc914be41d4d0224e977f801aa61 100644
+--- a/src/lib/composer-commands.test.ts
++++ b/src/lib/composer-commands.test.ts
+@@ -117,9 +117,9 @@ describe("composer slash commands", () => {
+   });
+ });
+ 
+-describe("burst", () => {
+-  it("leaves /burst in the composer for the person to finish, and /goal only flips the mode", () => {
+-    expect(builtInCommandText("burst")).toBe("/burst ");
++describe("swarm", () => {
++  it("leaves /swarm in the composer for the person to finish, and /goal only flips the mode", () => {
++    expect(builtInCommandText("swarm")).toBe("/swarm ");
+     expect(builtInCommandText("learn")).toBe("/learn ");
+     expect(builtInCommandText("setup")).toBe("/setup ");
+     expect(builtInCommandText("goal")).toBe("");
+diff --git a/src/lib/composer-commands.ts b/src/lib/composer-commands.ts
+index 618f6a82b0dac9b340d66db2f6438644bf17d71b..b2c183e56dfd3977c07310b7cc3c4397393bfdd2 100644
+--- a/src/lib/composer-commands.ts
++++ b/src/lib/composer-commands.ts
+@@ -1,6 +1,6 @@
+ import { blankCode, offersSkillCommand } from "../../shared/skill-command";
+ 
+-export type ComposerSlashCommandId = "goal" | "learn" | "setup" | "burst" | "fork";
++export type ComposerSlashCommandId = "goal" | "learn" | "setup" | "swarm" | "fork";
+ 
+ export type ComposerSlashCommand =
+   | { kind: "command"; id: ComposerSlashCommandId; label: `/${ComposerSlashCommandId}`; description: string }
+diff --git a/src/lib/usage-trace.test.ts b/src/lib/usage-trace.test.ts
+index 4f23b23bbec615f4ada8c40c938a445cba25003d..8bdb5815304ccde6872eae0efcccd53aef708aaf 100644
+--- a/src/lib/usage-trace.test.ts
++++ b/src/lib/usage-trace.test.ts
+@@ -78,6 +78,7 @@ describe("trace helpers", () => {
+     expect(traceRows([chief], new Set(["w-g1"]), T0).map((row) => row.node.id)).toContain("w-b3");
+     expect(toolLabel({ name: "mcp__browser__agent_browser_type", icon: "browser" })).toBe("Type");
+     expect(toolLabel({ name: "mcp__browser__agent_browser_frobnicate_widget", icon: "browser" })).toBe("Frobnicate widget");
++    expect(["mcp__agents__swarm", "mcp__agents__burst"].map((name) => toolLabel({ name, icon: "app" }))).toEqual(["Swarm", "Swarm"]);
+     expect(["mcp__agents__x_search", "mcp__agents__research_call", "mcp__agents__use_tool", "mcp__agents__list_bots"].map((name) => toolLabel({ name, icon: "app" })))
+       .toEqual(["X search", "Research call", "Use tool", toolStepLabel({ name: "mcp__agents__list_bots", summary: undefined })]);
+     setLocale("pt-br");
+diff --git a/src/lib/usage-trace.ts b/src/lib/usage-trace.ts
+index 443c33305bd58c502f1dbcb0a7c5cc252a028858..7774ba1426213444d3d9a802b83699f4417d2711 100644
+--- a/src/lib/usage-trace.ts
++++ b/src/lib/usage-trace.ts
+@@ -182,7 +182,8 @@ export function toolLabel(tool: Pick<TraceTool, "name" | "icon">): string {
+   const step = toolStepLabel({ name: tool.name, summary: undefined });
+   const agents = /^mcp__agents__([a-z0-9_]+)$/.exec(tool.name)?.[1];
+   if (!agents || step !== sentence(agents.replace(/_+/g, " "))) return step;
+-  const key = `activity.tool.team.${agents.replace(/_([a-z0-9])/g, (_, letter: string) => letter.toUpperCase())}`;
++  // The swarm tool's label kept the key of its earlier name, burst.
++  const key = `activity.tool.team.${(agents === "swarm" ? "burst" : agents).replace(/_([a-z0-9])/g, (_, letter: string) => letter.toUpperCase())}`;
+   return Object.hasOwn(en, key) ? t(key as LocaleKey) : step;
+ }
+ 
+diff --git a/src/locales/source-hashes.json b/src/locales/source-hashes.json
+index 1e1f6ff2cea83dadf5fef813e1f82c0249f0e639..460d2db2cbb4ff0950127490e6837d7fd695b3f4 100644
+--- a/src/locales/source-hashes.json
++++ b/src/locales/source-hashes.json
+@@ -1,5 +1,4 @@
+ {
+-  "version": 1,
+   "locales": {
+     "de": {
+       "voice.liveCall.title": "6a6ee8a294afe0ff1a41725f21d387df14e4b2fdf05e4e2f133eb6d4071fafb7",
+@@ -3368,13 +3367,13 @@
+       "server.runOwner.onlyAskerRetries": "d484d96fcb6a67c571cccb47ec50b631f17253f7ab1261c929bb7e91571f6c82",
+       "server.mcp.alsoOn": "a7717d98c90c14e338a9e5d265c8f4c8f8c3d5ea4eb197a93705b868bc5f0dc7",
+       "server.rooms.chiefRetargeted": "2f8fbfd73503b5871395ef76bc69b867583dae6b03003099d551a7f019a070fb",
+-      "server.burst.preview": "71bf5ed62dde5f9243e0a0fa9424256286de9cc21f4de9f23d25336df2f70592",
+-      "server.burst.running": "53d59d9d040fd98b57f805e37ff9cb41145a78c58b5b5ce135d6b839e42a7f76",
+-      "server.burst.merging": "c7c5ede08049d9dc07dd7a03a88f51d9f2b3b9dbf7b1953aef5521202ba9376d",
+-      "server.burst.done": "5891775ff0c4c6b3321bd0bc0770f15072f9cda93b5e5b8ff349e4c4588f7b87",
+-      "server.burst.cancelled": "c52ff759eeea9dda78421e319479d764bbfbf56979ecb1c3c9484b146c961d9d",
++      "server.burst.preview": "a961f8edb90e6726d44eeed8b77b390e677dd8024314bd4d368ca5ae5d6b818d",
++      "server.burst.running": "2ff6ff014ec983f3be1526e76e19b0c2ab09cf081af01d07cf3496133651c16f",
++      "server.burst.merging": "19860ca50ca74364508b3bce6d3c04305286d5f86b3c128ec15da99a029d14d2",
++      "server.burst.done": "ea5bc446f24a8f0fc7ca29bb44307dbc5bdd51bfe5bd18366035f95cdb4f6046",
++      "server.burst.cancelled": "96bcf7b49ba4aab5cfd975355056d388e530630d772a2e82fc638cd3645b683f",
+       "server.burst.partFailed": "150a954f38a188525cabed20503a44266def58af019a9554685d66d8546474b5",
+-      "server.burst.partsHeader": "9c7ffb44cfb7dad1b14e022df57856e22839fcbdcd605ac0822dd974ebf57485",
++      "server.burst.partsHeader": "1bcc0cc20e7c120958709a0a0093d6f5a085b099dce38208b5fe314674e05041",
+       "server.teammates.stillWaiting": "f5d915f496a35993463feaa0359a3e77ac14e224f3b365646c097ecd3d026d66",
+       "server.teammates.stillWaitingCard": "e47736ead3eacf2f055b30756720eb908b5ef888f688a85d73c08d84b3fcad0e",
+       "server.teammates.approvalAsk.one": "ef2fee818f0c92dda506eb0fef3bb8ef5afdda656ca4269707fe0cb89d12aefc",
+@@ -37386,13 +37385,13 @@
+       "browser.extensions.empty": "85494666424df419c354a92e4f107aebcfe4a636a3e54ff7ea3914284313c31e",
+       "browser.extensions.takeControl": "e8357ac6462e969a5a75175e9d79ed5030939cca831b530fd6a4472276264f16",
+       "serverError.chat.busyFresh": "46c60722ffc0ccb52f387d58f962168a3f091f5af50e9049ef4ff932b2ccba4d",
+-      "server.burst.preview": "71bf5ed62dde5f9243e0a0fa9424256286de9cc21f4de9f23d25336df2f70592",
+-      "server.burst.running": "53d59d9d040fd98b57f805e37ff9cb41145a78c58b5b5ce135d6b839e42a7f76",
+-      "server.burst.merging": "c7c5ede08049d9dc07dd7a03a88f51d9f2b3b9dbf7b1953aef5521202ba9376d",
+-      "server.burst.done": "5891775ff0c4c6b3321bd0bc0770f15072f9cda93b5e5b8ff349e4c4588f7b87",
+-      "server.burst.cancelled": "c52ff759eeea9dda78421e319479d764bbfbf56979ecb1c3c9484b146c961d9d",
++      "server.burst.preview": "a961f8edb90e6726d44eeed8b77b390e677dd8024314bd4d368ca5ae5d6b818d",
++      "server.burst.running": "2ff6ff014ec983f3be1526e76e19b0c2ab09cf081af01d07cf3496133651c16f",
++      "server.burst.merging": "19860ca50ca74364508b3bce6d3c04305286d5f86b3c128ec15da99a029d14d2",
++      "server.burst.done": "ea5bc446f24a8f0fc7ca29bb44307dbc5bdd51bfe5bd18366035f95cdb4f6046",
++      "server.burst.cancelled": "96bcf7b49ba4aab5cfd975355056d388e530630d772a2e82fc638cd3645b683f",
+       "server.burst.partFailed": "150a954f38a188525cabed20503a44266def58af019a9554685d66d8546474b5",
+-      "server.burst.partsHeader": "9c7ffb44cfb7dad1b14e022df57856e22839fcbdcd605ac0822dd974ebf57485",
++      "server.burst.partsHeader": "1bcc0cc20e7c120958709a0a0093d6f5a085b099dce38208b5fe314674e05041",
+       "server.teammates.stillWaiting": "f5d915f496a35993463feaa0359a3e77ac14e224f3b365646c097ecd3d026d66",
+       "server.teammates.stillWaitingCard": "e47736ead3eacf2f055b30756720eb908b5ef888f688a85d73c08d84b3fcad0e",
+       "server.teammates.approvalAsk.one": "ef2fee818f0c92dda506eb0fef3bb8ef5afdda656ca4269707fe0cb89d12aefc",
+@@ -37435,10 +37434,10 @@
+       "cloudSend.move.checkingChatsNamed": "333bb88c0bd0fc8fcc8a4e0d294efa090ce0b0fe9ccc0ce785b48e7a163f55e6",
+       "cloudSend.move.slowNamed": "7f955b749d66029055e627b98de27e88ba32d610a87ceb86943058379d7200d2",
+       "composer.command.burstDesc": "64960ee3c299bb588aabe7923edfd1f025f8066e30b937c9f97939fbfccfe9f0",
+-      "burst.title": "b33f72b32ca20dd1fc4a325726e7298915311f221e765f6531a06a0ad5f81d71",
++      "burst.title": "850f874511831d7b41adf90d0a98329abededce62a6d972e499b843c922ab611",
+       "burst.plan": "08c0a2853e1117b0fa331e96c463f91d21091db3fdc278ec7f8804028f7e0814",
+       "burst.moreItems": "ecccea94c62457a718fff608b635a8fdeb2a9d43b60a9db2680fa35e800b5dd6",
+-      "burst.limitCut": "17aa947582b96693956cae44225b34258b71a1e7837971e6cac7a67312d8ac4d",
++      "burst.limitCut": "70f9e1234467f4d793cd8c502254d85805b1343b2cc73b0bec1277a91c8ea836",
+       "burst.morePlan": "d3b38262e9e2f438058459c31a766ec3cc4c2f942556f7b0f4c57400bae00a66",
+       "burst.run": "00d60e31a4e6b8344d4201f25a6a7dee770713107f6d097abb01559d32b17f26",
+       "burst.edit": "464c4ffd019e1e9691dcf0537c797353ef2b1c1d4833d3d463e5b74ae4547344",
+@@ -37460,7 +37459,7 @@
+       "burst.editItems": "8dc9a2fae5cc0ef4d6358ab613a7f8ab6f8a2028faea768b3632c290401076c9",
+       "burst.save": "1509f561f2416598629b886ad7d3c05a7e221e4e0675c84bbff4ee6d9e03913d",
+       "burst.back": "76900f1bfd16c8d4dd3d25e6f46638d7165aee23883ccea6bfe071c514421769",
+-      "burst.statusLabel": "a06b6e6b1520b1d17408f0b9ab778717c1e7751dd70222f7c595ffe99fa40c6b",
++      "burst.statusLabel": "59f8a7787bc02bc358bbbe264d58a94017382e84c8e763c2f87b8132e9a029b8",
+       "burst.status.queued": "6e293a8c009e001103199768f7bcbea1729c59f9fc1ef2748958757f47ab99ed",
+       "burst.status.running": "f4ccae29e1bb0c20a124570a1b43f4347ea94bba9f84ffdfddd9c7445b126128",
+       "burst.status.done": "11a6767d5674c7e45f7e00dc525762275b3a48491ad6045427d2609cc496c516",
+@@ -37514,7 +37513,7 @@
+       "teamSide.hint": "64dd9a9681ea8f8c6e511afe79d71c366b52704ae1962a89ebe02d512a230b7a",
+       "teamSide.groupAudience": "f0d55d87471a27f0d59e0a301b4d6b8e3f63e2a69224b3fa7fcd43931036e8f9",
+       "keys.purpose.ollama": "4dadd70e79b5273bc71e3e821d777e2106aef766a39ea637ed51391492f1f27b",
+-      "activity.tool.team.burst": "a428ef884fef890152ff2d92cdf967e73f5198522e9e6aa1a7bc25c1c55857d7",
++      "activity.tool.team.burst": "8c13f73ba145c6268d87f4ca5499e61d189bece0085616d8488926f403646e8f",
+       "native.connect.tailscaleOff": "78b5243321d281db590d4c13d1311dcca52476f8c7873db5e6fc4d4f9f94a019",
+       "native.connect.otherTailnet": "b731a77e94185e01c76ef4fa3dbee6d4eb0c13db17f12e46107130278749ae6f",
+       "native.connect.tailnetBlocked": "ef085b316019979302cf1167148eb9ca8f2312eb12403d6f3590f711300950a3",
+@@ -38825,7 +38824,7 @@
+       "serverError.backup.dataQueryRunning": "b412ac7ec19b026c4677d0f5697a2e1e74256a2f51cbeacd2b109c30bc696faf",
+       "serverError.backup.dataCloseFailed": "de031917c6f9b852e0941933ab277d9be4a7a677d04c5dfcff17501f1fe71d5e",
+       "serverError.backup.tooLargeData": "71d051039603fac5c541ff4c7eefbe1defdfc96948efc52860a7e59ba84f8752",
+-      "serverError.backup.legacyBursts": "3cad10f97da5ce398204d1e6e483537605b1e874f4147a7e92e1e7263b5ae830",
++      "serverError.backup.legacyBursts": "14350672a080e109e44ff647c4275eff8d401d6b9cf2c90c622ee4874d032670",
+       "browser.cookieImport.menu": "393a0a0bd0eba38d5aea0fb392d54ea177c5cb56de4fa12f86d1eb077c252c27",
+       "browser.cookieImport.title": "688a8f9fd53e9ab8e96db962b701f756c592f6c1794d4d03642ca20e78b3db36",
+       "browser.cookieImport.looking": "59ef175b95db3ee77778799a1f91fe85945500425946502e894594063f74505b",
+@@ -49537,18 +49536,18 @@
+       "botIdentity.ai.openImageSettings": "2ea2e5c8b7a855d5df52664a4d4c7178266afef14dba4cc58c5208d91cc140f9",
+       "imageGen.key.xai": "a0e3fcfec16e8ce6b63f370d15d185f7503f5fe7f141cbe2490ee41d9d32f8ee",
+       "imageGen.key.openrouter": "89616b71606749cb60ff685a8d3a659868399545345331bed992a755e5c9e2c4",
+-      "server.burst.preview": "71bf5ed62dde5f9243e0a0fa9424256286de9cc21f4de9f23d25336df2f70592",
+-      "server.burst.running": "53d59d9d040fd98b57f805e37ff9cb41145a78c58b5b5ce135d6b839e42a7f76",
+-      "server.burst.merging": "c7c5ede08049d9dc07dd7a03a88f51d9f2b3b9dbf7b1953aef5521202ba9376d",
+-      "server.burst.done": "5891775ff0c4c6b3321bd0bc0770f15072f9cda93b5e5b8ff349e4c4588f7b87",
+-      "server.burst.cancelled": "c52ff759eeea9dda78421e319479d764bbfbf56979ecb1c3c9484b146c961d9d",
++      "server.burst.preview": "a961f8edb90e6726d44eeed8b77b390e677dd8024314bd4d368ca5ae5d6b818d",
++      "server.burst.running": "2ff6ff014ec983f3be1526e76e19b0c2ab09cf081af01d07cf3496133651c16f",
++      "server.burst.merging": "19860ca50ca74364508b3bce6d3c04305286d5f86b3c128ec15da99a029d14d2",
++      "server.burst.done": "ea5bc446f24a8f0fc7ca29bb44307dbc5bdd51bfe5bd18366035f95cdb4f6046",
++      "server.burst.cancelled": "96bcf7b49ba4aab5cfd975355056d388e530630d772a2e82fc638cd3645b683f",
+       "server.burst.partFailed": "150a954f38a188525cabed20503a44266def58af019a9554685d66d8546474b5",
+-      "server.burst.partsHeader": "9c7ffb44cfb7dad1b14e022df57856e22839fcbdcd605ac0822dd974ebf57485",
++      "server.burst.partsHeader": "1bcc0cc20e7c120958709a0a0093d6f5a085b099dce38208b5fe314674e05041",
+       "composer.command.burstDesc": "64960ee3c299bb588aabe7923edfd1f025f8066e30b937c9f97939fbfccfe9f0",
+-      "burst.title": "b33f72b32ca20dd1fc4a325726e7298915311f221e765f6531a06a0ad5f81d71",
++      "burst.title": "850f874511831d7b41adf90d0a98329abededce62a6d972e499b843c922ab611",
+       "burst.plan": "08c0a2853e1117b0fa331e96c463f91d21091db3fdc278ec7f8804028f7e0814",
+       "burst.moreItems": "ecccea94c62457a718fff608b635a8fdeb2a9d43b60a9db2680fa35e800b5dd6",
+-      "burst.limitCut": "17aa947582b96693956cae44225b34258b71a1e7837971e6cac7a67312d8ac4d",
++      "burst.limitCut": "70f9e1234467f4d793cd8c502254d85805b1343b2cc73b0bec1277a91c8ea836",
+       "burst.morePlan": "d3b38262e9e2f438058459c31a766ec3cc4c2f942556f7b0f4c57400bae00a66",
+       "burst.run": "00d60e31a4e6b8344d4201f25a6a7dee770713107f6d097abb01559d32b17f26",
+       "burst.edit": "464c4ffd019e1e9691dcf0537c797353ef2b1c1d4833d3d463e5b74ae4547344",
+@@ -49570,14 +49569,14 @@
+       "burst.editItems": "8dc9a2fae5cc0ef4d6358ab613a7f8ab6f8a2028faea768b3632c290401076c9",
+       "burst.save": "1509f561f2416598629b886ad7d3c05a7e221e4e0675c84bbff4ee6d9e03913d",
+       "burst.back": "76900f1bfd16c8d4dd3d25e6f46638d7165aee23883ccea6bfe071c514421769",
+-      "burst.statusLabel": "a06b6e6b1520b1d17408f0b9ab778717c1e7751dd70222f7c595ffe99fa40c6b",
++      "burst.statusLabel": "59f8a7787bc02bc358bbbe264d58a94017382e84c8e763c2f87b8132e9a029b8",
+       "burst.status.queued": "6e293a8c009e001103199768f7bcbea1729c59f9fc1ef2748958757f47ab99ed",
+       "burst.status.running": "f4ccae29e1bb0c20a124570a1b43f4347ea94bba9f84ffdfddd9c7445b126128",
+       "burst.status.done": "11a6767d5674c7e45f7e00dc525762275b3a48491ad6045427d2609cc496c516",
+       "burst.status.failed": "031a8f0f659df890dfd53c92e45295b0f14c997185bae46e168831e403b273f7",
+       "burst.status.cancelled": "d353a99eb4556847ceeb3c306ac886cf6b4fa13043eb1864b9aeb0607fd5f2cc",
+       "burst.error.action": "eaabdae7501a97bffb6edc4d169c0ed1001cacf054a540b800269b5a5dc71d9f",
+-      "activity.tool.team.burst": "a428ef884fef890152ff2d92cdf967e73f5198522e9e6aa1a7bc25c1c55857d7",
++      "activity.tool.team.burst": "8c13f73ba145c6268d87f4ca5499e61d189bece0085616d8488926f403646e8f",
+       "settings.experimental.usbPhoneTakeover": "831cdc89b2e989e104bbdd7985875e02a7b0b93c5efe095f265832af5f1e130e",
+       "settings.experimental.usbPhoneTakeoverShort": "888f5cd74903ff3df2d68e1026cf6cb0bafbf8275156c3b1ec0e4133b873fd7a",
+       "settings.experimental.usbPhoneTakeoverDetail": "5eb3537bc77eb35417bee4ba9fb4acc94c0bd2be31a30a5a8c7f8d6cd5e0395e",
+@@ -60138,18 +60137,18 @@
+       "inbox.markAllRead": "d7592650e1c90a85fc6151e5454c57227d9474f1ce9fdbf184178bea34974c44",
+       "defaultBot.demote": "fda808f10af0d461174c2c5740fcc981ede71c37ce27719e86eb1eee2931e592",
+       "defaultBot.demoteHint": "1db5e6931e4fd99cccdd7c54134199a32b9cc29fc5aaee717826ae164de2960b",
+-      "server.burst.preview": "71bf5ed62dde5f9243e0a0fa9424256286de9cc21f4de9f23d25336df2f70592",
+-      "server.burst.running": "53d59d9d040fd98b57f805e37ff9cb41145a78c58b5b5ce135d6b839e42a7f76",
+-      "server.burst.merging": "c7c5ede08049d9dc07dd7a03a88f51d9f2b3b9dbf7b1953aef5521202ba9376d",
+-      "server.burst.done": "5891775ff0c4c6b3321bd0bc0770f15072f9cda93b5e5b8ff349e4c4588f7b87",
+-      "server.burst.cancelled": "c52ff759eeea9dda78421e319479d764bbfbf56979ecb1c3c9484b146c961d9d",
++      "server.burst.preview": "a961f8edb90e6726d44eeed8b77b390e677dd8024314bd4d368ca5ae5d6b818d",
++      "server.burst.running": "2ff6ff014ec983f3be1526e76e19b0c2ab09cf081af01d07cf3496133651c16f",
++      "server.burst.merging": "19860ca50ca74364508b3bce6d3c04305286d5f86b3c128ec15da99a029d14d2",
++      "server.burst.done": "ea5bc446f24a8f0fc7ca29bb44307dbc5bdd51bfe5bd18366035f95cdb4f6046",
++      "server.burst.cancelled": "96bcf7b49ba4aab5cfd975355056d388e530630d772a2e82fc638cd3645b683f",
+       "server.burst.partFailed": "150a954f38a188525cabed20503a44266def58af019a9554685d66d8546474b5",
+-      "server.burst.partsHeader": "9c7ffb44cfb7dad1b14e022df57856e22839fcbdcd605ac0822dd974ebf57485",
++      "server.burst.partsHeader": "1bcc0cc20e7c120958709a0a0093d6f5a085b099dce38208b5fe314674e05041",
+       "composer.command.burstDesc": "64960ee3c299bb588aabe7923edfd1f025f8066e30b937c9f97939fbfccfe9f0",
+-      "burst.title": "b33f72b32ca20dd1fc4a325726e7298915311f221e765f6531a06a0ad5f81d71",
++      "burst.title": "850f874511831d7b41adf90d0a98329abededce62a6d972e499b843c922ab611",
+       "burst.plan": "08c0a2853e1117b0fa331e96c463f91d21091db3fdc278ec7f8804028f7e0814",
+       "burst.moreItems": "ecccea94c62457a718fff608b635a8fdeb2a9d43b60a9db2680fa35e800b5dd6",
+-      "burst.limitCut": "17aa947582b96693956cae44225b34258b71a1e7837971e6cac7a67312d8ac4d",
++      "burst.limitCut": "70f9e1234467f4d793cd8c502254d85805b1343b2cc73b0bec1277a91c8ea836",
+       "burst.morePlan": "d3b38262e9e2f438058459c31a766ec3cc4c2f942556f7b0f4c57400bae00a66",
+       "burst.run": "00d60e31a4e6b8344d4201f25a6a7dee770713107f6d097abb01559d32b17f26",
+       "burst.edit": "464c4ffd019e1e9691dcf0537c797353ef2b1c1d4833d3d463e5b74ae4547344",
+@@ -60171,14 +60170,14 @@
+       "burst.editItems": "8dc9a2fae5cc0ef4d6358ab613a7f8ab6f8a2028faea768b3632c290401076c9",
+       "burst.save": "1509f561f2416598629b886ad7d3c05a7e221e4e0675c84bbff4ee6d9e03913d",
+       "burst.back": "76900f1bfd16c8d4dd3d25e6f46638d7165aee23883ccea6bfe071c514421769",
+-      "burst.statusLabel": "a06b6e6b1520b1d17408f0b9ab778717c1e7751dd70222f7c595ffe99fa40c6b",
++      "burst.statusLabel": "59f8a7787bc02bc358bbbe264d58a94017382e84c8e763c2f87b8132e9a029b8",
+       "burst.status.queued": "6e293a8c009e001103199768f7bcbea1729c59f9fc1ef2748958757f47ab99ed",
+       "burst.status.running": "f4ccae29e1bb0c20a124570a1b43f4347ea94bba9f84ffdfddd9c7445b126128",
+       "burst.status.done": "11a6767d5674c7e45f7e00dc525762275b3a48491ad6045427d2609cc496c516",
+       "burst.status.failed": "031a8f0f659df890dfd53c92e45295b0f14c997185bae46e168831e403b273f7",
+       "burst.status.cancelled": "d353a99eb4556847ceeb3c306ac886cf6b4fa13043eb1864b9aeb0607fd5f2cc",
+       "burst.error.action": "eaabdae7501a97bffb6edc4d169c0ed1001cacf054a540b800269b5a5dc71d9f",
+-      "activity.tool.team.burst": "a428ef884fef890152ff2d92cdf967e73f5198522e9e6aa1a7bc25c1c55857d7",
++      "activity.tool.team.burst": "8c13f73ba145c6268d87f4ca5499e61d189bece0085616d8488926f403646e8f",
+       "settings.experimental.usbPhoneTakeover": "831cdc89b2e989e104bbdd7985875e02a7b0b93c5efe095f265832af5f1e130e",
+       "settings.experimental.usbPhoneTakeoverShort": "888f5cd74903ff3df2d68e1026cf6cb0bafbf8275156c3b1ec0e4133b873fd7a",
+       "settings.experimental.usbPhoneTakeoverDetail": "5eb3537bc77eb35417bee4ba9fb4acc94c0bd2be31a30a5a8c7f8d6cd5e0395e",
+@@ -99461,13 +99460,13 @@
+       "server.checkBack.started": "65fea36da026916e99f81c23b26bd6204cd870d003bdde01b25e43f0fe8704c3",
+       "server.checkBack.cancelled": "2bc90e45e77b2d3a20a1d8a3bd9c6674080fb2897563103dcfdde6e267a33f22",
+       "server.checkBack.failed": "cab3bc124333339d06dc937a01b485c192040fad067a74e7558db8df3e2b0dda",
+-      "server.burst.preview": "71bf5ed62dde5f9243e0a0fa9424256286de9cc21f4de9f23d25336df2f70592",
+-      "server.burst.running": "53d59d9d040fd98b57f805e37ff9cb41145a78c58b5b5ce135d6b839e42a7f76",
+-      "server.burst.merging": "c7c5ede08049d9dc07dd7a03a88f51d9f2b3b9dbf7b1953aef5521202ba9376d",
+-      "server.burst.done": "5891775ff0c4c6b3321bd0bc0770f15072f9cda93b5e5b8ff349e4c4588f7b87",
+-      "server.burst.cancelled": "c52ff759eeea9dda78421e319479d764bbfbf56979ecb1c3c9484b146c961d9d",
++      "server.burst.preview": "a961f8edb90e6726d44eeed8b77b390e677dd8024314bd4d368ca5ae5d6b818d",
++      "server.burst.running": "2ff6ff014ec983f3be1526e76e19b0c2ab09cf081af01d07cf3496133651c16f",
++      "server.burst.merging": "19860ca50ca74364508b3bce6d3c04305286d5f86b3c128ec15da99a029d14d2",
++      "server.burst.done": "ea5bc446f24a8f0fc7ca29bb44307dbc5bdd51bfe5bd18366035f95cdb4f6046",
++      "server.burst.cancelled": "96bcf7b49ba4aab5cfd975355056d388e530630d772a2e82fc638cd3645b683f",
+       "server.burst.partFailed": "150a954f38a188525cabed20503a44266def58af019a9554685d66d8546474b5",
+-      "server.burst.partsHeader": "9c7ffb44cfb7dad1b14e022df57856e22839fcbdcd605ac0822dd974ebf57485",
++      "server.burst.partsHeader": "1bcc0cc20e7c120958709a0a0093d6f5a085b099dce38208b5fe314674e05041",
+       "server.teammates.stillWaiting": "f5d915f496a35993463feaa0359a3e77ac14e224f3b365646c097ecd3d026d66",
+       "server.teammates.stillWaitingCard": "e47736ead3eacf2f055b30756720eb908b5ef888f688a85d73c08d84b3fcad0e",
+       "server.teammates.approvalAsk.one": "ef2fee818f0c92dda506eb0fef3bb8ef5afdda656ca4269707fe0cb89d12aefc",
+@@ -99991,10 +99990,10 @@
+       "chat.activity.messagePerson": "6c11b4a74ed3ef985e592e79cbd723b2d9178608b02bf9cd434ba43a05921d26",
+       "chat.activity.sizeKb": "d9d1c27eca50964a8a636142d74dcaa709a3fe72f7a89e8c02bea20acb3a21a2",
+       "chat.activity.sizeMb": "b65bb27bce8fdb9d7ff92dcd218da3b13861217b71c7924446fab171f9a7ef8f",
+-      "burst.title": "b33f72b32ca20dd1fc4a325726e7298915311f221e765f6531a06a0ad5f81d71",
++      "burst.title": "850f874511831d7b41adf90d0a98329abededce62a6d972e499b843c922ab611",
+       "burst.plan": "08c0a2853e1117b0fa331e96c463f91d21091db3fdc278ec7f8804028f7e0814",
+       "burst.moreItems": "ecccea94c62457a718fff608b635a8fdeb2a9d43b60a9db2680fa35e800b5dd6",
+-      "burst.limitCut": "17aa947582b96693956cae44225b34258b71a1e7837971e6cac7a67312d8ac4d",
++      "burst.limitCut": "70f9e1234467f4d793cd8c502254d85805b1343b2cc73b0bec1277a91c8ea836",
+       "burst.morePlan": "d3b38262e9e2f438058459c31a766ec3cc4c2f942556f7b0f4c57400bae00a66",
+       "burst.run": "00d60e31a4e6b8344d4201f25a6a7dee770713107f6d097abb01559d32b17f26",
+       "burst.edit": "464c4ffd019e1e9691dcf0537c797353ef2b1c1d4833d3d463e5b74ae4547344",
+@@ -100016,7 +100015,7 @@
+       "burst.editItems": "8dc9a2fae5cc0ef4d6358ab613a7f8ab6f8a2028faea768b3632c290401076c9",
+       "burst.save": "1509f561f2416598629b886ad7d3c05a7e221e4e0675c84bbff4ee6d9e03913d",
+       "burst.back": "76900f1bfd16c8d4dd3d25e6f46638d7165aee23883ccea6bfe071c514421769",
+-      "burst.statusLabel": "a06b6e6b1520b1d17408f0b9ab778717c1e7751dd70222f7c595ffe99fa40c6b",
++      "burst.statusLabel": "59f8a7787bc02bc358bbbe264d58a94017382e84c8e763c2f87b8132e9a029b8",
+       "burst.status.queued": "6e293a8c009e001103199768f7bcbea1729c59f9fc1ef2748958757f47ab99ed",
+       "burst.status.running": "f4ccae29e1bb0c20a124570a1b43f4347ea94bba9f84ffdfddd9c7445b126128",
+       "burst.status.done": "11a6767d5674c7e45f7e00dc525762275b3a48491ad6045427d2609cc496c516",
+@@ -102328,7 +102327,7 @@
+       "activity.tool.team.skillManage": "6716185a8a8dbcd78961f63812ff7f7dce35d749bdab0a74c267123dd362fb1b",
+       "activity.tool.team.skillsList": "d2b2973f40d15850b319b4f80652273369d2743a05c54d13daab6e47b2a9af05",
+       "activity.tool.team.startThread": "71984a2e5a3afb3ccc7bca8e3977ccb78a9296a8e5b6c8c6fc5a301cace67561",
+-      "activity.tool.team.burst": "a428ef884fef890152ff2d92cdf967e73f5198522e9e6aa1a7bc25c1c55857d7",
++      "activity.tool.team.burst": "8c13f73ba145c6268d87f4ca5499e61d189bece0085616d8488926f403646e8f",
+       "activity.tool.team.toolResultRead": "a89078274b81fb0f30432dd4099eca009d395d8e9cb68a6afcbd80b597b683f8",
+       "activity.tool.team.unpublishPage": "f184c8a2f397bfce0ea60eb97d3270ffd49969f4976685698819f5f004f9c4d2",
+       "activity.tool.team.updateHtml": "b250c79d42ce06740efb8eb7552173ac7c5dec01166fb9474e3898dfb57a01b4",
+@@ -103848,7 +103847,7 @@
+       "serverError.backup.dataQueryRunning": "b412ac7ec19b026c4677d0f5697a2e1e74256a2f51cbeacd2b109c30bc696faf",
+       "serverError.backup.dataCloseFailed": "de031917c6f9b852e0941933ab277d9be4a7a677d04c5dfcff17501f1fe71d5e",
+       "serverError.backup.tooLargeData": "71d051039603fac5c541ff4c7eefbe1defdfc96948efc52860a7e59ba84f8752",
+-      "serverError.backup.legacyBursts": "3cad10f97da5ce398204d1e6e483537605b1e874f4147a7e92e1e7263b5ae830",
++      "serverError.backup.legacyBursts": "14350672a080e109e44ff647c4275eff8d401d6b9cf2c90c622ee4874d032670",
+       "activity.tool.team.whatChanged": "1bcbf1dcad4ffe4950cdae6b868f8a81fabe5f9da2d92abc3cef577e25fee639",
+       "native.lendTray.typing": "5bb860619c3695e8804791c205e27ed08ed8e1f833ed0e63ccb4e8e008471f06",
+       "chat.notice.waitingPasswordElsewhere": "97cacd0a74d5204ef08cc8bc8e98a7510c0b4cc40e43a828e09c6ec945f868f2",
+@@ -112155,5 +112154,10 @@
+       "server.github.card.description": "03af79bfc8dd9f02aa1b65c41a556748059391ea1c098a7501a79b7b8cdadead",
+       "server.github.card.connectInApps": "2360dc1e61bdfbe9a204c0e21d1f42b98a284cca9e8198e9047b333a511d1c3a"
+     }
+-  }
++  },
++  "settings.browser.app": "663f1268",
++  "settings.browser.appAuto": "d461a493",
++  "settings.browser.appHint": "c043953d",
++  "settings.browser.braveMissing": "fa0a99b8",
++  "version": 1
+ }

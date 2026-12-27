@@ -1,0 +1,860 @@
+From 00f3d2d3ad6877cdd234f78845db4f10810172c3 Mon Sep 17 00:00:00 2001
+From: OpenMausBot Patchset Builder <patchset-builder@local>
+Date: Sat, 19 Dec 2026 15:42:54 +0800
+Subject: [PATCH] Keep person-adopted and forked conversations visible across
+ sidebars and tabs
+
+---
+ packages/phone-protocol/src/wire.ts          |  33 +++-
+ server/store.ts                              |  11 +-
+ server/wire.test.ts                          |  26 ++-
+ src/components/HeaderThreadTabs.tsx          |   7 +
+ src/components/SidebarThreadRow.test.ts      |  17 ++
+ src/components/SidebarThreadRow.tsx          |  19 +-
+ src/components/sidebar-thread-labels.test.ts |  16 ++
+ src/components/sidebar-thread-labels.ts      |  14 +-
+ src/components/thread-tab-groups.test.ts     |  29 ++++
+ src/components/thread-tab-groups.ts          | 174 ++++---------------
+ src/components/thread-tabs.test.ts           |  15 ++
+ src/components/thread-tabs.ts                |  11 +-
+ src/lib/session-tab-strip.ts                 | 171 ++++++++++++++++++
+ src/state/fork-panel.ts                      |   2 +
+ src/state/store-slices.ts                    |   2 +
+ src/state/store.tsx                          |   2 +-
+ 16 files changed, 387 insertions(+), 162 deletions(-)
+ create mode 100644 src/lib/session-tab-strip.ts
+
+diff --git a/packages/phone-protocol/src/wire.ts b/packages/phone-protocol/src/wire.ts
+index 054df4c..1bb9db7 100644
+--- a/packages/phone-protocol/src/wire.ts
++++ b/packages/phone-protocol/src/wire.ts
+@@ -134,6 +134,8 @@ export interface WireTask extends InboxTask, HandoffStatusField {
+   /** Work from outside (a webhook, an app's event) reached this conversation: what it starts or runs stays confined, for good. */ outside?: true;
+   /** An outside caller opened this thread through the bot's API, so only it may continue it; such a thread is outside too. */ botApi?: true; /** Opened with a key its owner marked as acting for them: at the bot's own level, not outside, while that key still does (server/bot-api-host.ts). */ botApiAsOwner?: true;
+   /** Set when a bot, not a person, opened this thread. */ openedBy?: TaskOpenedBy;
++  /** Present when a person has written directly in this conversation; derived at projection, never stored. */
++  personAsked?: true;
+   /** On a team's server: one person's conversation, seen by them alone (never by another member or an admin). */
+   private?: true;
+   /** On a team's server: a private conversation its person shared, never private again. `sharedWith`: shared with one person,
+@@ -622,13 +624,40 @@ export function orderedThreadList<T extends { pinned?: boolean; lastThreadOrderA
+ export const isSnoozed = (task: Pick<WireTask, "snoozedUntil">, now = Date.now()): boolean =>
+   task.snoozedUntil !== undefined && (task.snoozedUntil === 0 || task.snoozedUntil > now);
+ 
+-type OpenThreadCandidate = Pick<WireTask, "routineRunId" | "archivedAt" | "closedBy" | "openedBy" | "snoozedUntil" | "pinned" | "lastThreadOrderAt" | "createdAt">;
++export function forkSourceThreadIds(tasks: readonly { origin?: ForkOrigin }[]): Set<string> {
++  const ids = new Set<string>();
++  for (const task of tasks) {
++    if (task.origin?.threadId) ids.add(task.origin.threadId);
++  }
++  return ids;
++}
++
++export function isPersonAdoptedThread(
++  task: { threadId?: string; personAsked?: boolean; askedAt?: number },
++  forkSources?: ReadonlySet<string>,
++): boolean {
++  return task.personAsked === true
++    || task.askedAt !== undefined
++    || Boolean(task.threadId && forkSources?.has(task.threadId));
++}
++
++type OpenThreadCandidate = Partial<Pick<WireTask, "threadId" | "origin" | "personAsked">> &
++  Pick<WireTask, "routineRunId" | "archivedAt" | "closedBy" | "openedBy" | "snoozedUntil" | "pinned" | "lastThreadOrderAt" | "createdAt"> & {
++    askedAt?: number;
++  };
+ 
+ /** The top row of the bot's thread list, so deleting the open thread never pulls a hidden one into view. */
+ export function nextOpenThread<T extends OpenThreadCandidate>(tasks: readonly T[], now = Date.now()): T | undefined {
++  const forkSources = forkSourceThreadIds(tasks);
+   const own = tasks.filter((task) => !task.routineRunId);
+   const open = own.filter((task) => task.archivedAt === undefined);
+-  const listed = open.filter((task) => task.pinned === true || !(task.closedBy || task.openedBy || isSnoozed(task, now)));
++  const listed = open.filter((task) =>
++    task.pinned === true ||
++    !(
++      (task.closedBy && !(task.threadId && forkSources.has(task.threadId))) ||
++      (task.openedBy && !isPersonAdoptedThread(task, forkSources)) ||
++      isSnoozed(task, now)
++    ));
+   return [listed, open, own].map((candidates) => orderedThreadList(candidates)[0]).find((task) => task !== undefined);
+ }
+ 
+diff --git a/server/store.ts b/server/store.ts
+index 50dc086..bd6552d 100644
+--- a/server/store.ts
++++ b/server/store.ts
+@@ -93,7 +93,7 @@ export interface TaskRecord extends Omit<WireTask, TaskWireDerivedKeys> {
+ }
+ 
+ export type TaskWirePrivateKeys = "resumeCursors" | "lastInstanceId" | "handedMessages" | "appliedCompactionId" | "contextFloor" | "lastContextModel" | "surfaceSource" | "askedAt";
+-export type TaskWireDerivedKeys = "surfaceAuto" | "followsBotModel";
++export type TaskWireDerivedKeys = "surfaceAuto" | "followsBotModel" | "personAsked";
+ export type TaskWireProjection = Pick<TaskRecord, Exclude<keyof TaskRecord, TaskWirePrivateKeys>> & Pick<WireTask, TaskWireDerivedKeys>;
+ type AssertExact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
+ type AssertSameKeys<A, B> = [keyof A] extends [keyof B] ? ([keyof B] extends [keyof A] ? true : never) : never;
+@@ -104,8 +104,13 @@ export const taskWireProjectionIsExact: TaskWireProjectionIsExact = true;
+ export function toWireTask(task: TaskRecord, botModel: ModelSelection): WireTask {
+   const { resumeCursors: _resumeCursors, lastInstanceId: _lastInstanceId, handedMessages: _handedMessages,
+     appliedCompactionId: _appliedCompactionId, contextFloor: _contextFloor, lastContextModel: _lastContextModel,
+-    surfaceSource, askedAt: _askedAt, ...stored } = task;
+-  const wire: WireTask = { ...stored, modelSelection: structuredClone(task.modelSelection ?? botModel), followsBotModel: task.modelSelection === undefined };
++    surfaceSource, askedAt, ...stored } = task;
++  const wire: WireTask = {
++    ...stored,
++    modelSelection: structuredClone(task.modelSelection ?? botModel),
++    followsBotModel: task.modelSelection === undefined,
++    ...(askedAt !== undefined ? { personAsked: true } : {}),
++  };
+   return surfaceSource === "auto" && wire.surface !== undefined ? { ...wire, surfaceAuto: true } : wire;
+ }
+ 
+diff --git a/server/wire.test.ts b/server/wire.test.ts
+index 5ca8f83..fda6a12 100644
+--- a/server/wire.test.ts
++++ b/server/wire.test.ts
+@@ -9,7 +9,7 @@ import {
+   type Message,
+   type TaskRecord,
+ } from "./store.ts";
+-import type { WireBot, WireGroup, WireMessage, WireTask } from "../shared/wire.ts";
++import { nextOpenThread, type WireBot, type WireGroup, type WireMessage, type WireTask } from "../shared/wire.ts";
+ 
+ const fullTask: TaskRecord = {
+   threadId: "thread-1",
+@@ -63,6 +63,30 @@ describe("shared wire model", () => {
+     }
+   });
+ 
++  it("tells a client when a person has written in a conversation without exposing askedAt", () => {
++    const adopted = toWireTask({ ...fullTask, askedAt: 4567 }, botModel);
++    expect(adopted).toMatchObject({ personAsked: true });
++    expect(adopted).not.toHaveProperty("askedAt");
++    expect(toWireTask(fullTask, botModel)).not.toHaveProperty("personAsked");
++  });
++
++  it("keeps person-adopted and fork-source bot-opened conversations eligible in nextOpenThread", () => {
++    const opener = { botId: "b1", name: "Opener", at: 1 };
++    expect(nextOpenThread([
++      { threadId: "older-own", createdAt: 1, lastThreadOrderAt: 1 },
++      { threadId: "pure-helper", createdAt: 9, lastThreadOrderAt: 9, openedBy: opener },
++    ])?.threadId).toBe("older-own");
++    expect(nextOpenThread([
++      { threadId: "older-own", createdAt: 1, lastThreadOrderAt: 1 },
++      { threadId: "adopted", createdAt: 9, lastThreadOrderAt: 9, openedBy: opener, personAsked: true },
++    ])?.threadId).toBe("adopted");
++    expect(nextOpenThread([
++      { threadId: "older-own", createdAt: 1, lastThreadOrderAt: 1 },
++      { threadId: "fork-source", createdAt: 9, lastThreadOrderAt: 9, openedBy: opener },
++      { threadId: "fork-child", createdAt: 5, lastThreadOrderAt: 5, archivedAt: 10, origin: { threadId: "fork-source", messageId: "m1" } },
++    ])?.threadId).toBe("fork-source");
++  });
++
+   it("sends the model a thread runs on, and whether it follows its bot's", () => {
+     const { modelSelection: _own, ...follower } = fullTask;
+     expect(toWireTask(follower, botModel)).toMatchObject({ modelSelection: botModel, followsBotModel: true });
+diff --git a/src/components/HeaderThreadTabs.tsx b/src/components/HeaderThreadTabs.tsx
+index 615c5a1..8623d91 100644
+--- a/src/components/HeaderThreadTabs.tsx
++++ b/src/components/HeaderThreadTabs.tsx
+@@ -265,6 +265,13 @@ const FlatGroupedStrip = memo(function FlatGroupedStrip({ activeTarget, pane }:
+             if (changed) writeHiddenTabGroupBots(next, pane);
+             return changed ? next : prev;
+           });
++          const nextExpanded = readExpandedTabGroupBots(pane);
++          if (nextExpanded) {
++            setExpandedGroupKeys((prev) => {
++              if (prev.size === nextExpanded.size && [...prev].every((key) => nextExpanded.has(key))) return prev;
++              return nextExpanded;
++            });
++          }
+         }
+       }),
+     [pane],
+diff --git a/src/components/SidebarThreadRow.test.ts b/src/components/SidebarThreadRow.test.ts
+index dbef95f..79e852c 100644
+--- a/src/components/SidebarThreadRow.test.ts
++++ b/src/components/SidebarThreadRow.test.ts
+@@ -809,6 +809,23 @@ describe("helper threads a bot opened", () => {
+     const tasks = [thread("email", { openedBy: opener })];
+     expect(partitionHelperThreads(tasks, "mine", "email")).toEqual({ own: tasks, helpers: [] });
+   });
++
++  it("keeps bot-opened conversations in own when a person wrote in them or forked from them after leaving the page", () => {
++    const tasks = [
++      thread("fork-child", { createdAt: 30, lastThreadOrderAt: 30, origin: { threadId: "forked-source", messageId: "m1" } }),
++      thread("adopted", { createdAt: 25, lastThreadOrderAt: 25, openedBy: opener, personAsked: true }),
++      thread("forked-source", { createdAt: 20, lastThreadOrderAt: 20, openedBy: opener }),
++      thread("pure-helper", { createdAt: 28, lastThreadOrderAt: 28, openedBy: opener }),
++    ];
++    const { own, helpers } = partitionHelperThreads(tasks, "fork-child");
++    expect(own.map((task) => task.threadId)).toEqual(["fork-child", "adopted", "forked-source"]);
++    expect(helpers.map((task) => task.threadId)).toEqual(["pure-helper"]);
++    expect(visibleSidebarThreads(own, "fork-child").map((task) => task.threadId)).toEqual([
++      "fork-child",
++      "adopted",
++      "forked-source",
++    ]);
++  });
+ });
+ 
+ describe("the thread menu", () => {
+diff --git a/src/components/SidebarThreadRow.tsx b/src/components/SidebarThreadRow.tsx
+index c2437a7..bbf674a 100644
+--- a/src/components/SidebarThreadRow.tsx
++++ b/src/components/SidebarThreadRow.tsx
+@@ -19,7 +19,7 @@ import { threadRefUrl, threadWebRefUrl } from "@/lib/thread-refs";
+ import { copyText } from "@/lib/copy-text";
+ import { ConfirmDialog } from "./ConfirmDialog";
+ import { threadLinkLabel } from "../../shared/thread-link";
+-import { isSnoozed, orderedThreadList } from "../../shared/wire";
++import { forkSourceThreadIds, isPersonAdoptedThread, isSnoozed, orderedThreadList } from "../../shared/wire";
+ import { Select } from "./Select";
+ import { WorkingTimer } from "./WorkingIndicator";
+ import { MainThreadMark, rowSelectedSurface } from "./SidebarRowMarkers";
+@@ -31,7 +31,7 @@ import { ShareRowItems } from "./conversation-share/ShareRowItems";
+ 
+ export { isSnoozed, orderedThreadList };
+ 
+-type ThreadRowTask = Pick<Task, "threadId" | "title" | "routineRunId" | "sharedChat" | "private" | "shared" | "sharedWith" | "projectId" | "busy" | "activity" | "unread" | "openedBy" | "closedBy" | "archivedAt" | "snoozedUntil" | "waitingForTeammates" | "link" | "turnStartedAt"> & {
++type ThreadRowTask = Pick<Task, "threadId" | "origin" | "personAsked" | "title" | "routineRunId" | "sharedChat" | "private" | "shared" | "sharedWith" | "projectId" | "busy" | "activity" | "unread" | "openedBy" | "closedBy" | "archivedAt" | "snoozedUntil" | "waitingForTeammates" | "link" | "turnStartedAt"> & {
+   queued?: boolean;
+   pinned?: boolean;
+   createdAt?: number;
+@@ -107,11 +107,13 @@ const demandsAttention = (task: ThreadRowTask, activeId: string) =>
+ 
+ export function partitionHelperThreads<T extends ThreadRowTask>(tasks: T[], activeId: string, query = "", folders: BotProject[] = [], mainId?: string): { own: T[]; helpers: T[] } {
+   if (query.trim()) return { own: tasks, helpers: [] };
++  const forkSources = forkSourceThreadIds(tasks);
+   const own: T[] = [];
+   const helpers: T[] = [];
+   for (const task of tasks) {
+     const filed = folders.some((folder) => folder.id === task.projectId);
+-    const helper = Boolean(task.openedBy) && task.threadId !== mainId && task.pinned !== true && !filed && !demandsAttention(task, activeId) &&
++    const adopted = isPersonAdoptedThread(task, forkSources);
++    const helper = Boolean(task.openedBy) && !adopted && task.threadId !== mainId && task.pinned !== true && !filed && !demandsAttention(task, activeId) &&
+       !task.closedBy && !isArchived(task) && !isSnoozed(task);
+     (helper ? helpers : own).push(task);
+   }
+@@ -147,23 +149,26 @@ export function visibleSidebarThreads<T extends ThreadRowTask>(tasks: T[], activ
+   }
+   if (showAll) return tasks;
+   let open = 0;
++  const forkSources = forkSourceThreadIds(tasks);
++  const burstHelper = (task: T) => Boolean(task.openedBy?.burstId) && !isPersonAdoptedThread(task, forkSources);
++  const closedHelper = (task: T) => Boolean(task.closedBy) && !forkSources.has(task.threadId);
+   const runOf = new Map(routineRuns.flatMap((run) => run.threadId ? [[run.threadId, run] as const] : []));
+   // Newest by the run's start, not sidebar order (an older run that finished later sorts first), among runs the list can show.
+   const newestRun = new Map<string, Pick<RoutineRun, "routineId" | "createdAt">>();
+   for (const task of tasks) {
+     const run = runOf.get(task.threadId);
+-    if (!run || task.pinned === true || task.openedBy?.burstId || isArchived(task)) continue;
+-    if ((task.closedBy || isSnoozed(task)) && !demandsAttention(task, activeId)) continue;
++    if (!run || task.pinned === true || burstHelper(task) || isArchived(task)) continue;
++    if ((closedHelper(task) || isSnoozed(task)) && !demandsAttention(task, activeId)) continue;
+     const seen = newestRun.get(run.routineId);
+     if (!seen || run.createdAt > seen.createdAt) newestRun.set(run.routineId, run);
+   }
+   return orderedThreadList(tasks).filter((task) => {
+     if (task.pinned === true || task.threadId === mainId) return true;
+-    if (task.openedBy?.burstId) return task.threadId === activeId || demandsAttention(task, activeId);
++    if (burstHelper(task)) return task.threadId === activeId || demandsAttention(task, activeId);
+     if (isArchived(task)) return task.threadId === activeId;
+     const run = runOf.get(task.threadId);
+     if (run && newestRun.get(run.routineId) !== run) return demandsAttention(task, activeId);
+-    return task.closedBy || isSnoozed(task)
++    return closedHelper(task) || isSnoozed(task)
+       ? demandsAttention(task, activeId)
+       : open++ < 6 || demandsAttention(task, activeId);
+   });
+diff --git a/src/components/sidebar-thread-labels.test.ts b/src/components/sidebar-thread-labels.test.ts
+index 05375f6..105b571 100644
+--- a/src/components/sidebar-thread-labels.test.ts
++++ b/src/components/sidebar-thread-labels.test.ts
+@@ -62,6 +62,22 @@ describe("a bot's threads under its sidebar row", () => {
+     expect(ids(threadLabels(bot(tasks), {}, { unfolded: true, rowThreadId: "main", now: NOW }))).toEqual(["main", "nda", "run"]);
+   });
+ 
++  it("keeps a bot-opened thread listed when a person wrote in it or forked from it after leaving its page", () => {
++    const opener = { botId: "x", name: "X", at: 1 };
++    const tasks = [
++      thread("fork-child", 0, { origin: { threadId: "fork-source", messageId: "m1" } }),
++      thread("adopted", 1, { openedBy: opener, personAsked: true }),
++      thread("fork-source", 2, { openedBy: opener }),
++      thread("pure-helper", 1, { openedBy: opener }),
++    ];
++    expect(canUnfold(bot(tasks, "fork-child"))).toBe(true);
++    expect(ids(threadLabels(bot(tasks, "fork-child"), {}, { unfolded: true, current: "fork-child", rowThreadId: "fork-child", now: NOW }))).toEqual([
++      "fork-child",
++      "adopted",
++      "fork-source",
++    ]);
++  });
++
+   it("shows three running threads and counts the others as running", () => {
+     const working = { busy: true, activity: "working" as const };
+     const tasks = [thread("main", 1), ...["w1", "w2", "w3", "w4", "w5"].map((id, index) => thread(id, index + 1, working))];
+diff --git a/src/components/sidebar-thread-labels.ts b/src/components/sidebar-thread-labels.ts
+index 5e8c9ac..8c459d3 100644
+--- a/src/components/sidebar-thread-labels.ts
++++ b/src/components/sidebar-thread-labels.ts
+@@ -1,5 +1,6 @@
+ import type { Bot, Task } from "@/state/store";
+ import { botOpensTo } from "@/state/thread-navigation";
++import { forkSourceThreadIds, isPersonAdoptedThread } from "../../shared/wire";
+ import { runningRoutineRuns, sidebarBotActivityTasks } from "./SidebarBotActivity";
+ import { isArchived, isSnoozed, isWorking, orderedThreadList, threadRecency } from "./SidebarThreadRow";
+ 
+@@ -15,11 +16,18 @@ export interface ThreadLabels { rows: LabelRow[]; more: number; runningMore: num
+ 
+ type LabelBot = Pick<Bot, "threadId"> & Partial<Pick<Bot, "mainThreadId" | "tasks" | "busy" | "activity" | "unread" | "waitingForTeammates">>;
+ 
+-/** The person started it: not a routine run, and not opened by a bot (its own new thread, a burst or a hand-off). */
+-export const ownThread = (task: Pick<Task, "routineRunId" | "openedBy">): boolean => !task.routineRunId && !task.openedBy;
++/** The person started or adopted it: not a routine run, and either opened by a person, written in by a person, or forked from. */
++export const ownThread = (
++  task: Pick<Task, "routineRunId" | "openedBy"> & Partial<Pick<Task, "threadId" | "personAsked">>,
++  forkSources?: ReadonlySet<string>,
++): boolean => !task.routineRunId && (!task.openedBy || isPersonAdoptedThread(task, forkSources));
+ 
+ /** The threads a bot unfolds to: the person's own open ones, and its main thread whoever opened it and whatever its state. */
+-const ownOpen = (bot: Pick<LabelBot, "tasks" | "mainThreadId">) => (bot.tasks ?? []).filter((task) => task.threadId === bot.mainThreadId || (ownThread(task) && !isArchived(task) && !isSnoozed(task)));
++const ownOpen = (bot: Pick<LabelBot, "tasks" | "mainThreadId">) => {
++  const tasks = bot.tasks ?? [];
++  const forkSources = forkSourceThreadIds(tasks);
++  return tasks.filter((task) => task.threadId === bot.mainThreadId || (ownThread(task, forkSources) && !isArchived(task) && !isSnoozed(task)));
++};
+ 
+ /** Only a bot with more than one thread of the person's own has anything to unfold. */
+ export const canUnfold = (bot: Pick<LabelBot, "tasks" | "mainThreadId">): boolean => ownOpen(bot).length > 1;
+diff --git a/src/components/thread-tab-groups.test.ts b/src/components/thread-tab-groups.test.ts
+index 1a4d480..401b692 100644
+--- a/src/components/thread-tab-groups.test.ts
++++ b/src/components/thread-tab-groups.test.ts
+@@ -5,10 +5,17 @@ import {
+   buildBotGroupTabs,
+   buildBotTabGroups,
+   buildHeaderTabGroups,
++  clearSessionTabStrip,
+   flatNeighbourOf,
+   flattenVisibleTabs,
++  readExpandedTabGroupBots,
++  readHiddenTabGroupBots,
++  readVisitedThreadTabs,
++  recordForkedSessionTabs,
+   removeVisitedOwner,
+   removeVisitedThreadTab,
++  writeExpandedTabGroupBots,
++  writeHiddenTabGroupBots,
+ } from "./thread-tab-groups";
+ 
+ const task = (threadId: string, title: string, at: number, extra: Partial<Task> = {}): Task => ({
+@@ -117,4 +124,26 @@ describe("thread-tab-groups", () => {
+     ]);
+     expect(flatNeighbourOf(after, "tuowei", "t2")?.tabKey).toBe("tuowei::main");
+   });
++
++  it("preserves both the source conversation and its fork in session tabs and re-expands collapsed groups", () => {
++    const storage = new Map<string, string>();
++    const fakeSessionStorage = {
++      getItem: (key: string) => storage.get(key) ?? null,
++      setItem: (key: string, value: string) => { storage.set(key, value); },
++      removeItem: (key: string) => { storage.delete(key); },
++    } as unknown as Storage;
++    const prev = (globalThis as { sessionStorage?: Storage }).sessionStorage;
++    Object.defineProperty(globalThis, "sessionStorage", { value: fakeSessionStorage, configurable: true });
++    try {
++      clearSessionTabStrip();
++      writeExpandedTabGroupBots(new Set(["tuowei"]), "left");
++      writeHiddenTabGroupBots(new Set(["otto"]), "left");
++      recordForkedSessionTabs("bot", "otto", "phase-one", "phase-one-fork");
++      expect(readVisitedThreadTabs().otto).toEqual(["phase-one", "phase-one-fork"]);
++      expect(readExpandedTabGroupBots("left")?.has("otto")).toBe(true);
++      expect(readHiddenTabGroupBots("left").has("otto")).toBe(false);
++    } finally {
++      Object.defineProperty(globalThis, "sessionStorage", { value: prev, configurable: true });
++    }
++  });
+ });
+diff --git a/src/components/thread-tab-groups.ts b/src/components/thread-tab-groups.ts
+index 6989b67..849116f 100644
+--- a/src/components/thread-tab-groups.ts
++++ b/src/components/thread-tab-groups.ts
+@@ -2,47 +2,42 @@ import type { NewChat } from "@/state/new-chat";
+ import { isNewChatThread, newChatThreadId } from "@/state/new-chat";
+ import { isRoomHomeThread, ROOM_HOME_THREAD_ID, roomTabGroupKey } from "@/lib/room-home";
+ import { roomThreadWorking } from "@/lib/room-threads";
++import {
++  addVisitedThreadTab,
++  clearSessionTabStrip,
++  readExpandedTabGroupBots,
++  readHiddenTabGroupBots,
++  readVisitedThreadTabs,
++  recordForkedSessionTabs,
++  removeVisitedOwner,
++  removeVisitedThreadTab,
++  subscribeSessionTabs,
++  writeExpandedTabGroupBots,
++  writeHiddenTabGroupBots,
++  writeVisitedThreadTabs,
++  type TabOwnerKind,
++  type TabStripPane,
++} from "@/lib/session-tab-strip";
+ import type { Bot, Group, GroupTask, Task } from "@/state/store";
+ import { isArchived, isWorking } from "./SidebarThreadRow";
+ import { openTabId, type TabsBot, type ThreadTab } from "./thread-tabs";
+ 
+-const EXPANDED_BOTS_KEY = "omb-thread-tab-groups-expanded";
+-const RIGHT_EXPANDED_BOTS_KEY = "omb-thread-tab-groups-expanded-right";
+-const HIDDEN_BOTS_KEY = "omb-thread-tab-groups-hidden";
+-const RIGHT_HIDDEN_BOTS_KEY = "omb-thread-tab-groups-hidden-right";
+-const SESSION_VISITED_KEY = "omb-thread-tab-session-open";
+-
+-export type TabStripPane = "left" | "right";
+-export type TabOwnerKind = "bot" | "group";
+-
+-type SessionTabsListener = (reset: boolean) => void;
+-const sessionTabsListeners = new Set<SessionTabsListener>();
+-
+-function notifySessionTabsChanged(reset = false): void {
+-  for (const listener of sessionTabsListeners) listener(reset);
+-}
+-
+-/** Subscribes to same-window session tab updates (e.g. syncing left/right split panes or targeted window resets). */
+-export function subscribeSessionTabs(listener: SessionTabsListener): () => void {
+-  sessionTabsListeners.add(listener);
+-  return () => {
+-    sessionTabsListeners.delete(listener);
+-  };
+-}
+-
+-/** Clears this window's session tab strip state so a newly targeted window starts strictly from its target page. */
+-export function clearSessionTabStrip(): void {
+-  const ss = safeSessionStorage();
+-  try {
+-    ss?.removeItem(SESSION_VISITED_KEY);
+-    ss?.removeItem(EXPANDED_BOTS_KEY);
+-    ss?.removeItem(RIGHT_EXPANDED_BOTS_KEY);
+-    ss?.removeItem(HIDDEN_BOTS_KEY);
+-    ss?.removeItem(RIGHT_HIDDEN_BOTS_KEY);
+-  } catch {
+-  }
+-  notifySessionTabsChanged(true);
+-}
++export {
++  addVisitedThreadTab,
++  clearSessionTabStrip,
++  readExpandedTabGroupBots,
++  readHiddenTabGroupBots,
++  readVisitedThreadTabs,
++  recordForkedSessionTabs,
++  removeVisitedOwner,
++  removeVisitedThreadTab,
++  subscribeSessionTabs,
++  writeExpandedTabGroupBots,
++  writeHiddenTabGroupBots,
++  writeVisitedThreadTabs,
++  type TabOwnerKind,
++  type TabStripPane,
++};
+ 
+ export interface FlatGroupTab extends ThreadTab {
+   /** Entity kind owning this tab ("bot" by default for backward compatibility). */
+@@ -95,111 +90,6 @@ export const flatTabKey = (botId: string, threadId: string): string => `${botId}
+ export const flatHeaderTabKey = (kind: TabOwnerKind, ownerId: string, threadId: string): string =>
+   kind === "group" ? `${roomTabGroupKey(ownerId)}::${threadId}` : flatTabKey(ownerId, threadId);
+ 
+-function readSessionStringArray(key: string): string[] | null {
+-  try {
+-    const raw = safeSessionStorage()?.getItem(key);
+-    if (raw === null || raw === undefined) return null;
+-    const parsed = JSON.parse(raw);
+-    if (!Array.isArray(parsed)) return null;
+-    return parsed.filter((item): item is string => typeof item === "string" && item.length > 0);
+-  } catch {
+-    return null;
+-  }
+-}
+-
+-function writeJson(storage: Storage | undefined, key: string, value: unknown): void {
+-  try {
+-    storage?.setItem(key, JSON.stringify(value));
+-  } catch {
+-  }
+-}
+-
+-function safeSessionStorage(): Storage | undefined {
+-  try {
+-    return typeof sessionStorage !== "undefined" ? sessionStorage : undefined;
+-  } catch {
+-    return undefined;
+-  }
+-}
+-
+-export function readExpandedTabGroupBots(pane: TabStripPane = "left"): Set<string> | null {
+-  const list = readSessionStringArray(pane === "right" ? RIGHT_EXPANDED_BOTS_KEY : EXPANDED_BOTS_KEY);
+-  return list ? new Set(list) : null;
+-}
+-
+-export function writeExpandedTabGroupBots(expanded: ReadonlySet<string>, pane: TabStripPane = "left"): void {
+-  writeJson(safeSessionStorage(), pane === "right" ? RIGHT_EXPANDED_BOTS_KEY : EXPANDED_BOTS_KEY, [...expanded]);
+-}
+-
+-export function readHiddenTabGroupBots(pane: TabStripPane = "left"): Set<string> {
+-  return new Set(readSessionStringArray(pane === "right" ? RIGHT_HIDDEN_BOTS_KEY : HIDDEN_BOTS_KEY) ?? []);
+-}
+-
+-export function writeHiddenTabGroupBots(hidden: ReadonlySet<string>, pane: TabStripPane = "left"): void {
+-  writeJson(safeSessionStorage(), pane === "right" ? RIGHT_HIDDEN_BOTS_KEY : HIDDEN_BOTS_KEY, [...hidden]);
+-}
+-
+-export function readVisitedThreadTabs(): Record<string, string[]> {
+-  try {
+-    const raw = safeSessionStorage()?.getItem(SESSION_VISITED_KEY);
+-    if (!raw) return {};
+-    const parsed = JSON.parse(raw);
+-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+-    const result: Record<string, string[]> = {};
+-    for (const [botId, ids] of Object.entries(parsed as Record<string, unknown>)) {
+-      if (Array.isArray(ids)) {
+-        const clean = ids.filter((id): id is string => typeof id === "string" && id.length > 0);
+-        if (clean.length > 0) result[botId] = clean;
+-      }
+-    }
+-    return result;
+-  } catch {
+-    return {};
+-  }
+-}
+-
+-export function writeVisitedThreadTabs(visited: Record<string, string[]>): void {
+-  writeJson(safeSessionStorage(), SESSION_VISITED_KEY, visited);
+-  notifySessionTabsChanged(false);
+-}
+-
+-export function addVisitedThreadTab(
+-  visited: Record<string, string[]>,
+-  botId: string,
+-  threadId: string,
+-): Record<string, string[]> {
+-  if (!botId || !threadId || isNewChatThread(threadId)) return visited;
+-  const current = visited[botId] ?? [];
+-  if (current.includes(threadId)) return visited;
+-  return { ...visited, [botId]: [...current, threadId] };
+-}
+-
+-export function removeVisitedThreadTab(
+-  visited: Record<string, string[]>,
+-  botId: string,
+-  threadId: string,
+-): Record<string, string[]> {
+-  const current = visited[botId];
+-  if (!current || !current.includes(threadId)) return visited;
+-  const next = current.filter((id) => id !== threadId);
+-  if (next.length === 0) {
+-    const copy = { ...visited };
+-    delete copy[botId];
+-    return copy;
+-  }
+-  return { ...visited, [botId]: next };
+-}
+-
+-export function removeVisitedOwner(
+-  visited: Record<string, string[]>,
+-  ownerKey: string,
+-): Record<string, string[]> {
+-  if (!(ownerKey in visited)) return visited;
+-  const copy = { ...visited };
+-  delete copy[ownerKey];
+-  return copy;
+-}
+-
+ /**
+  * Builds the flat tab list for a single bot group strictly from session-opened (clicked) pages
+  * plus the currently active thread/draft, preserving insertion order without dumping unvisited threads.
+diff --git a/src/components/thread-tabs.test.ts b/src/components/thread-tabs.test.ts
+index 1b001f6..26cb1d4 100644
+--- a/src/components/thread-tabs.test.ts
++++ b/src/components/thread-tabs.test.ts
+@@ -24,6 +24,21 @@ describe("thread tabs", () => {
+     expect(threadTabs(bot(tasks, { threadId: "mine", switchingTo: "run" })).map((tab) => tab.threadId)).toEqual(["mine", "run"]);
+   });
+ 
++  it("keeps bot-opened threads in tabs when a person wrote in them or forked from them", () => {
++    const opener = { botId: "b", name: "Rio", at: 1 };
++    const tasks = [
++      task("fork-child", 10, { origin: { threadId: "fork-source", messageId: "m1" } }),
++      task("adopted", 9, { openedBy: opener, personAsked: true }),
++      task("fork-source", 8, { openedBy: opener }),
++      task("pure-helper", 7, { openedBy: opener }),
++    ];
++    expect(threadTabs(bot(tasks, { threadId: "fork-child" })).map((tab) => tab.threadId)).toEqual([
++      "fork-child",
++      "adopted",
++      "fork-source",
++    ]);
++  });
++
+   it("shows the strip only for two threads or more, the blank New thread chat counted", () => {
+     const one = bot([task("only", 1)]);
+     expect(showsTabs(threadTabs(one))).toBe(false);
+diff --git a/src/components/thread-tabs.ts b/src/components/thread-tabs.ts
+index 0f7219d..8272026 100644
+--- a/src/components/thread-tabs.ts
++++ b/src/components/thread-tabs.ts
+@@ -1,6 +1,7 @@
+ import type { Bot, Task } from "@/state/store";
+ import type { NewChat } from "@/state/new-chat";
+ import { isNewChatThread, newChatThreadId } from "@/state/new-chat";
++import { forkSourceThreadIds } from "../../shared/wire";
+ import { ownThread } from "./sidebar-thread-labels";
+ import { isArchived, isSnoozed, isWorking, orderedThreadList } from "./SidebarThreadRow";
+ 
+@@ -20,8 +21,10 @@ export type TabsBot = Pick<Bot, "id" | "threadId"> & Partial<Pick<Bot, "mainThre
+ /** The open thread: where a switch is going, or the blank New thread chat. */
+ export const openTabId = (bot: Pick<Bot, "threadId" | "switchingTo">): string => bot.switchingTo ?? bot.threadId;
+ 
+-const tabbed = (task: Task, open: string) =>
+-  task.threadId === open || task.pinned === true || (ownThread(task) && !isArchived(task) && !isSnoozed(task) && !task.closedBy);
++const tabbed = (task: Task, open: string, forkSources: ReadonlySet<string>) =>
++  task.threadId === open ||
++  task.pinned === true ||
++  (ownThread(task, forkSources) && !isArchived(task) && !isSnoozed(task) && (!task.closedBy || forkSources.has(task.threadId)));
+ 
+ /**
+  * A bot's threads as tabs, in its sidebar order: pinned first, then by recent use. The blank New thread chat sits where
+@@ -29,7 +32,9 @@ const tabbed = (task: Task, open: string) =>
+  */
+ export function threadTabs(bot: TabsBot): ThreadTab[] {
+   const open = openTabId({ threadId: bot.threadId, switchingTo: bot.switchingTo });
+-  const tasks = orderedThreadList((bot.tasks ?? []).filter((task) => tabbed(task, open)));
++  const allTasks = bot.tasks ?? [];
++  const forkSources = forkSourceThreadIds(allTasks);
++  const tasks = orderedThreadList(allTasks.filter((task) => tabbed(task, open, forkSources)));
+   const main = bot.mainThreadId;
+   const real = tasks.length;
+   const tabs: ThreadTab[] = tasks.map((task) => {
+diff --git a/src/lib/session-tab-strip.ts b/src/lib/session-tab-strip.ts
+new file mode 100644
+index 0000000..be8d0b9
+--- /dev/null
++++ b/src/lib/session-tab-strip.ts
+@@ -0,0 +1,171 @@
++import { roomTabGroupKey } from "@/lib/room-home";
++import { isNewChatThread } from "@/state/new-chat";
++
++const EXPANDED_BOTS_KEY = "omb-thread-tab-groups-expanded";
++const RIGHT_EXPANDED_BOTS_KEY = "omb-thread-tab-groups-expanded-right";
++const HIDDEN_BOTS_KEY = "omb-thread-tab-groups-hidden";
++const RIGHT_HIDDEN_BOTS_KEY = "omb-thread-tab-groups-hidden-right";
++const SESSION_VISITED_KEY = "omb-thread-tab-session-open";
++
++export type TabStripPane = "left" | "right";
++export type TabOwnerKind = "bot" | "group";
++
++type SessionTabsListener = (reset: boolean) => void;
++const sessionTabsListeners = new Set<SessionTabsListener>();
++
++function notifySessionTabsChanged(reset = false): void {
++  for (const listener of sessionTabsListeners) listener(reset);
++}
++
++/** Subscribes to same-window session tab updates (e.g. syncing left/right split panes or targeted window resets). */
++export function subscribeSessionTabs(listener: SessionTabsListener): () => void {
++  sessionTabsListeners.add(listener);
++  return () => {
++    sessionTabsListeners.delete(listener);
++  };
++}
++
++/** Clears this window's session tab strip state so a newly targeted window starts strictly from its target page. */
++export function clearSessionTabStrip(): void {
++  const ss = safeSessionStorage();
++  try {
++    ss?.removeItem(SESSION_VISITED_KEY);
++    ss?.removeItem(EXPANDED_BOTS_KEY);
++    ss?.removeItem(RIGHT_EXPANDED_BOTS_KEY);
++    ss?.removeItem(HIDDEN_BOTS_KEY);
++    ss?.removeItem(RIGHT_HIDDEN_BOTS_KEY);
++  } catch {
++  }
++  notifySessionTabsChanged(true);
++}
++
++function readSessionStringArray(key: string): string[] | null {
++  try {
++    const raw = safeSessionStorage()?.getItem(key);
++    if (raw === null || raw === undefined) return null;
++    const parsed = JSON.parse(raw);
++    if (!Array.isArray(parsed)) return null;
++    return parsed.filter((item): item is string => typeof item === "string" && item.length > 0);
++  } catch {
++    return null;
++  }
++}
++
++function writeJson(storage: Storage | undefined, key: string, value: unknown): void {
++  try {
++    storage?.setItem(key, JSON.stringify(value));
++  } catch {
++  }
++}
++
++function safeSessionStorage(): Storage | undefined {
++  try {
++    return typeof sessionStorage !== "undefined" ? sessionStorage : undefined;
++  } catch {
++    return undefined;
++  }
++}
++
++export function readExpandedTabGroupBots(pane: TabStripPane = "left"): Set<string> | null {
++  const list = readSessionStringArray(pane === "right" ? RIGHT_EXPANDED_BOTS_KEY : EXPANDED_BOTS_KEY);
++  return list ? new Set(list) : null;
++}
++
++export function writeExpandedTabGroupBots(expanded: ReadonlySet<string>, pane: TabStripPane = "left"): void {
++  writeJson(safeSessionStorage(), pane === "right" ? RIGHT_EXPANDED_BOTS_KEY : EXPANDED_BOTS_KEY, [...expanded]);
++}
++
++export function readHiddenTabGroupBots(pane: TabStripPane = "left"): Set<string> {
++  return new Set(readSessionStringArray(pane === "right" ? RIGHT_HIDDEN_BOTS_KEY : HIDDEN_BOTS_KEY) ?? []);
++}
++
++export function writeHiddenTabGroupBots(hidden: ReadonlySet<string>, pane: TabStripPane = "left"): void {
++  writeJson(safeSessionStorage(), pane === "right" ? RIGHT_HIDDEN_BOTS_KEY : HIDDEN_BOTS_KEY, [...hidden]);
++}
++
++export function readVisitedThreadTabs(): Record<string, string[]> {
++  try {
++    const raw = safeSessionStorage()?.getItem(SESSION_VISITED_KEY);
++    if (!raw) return {};
++    const parsed = JSON.parse(raw);
++    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
++    const result: Record<string, string[]> = {};
++    for (const [botId, ids] of Object.entries(parsed as Record<string, unknown>)) {
++      if (Array.isArray(ids)) {
++        const clean = ids.filter((id): id is string => typeof id === "string" && id.length > 0);
++        if (clean.length > 0) result[botId] = clean;
++      }
++    }
++    return result;
++  } catch {
++    return {};
++  }
++}
++
++export function writeVisitedThreadTabs(visited: Record<string, string[]>): void {
++  writeJson(safeSessionStorage(), SESSION_VISITED_KEY, visited);
++  notifySessionTabsChanged(false);
++}
++
++export function addVisitedThreadTab(
++  visited: Record<string, string[]>,
++  botId: string,
++  threadId: string,
++): Record<string, string[]> {
++  if (!botId || !threadId || isNewChatThread(threadId)) return visited;
++  const current = visited[botId] ?? [];
++  if (current.includes(threadId)) return visited;
++  return { ...visited, [botId]: [...current, threadId] };
++}
++
++export function removeVisitedThreadTab(
++  visited: Record<string, string[]>,
++  botId: string,
++  threadId: string,
++): Record<string, string[]> {
++  const current = visited[botId];
++  if (!current || !current.includes(threadId)) return visited;
++  const next = current.filter((id) => id !== threadId);
++  if (next.length === 0) {
++    const copy = { ...visited };
++    delete copy[botId];
++    return copy;
++  }
++  return { ...visited, [botId]: next };
++}
++
++export function removeVisitedOwner(
++  visited: Record<string, string[]>,
++  ownerKey: string,
++): Record<string, string[]> {
++  if (!(ownerKey in visited)) return visited;
++  const copy = { ...visited };
++  delete copy[ownerKey];
++  return copy;
++}
++
++/** Ensures both the source conversation and its newly forked sibling remain open and visible in the session tab strip. */
++export function recordForkedSessionTabs(
++  kind: TabOwnerKind,
++  ownerId: string,
++  sourceThreadId: string,
++  forkedThreadId: string,
++): void {
++  const ownerKey = kind === "group" ? roomTabGroupKey(ownerId) : ownerId;
++  let visited = readVisitedThreadTabs();
++  visited = addVisitedThreadTab(visited, ownerKey, sourceThreadId);
++  visited = addVisitedThreadTab(visited, ownerKey, forkedThreadId);
++  for (const pane of ["left", "right"] as const) {
++    const hidden = readHiddenTabGroupBots(pane);
++    if (hidden.has(ownerKey)) {
++      hidden.delete(ownerKey);
++      writeHiddenTabGroupBots(hidden, pane);
++    }
++    const expanded = readExpandedTabGroupBots(pane);
++    if (expanded && !expanded.has(ownerKey)) {
++      expanded.add(ownerKey);
++      writeExpandedTabGroupBots(expanded, pane);
++    }
++  }
++  writeVisitedThreadTabs(visited);
++}
+diff --git a/src/state/fork-panel.ts b/src/state/fork-panel.ts
+index d51f325..fe9a22d 100644
+--- a/src/state/fork-panel.ts
++++ b/src/state/fork-panel.ts
+@@ -1,4 +1,5 @@
+ import { threadTabsEnabled } from "@/lib/feature-flags";
++import { recordForkedSessionTabs } from "@/lib/session-tab-strip";
+ import { isRoomHomeThread } from "@/lib/room-home";
+ import { api } from "./api";
+ import { loadThreadTail } from "./message-history";
+@@ -156,6 +157,7 @@ export function runForkEffect(action: ForkEffect, dispatch: (action: Action) =>
+       `/api/${owner}/${action.ownerId}/tasks/${action.threadId}/forks`,
+       { method: "POST", body: JSON.stringify(body) },
+     ).then((result) => {
++      recordForkedSessionTabs(action.kind, action.ownerId, action.threadId, result.task.threadId);
+       if (result.bot) dispatch({ type: "botPatched", bot: result.bot });
+       if (result.group) dispatch({ type: "groupPatched", group: result.group });
+       if (action.kind === "bot") {
+diff --git a/src/state/store-slices.ts b/src/state/store-slices.ts
+index 7d4da35..d398343 100644
+--- a/src/state/store-slices.ts
++++ b/src/state/store-slices.ts
+@@ -422,6 +422,8 @@ function sameSidebarTask(a: Task, b: Task): boolean {
+     && a.link === b.link
+     && a.approvalMode === b.approvalMode
+     && a.autoApprove === b.autoApprove
++    && a.personAsked === b.personAsked
++    && sameShallowObject(a.origin, b.origin)
+     && sameShallowObject(a.openedBy, b.openedBy)
+     && sameShallowObject(a.closedBy, b.closedBy)
+     && sameShallowObject(a.handoff, b.handoff)
+diff --git a/src/state/store.tsx b/src/state/store.tsx
+index 1daad26..4cf087d 100644
+--- a/src/state/store.tsx
++++ b/src/state/store.tsx
+@@ -224,7 +224,7 @@ export interface ModelSelection {
+   variant?: string;
+ }
+ 
+-export interface Task extends Pick<WireTask, "heldUnread" | "private" | "shared" | "sharedWith" | "setupRequest" | "inbox" | "openAsks" | "askedBy" | "handoff"> {
++export interface Task extends Pick<WireTask, "heldUnread" | "private" | "shared" | "sharedWith" | "setupRequest" | "inbox" | "openAsks" | "askedBy" | "handoff" | "personAsked"> {
+   waitingForTeammates?: boolean; sharedChat?: true;
+   threadId: string;
+   origin?: import("../../shared/wire").ForkOrigin;
+-- 
+2.50.1 (Apple Git-155)
+

@@ -1,0 +1,316 @@
+diff --git a/server/drivers/acp/core.ts b/server/drivers/acp/core.ts
+index fd05b49..367a803 100644
+--- a/server/drivers/acp/core.ts
++++ b/server/drivers/acp/core.ts
+@@ -25,7 +25,7 @@ import { applyOneShotEnv, oneShotTurnModel, runAcpOneShot } from "./background-t
+ import { acpCapabilities } from "./capabilities.ts"; import { readAcpMediaLinks } from "./media-links.ts";
+ import { acpNativeLogMessage } from "./tool-log.ts";
+ import { stripLeakedSystemHarnessMessages } from "../../../shared/system-message-guard.ts";
+-import { formatQuietLimit, lastSeenPhrase, LIMIT_WORDS, promptIdleTimeoutMs, type LogSignal } from "./quiet-status.ts"; import { startAcpQuietWatch } from "./quiet-watch.ts"; import { AppliedConfig } from "./applied-config.ts"; import { modelRefused, roomForReadBeside, startupRefresh } from "./startup-refresh.ts"; import { stderrFailureOf, watchStderrFailure, type StderrFailure } from "./harness-failure.ts"; import { timed, turnStartClock, type TurnStartClock } from "../../perf/turn-starts.ts";
++import { formatQuietLimit, lastSeenPhrase, LIMIT_WORDS, promptIdleTimeoutMs, type LogSignal } from "./quiet-status.ts"; import { startAcpQuietWatch } from "./quiet-watch.ts"; import { AppliedConfig } from "./applied-config.ts"; import { catalogModelUnloaded, modelRefused, roomForReadBeside, startupRefresh } from "./startup-refresh.ts"; import { stderrFailureOf, watchStderrFailure, type StderrFailure } from "./harness-failure.ts"; import { timed, turnStartClock, type TurnStartClock } from "../../perf/turn-starts.ts";
+ import { acpMissingSession, retryTransient } from "./rpc-error.ts"; import { busyOf, inconclusiveMark } from "../../harness/probe-hold.ts"; import { sessionNewRetried } from "./busy-start.ts";
+ import { readSessionReport } from "./session-reports.ts";
+ import { promptTokenUsage } from "./prompt-usage.ts";
+@@ -511,6 +511,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+       const sessionAllows = new Map<string, Set<string>>();
+       /** Native sessions whose saved history the agent can no longer send (a reported `acpSessionBroken`): never resumed. */
+       const brokenSessions = new Set<string>();
++      const CATALOG_MODEL_RETRY_BACKOFF_MS = [350, 1_000] as const;
++      const catalogModelRetries = new Map<string, number>();
+ 
+       /** Each turn's start timings, by turn id, until its turn.completed writes the line (perf/turn-starts.ts). */
+       const clocks = new Map<string, TurnStartClock>();
+@@ -562,6 +564,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+         const current = session.current;
+         if (!current || current.state.settled) return;
+         current.state.settled = true;
++        catalogModelRetries.delete(current.turnId);
+         current.acknowledge();
+         flushMidTurnBanner(threadId, current);
+         current.stopQuietWatch?.();
+@@ -1562,8 +1565,10 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+               deletePromptSplitReceipt(DRIVER_KIND, pendingSplitReceipt.key);
+             }
+             if (!state.settled && !state.cancelling) {
+-              const untouched = retryOf === undefined && !state.producedItem && !state.text && !current.runningTools.size && !asks.size && !state.stopped && !session.closing;
++              const noTurnOutput = !state.producedItem && !state.text && !current.runningTools.size && !asks.size && !state.stopped && !session.closing;
++              const untouched = retryOf === undefined && noTurnOutput;
+               if (untouched && standIn && !state.promptSent && modelRefused(e)) { // the saved list was stale: read it, then once more
++                catalogModelRetries.delete(turnId);
+                 acknowledge(); state.settled = true; session.current = null; current.stopQuietWatch?.(); closeSession(slotKey, "stale-models");
+                 let stopped = false; // a Stop while the list is read ends the turn at once, and it is not tried again
+                 const stopWaiting = () => { if (stopped) return; stopped = true; active.delete(slotKey); emit({ ...base(threadId, turnId), type: "turn.completed", ok: true, stopReason: "cancelled", cost: null }); };
+@@ -1577,6 +1582,44 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+                   emit({ ...base(threadId, turnId), type: "turn.completed", ok: false, stopReason: "rpc_error", cost: null });
+                 });
+               }
++              const catalogRetries = catalogModelRetries.get(turnId) ?? 0;
++              const catalogHasModel = Boolean(support.selectModel && (cliTurn.model || turn.model)
++                && catalog.models.options.some((option) => option.id === cliTurn.model || option.id === turn.model));
++              if (noTurnOutput && !standIn && !state.promptSent && catalogHasModel
++                  && catalogRetries < CATALOG_MODEL_RETRY_BACKOFF_MS.length && catalogModelUnloaded(e)) {
++                catalogModelRetries.set(turnId, catalogRetries + 1);
++                const buffered = pendingQuota.get(turnId);
++                if (buffered && !turn.resumeCursor) buffered.events = buffered.events.filter((ev) => ev.type !== "session.started");
++                acknowledge(); state.settled = true; session.current = null; current.stopQuietWatch?.(); closeSession(slotKey, "stale-models");
++                let stopped = false;
++                let backoffTimer: ReturnType<typeof setTimeout> | undefined;
++                let releaseBackoff: (() => void) | undefined;
++                const stopWaiting = () => {
++                  if (stopped) return;
++                  stopped = true;
++                  catalogModelRetries.delete(turnId);
++                  if (backoffTimer) clearTimeout(backoffTimer);
++                  releaseBackoff?.();
++                  active.delete(slotKey);
++                  emit({ ...base(threadId, turnId), type: "turn.completed", ok: true, stopReason: "cancelled", cost: null });
++                };
++                active.set(slotKey, { threadId, stop: stopWaiting, interrupt: stopWaiting, turnId, asks: new Map() });
++                const backoffMs = CATALOG_MODEL_RETRY_BACKOFF_MS[catalogRetries]!;
++                return void new Promise<void>((resolve) => {
++                  releaseBackoff = resolve;
++                  backoffTimer = setTimeout(resolve, backoffMs);
++                  backoffTimer.unref?.();
++                }).then(() => {
++                  if (stopped) return;
++                  if (active.get(slotKey)?.turnId === turnId) active.delete(slotKey);
++                  return sendTurn({ ...turn, startupRecovery: undefined }, turnId);
++                }).catch((failure) => {
++                  catalogModelRetries.delete(turnId);
++                  emit({ ...base(threadId, turnId), type: "runtime.error", message: failure instanceof Error ? failure.message : String(failure) });
++                  emit({ ...base(threadId, turnId), type: "turn.completed", ok: false, stopReason: "rpc_error", cost: null });
++                });
++              }
++              catalogModelRetries.delete(turnId);
+               if (untouched && retryUnderToolLimit(e, { key: toolLimitKey, model: resolvedModel, engine: DRIVER_KIND, retry: () => {
+                 acknowledge(); state.settled = true; session.current = null; active.delete(slotKey); current.stopQuietWatch?.();
+                 return sendTurn({ ...turn, startupRecovery: undefined, sessionReset: undefined, resumeCursor: session.sessionId ?? turn.resumeCursor }, turnId);
+@@ -1613,6 +1656,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+                 return;
+               }
+               if ((e as any)?.acpUsageLimit === true) midTurnQuotaBanner.delete(turnId);
++              acknowledge();
+               // After the person's Stop, a request the stop cut short is not an error.
+               if (!state.stopped) emit({
+                 ...base(threadId, turnId), type: "runtime.error",
+@@ -1627,7 +1671,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig>
+                 closeSession(slotKey, (e as any)?.acpPromptStall === true ? "prompt-stall" : "rpc-failure");
+               } else if (approvalUnconfirmed && session.child.exitCode === null && !session.closing) {
+                 closeSession(slotKey, "approval-unconfirmed");
+-              } else if (staleProcess && !state.promptSent && session.child.exitCode === null && !session.closing) {
++              } else if ((staleProcess || modelRefused(e)) && !state.promptSent && session.child.exitCode === null && !session.closing) {
+                 closeSession(slotKey, "stale-models");
+               }
+               settle(slotKey, threadId, session, state.stopped, state.stopped ? "cancelled" : needsAuth ? "auth_required" : (e as any)?.acpUsageLimit === true ? "quota" : "rpc_error");
+diff --git a/server/drivers/acp/startup-refresh.test.ts b/server/drivers/acp/startup-refresh.test.ts
+index cce6aee..6259d0a 100644
+--- a/server/drivers/acp/startup-refresh.test.ts
++++ b/server/drivers/acp/startup-refresh.test.ts
+@@ -1,7 +1,16 @@
++import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { dirname, join } from "node:path";
++import { fileURLToPath } from "node:url";
+ import { describe, expect, it } from "vitest";
+ 
++import { ensureDirs } from "../../config.ts";
+ import type { ModelCatalog, SendTurnInput } from "../../contracts.ts";
+-import { modelRefused, startupRefresh } from "./startup-refresh.ts";
++import { recordEvents } from "../../testing/events.ts";
++import { createAcpDriver } from "./core.ts";
++import { catalogModelUnloaded, modelRefused, startupRefresh } from "./startup-refresh.ts";
++
++const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "testing", "fake-acp-cli.ts");
+ 
+ const catalog: ModelCatalog = { default: "gemini-3.8-flash", options: [{ id: "gemini-3.8-flash", label: "Flash" }] };
+ const turn = (model?: string) => ({ threadId: "t", text: "hello", ...(model ? { model } : {}) }) as SendTurnInput;
+@@ -39,8 +48,98 @@ describe("whether a saved model list stands in for the startup read", () => {
+ 
+   it("reads a refusal of the model a turn asked for", () => {
+     expect(modelRefused({ code: -32602, message: "Invalid params: model not found: gemini-old" })).toBe(true);
++    expect(modelRefused({ code: -32603, message: "Unknown model ID: gemini-4-carbon (session/set_config_option)" })).toBe(true);
++    expect(catalogModelUnloaded({ code: -32603, message: "Unknown model ID: gemini-4-carbon (session/set_config_option)" })).toBe(true);
+     expect(modelRefused(new Error("Google Gemini (Antigravity) did not switch to gemini-old (still gemini-3.8-flash)"))).toBe(true);
++    expect(catalogModelUnloaded(new Error("Google Gemini (Antigravity) did not switch to gemini-old (still gemini-3.8-flash)"))).toBe(false);
+     expect(modelRefused({ code: -32602, message: "Invalid params: sessionId" })).toBe(false);
+     expect(modelRefused(new Error("session/new timed out"))).toBe(false);
+   });
++
++  it("evicts a subprocess whose catalog fetch dropped a verified model and succeeds on respawn without surfacing an error", async () => {
++    ensureDirs();
++    const dir = mkdtempSync(join(tmpdir(), "acp-catalog-respawn-"));
++    const modelsFile = join(dir, "models.txt");
++    let spawns = 0;
++    let alwaysBroken = false;
++    const driver = createAcpDriver({
++      driverKind: "catalogRespawnTest",
++      displayName: "Catalog Respawn Test",
++      models: {
++        default: "gemini-4-neon",
++        options: [
++          { id: "gemini-4-neon", label: "Gemini Neon" },
++          { id: "gemini-4-carbon", label: "Gemini Carbon" },
++        ],
++      },
++      defaultCli: "fake-catalog-respawn",
++      nativeSource: "test.acp",
++      loginNote: "never reached",
++      selectModel: { configId: "model" },
++      spawnArgs: () => [],
++      resolveCommand: async () => {
++        spawns += 1;
++        // First subprocess starts with an incomplete model list (simulating a transient catalog fetch EOF),
++        // then the respawned subprocess loads the full catalog unless testing persistent exhaustion.
++        writeFileSync(modelsFile, alwaysBroken || spawns === 1 ? "gemini-4-neon" : "gemini-4-neon,gemini-4-carbon");
++        return { command: FAKE_CLI };
++      },
++      pickAuthMethod: () => null,
++      authFailure: "continue",
++      isAuthenticated: () => true,
++    });
++    const instance = await driver.create({
++      instanceId: "catalog-respawn",
++      displayName: "Catalog Respawn Test",
++      enabled: true,
++      environment: {
++        AGY_ACP_DEFAULT_MODEL: "",
++        FAKE_ACP_MODELS_FILE: modelsFile,
++      },
++      config: { cli: FAKE_CLI, fullAuto: false },
++    });
++    const recorder = recordEvents(instance.adapter);
++    try {
++      const { turnId } = await instance.adapter.sendTurn({
++        threadId: "thread-transient-empty-catalog",
++        text: "hello",
++        model: "gemini-4-carbon",
++        cwd: dir,
++      });
++      const done = await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId, 10_000);
++      expect(done).toMatchObject({ ok: true });
++      expect(recorder.events.filter((event) => event.type === "turn.started" && event.turnId === turnId)).toHaveLength(1);
++      expect(recorder.events.filter((event) => event.type === "runtime.error" && event.turnId === turnId)).toHaveLength(0);
++      expect(spawns).toBe(2);
++
++      // A model outside the verified catalog never triggers respawn retries.
++      const beforeBad = spawns;
++      const bad = await instance.adapter.sendTurn({
++        threadId: "thread-unoffered-model",
++        text: "hello",
++        model: "gemini-never-offered",
++        cwd: dir,
++      });
++      const badDone = await recorder.until((event) => event.type === "turn.completed" && event.turnId === bad.turnId, 10_000);
++      expect(badDone).toMatchObject({ ok: false });
++      expect(spawns - beforeBad).toBe(1);
++
++      // A verified catalog model that remains unavailable stops cleanly after 2 respawn retries (3 total spawns).
++      alwaysBroken = true;
++      const beforeExhausted = spawns;
++      const exhausted = await instance.adapter.sendTurn({
++        threadId: "thread-persistent-catalog-drop",
++        text: "hello",
++        model: "gemini-4-carbon",
++        cwd: dir,
++      });
++      const exhaustedDone = await recorder.until((event) => event.type === "turn.completed" && event.turnId === exhausted.turnId, 10_000);
++      expect(exhaustedDone).toMatchObject({ ok: false });
++      expect(spawns - beforeExhausted).toBe(3);
++      expect(recorder.events.filter((event) => event.type === "turn.started" && event.turnId === exhausted.turnId)).toHaveLength(1);
++    } finally {
++      await instance.dispose();
++      rmSync(dir, { recursive: true, force: true });
++    }
++  }, 20_000);
+ });
+diff --git a/server/drivers/acp/startup-refresh.ts b/server/drivers/acp/startup-refresh.ts
+index da73dd1..bee510e 100644
+--- a/server/drivers/acp/startup-refresh.ts
++++ b/server/drivers/acp/startup-refresh.ts
+@@ -52,11 +52,20 @@ export function startupRefresh(input: {
+   };
+ }
+ 
++/** An agent's refusal naming the requested model as unknown or unadvertised (for example when its live catalog fetch
++ * dropped with an EOF before `session/set_config_option`), distinct from an accepted switch that kept the old model. */
++export function catalogModelUnloaded(error: unknown): boolean {
++  const value = error as { code?: unknown; message?: unknown } | null;
++  const message = typeof value?.message === "string" ? value.message : "";
++  return /\b(?:model not found|unknown model(?:\s+id)?|does not advertise model)\b/iu.test(message);
++}
++
+ /** An agent's refusal of the model a turn asked for: the setter's invalid-params answer, or the driver's own check that
+  * the session did not switch or does not list it. */
+ export function modelRefused(error: unknown): boolean {
+   const value = error as { code?: unknown; message?: unknown } | null;
+   const message = typeof value?.message === "string" ? value.message : "";
+-  return /\bdid not switch to\b|\bdoes not advertise model\b|\bmodel not found\b|\bchanged model before the prompt\b/iu.test(message)
++  return catalogModelUnloaded(error)
++    || /\bdid not switch to\b|\bchanged model before the prompt\b/iu.test(message)
+     || (value?.code === -32602 && /\bmodel\b/iu.test(message));
+ }
+diff --git a/server/drivers/antigravity.ts b/server/drivers/antigravity.ts
+index 6f3d07c..0cd2e2c 100644
+--- a/server/drivers/antigravity.ts
++++ b/server/drivers/antigravity.ts
+@@ -88,8 +88,6 @@ export const ANTIGRAVITY_SESSION_SETUP_TIMEOUT_MS = 90_000;
+  * Unmapped internal `MODEL_PLACEHOLDER_*` keys or a literal `"inherit"` sentinel fall back smoothly to `inherit`
+  * (omitting the invalid model override) with a structured warning instead of hard-failing the turn, while ordinary
+  * unoffered model ids keep the driver's explicit refusal contract. */
+-const SUFFIXED_EFFORT_PREFERENCE: readonly string[] = ["high", "medium", "low", "extra-low"];
+-
+ export function normalizeAntigravityTurn(turn: SendTurnInput, offeredModels: readonly string[], catalog?: ModelCatalog): SendTurnInput {
+   if (!turn.model) return turn;
+   const rawModel = turn.model.trim();
+@@ -105,26 +103,12 @@ export function normalizeAntigravityTurn(turn: SendTurnInput, offeredModels: rea
+     return { ...turn, model: undefined, variant: undefined };
+   }
+   if (offeredModels.includes(rawModel)) return turn;
+-  const split = splitAntigravityThinking(rawModel, offeredModels.map((id) => catalog?.options.find((option) => option.id === id) ?? { id }), true);
+-  if (split) {
+-    return { ...turn, model: split.model, variant: turn.variant ?? split.variant };
+-  }
+-  if (offeredModels.length > 0) {
+-    if (turn.variant) {
+-      const suffixed = `${rawModel}-${turn.variant}`;
+-      if (offeredModels.includes(suffixed)) {
+-        return { ...turn, model: suffixed, variant: undefined };
+-      }
+-    } else {
+-      for (const level of SUFFIXED_EFFORT_PREFERENCE) {
+-        const suffixed = `${rawModel}-${level}`;
+-        if (offeredModels.includes(suffixed)) {
+-          return { ...turn, model: suffixed };
+-        }
+-      }
+-    }
++  if (turn.variant !== undefined) {
++    const suffixed = `${rawModel}-${turn.variant}`;
++    return offeredModels.includes(suffixed) ? { ...turn, model: suffixed, variant: undefined } : turn;
+   }
+-  return turn;
++  const split = splitAntigravityThinking(rawModel, offeredModels.map((id) => catalog?.options.find((option) => option.id === id) ?? { id }), true);
++  return split ? { ...turn, ...split } : turn;
+ }
+ 
+ /** Antigravity's session modes: `yolo` for Full, `auto_edit` for auto-accept edits, `default` otherwise (it has no reviewer for Auto). */
+diff --git a/server/drivers/model-placeholder-eof.test.ts b/server/drivers/model-placeholder-eof.test.ts
+index 376bc00..9c7ec5e 100644
+--- a/server/drivers/model-placeholder-eof.test.ts
++++ b/server/drivers/model-placeholder-eof.test.ts
+@@ -107,12 +107,12 @@ describe("PATCH-077 P0: MODEL_PLACEHOLDER_* fallback and mid-turn stream EOF res
+         expect(suffixedWithVariant.model).toBe("gemini-4-carbon-high");
+         expect(suffixedWithVariant.variant).toBeUndefined();
+ 
+-        const suffixedDefaultEffort = normalizeAntigravityTurn(
++        const bareUnoffered = normalizeAntigravityTurn(
+           { threadId: "t1", text: "hi", model: "gemini-4-hydrogen" } as any,
+           ["gemini-4-hydrogen-low", "gemini-4-hydrogen-high"],
+         );
+-        expect(suffixedDefaultEffort.model).toBe("gemini-4-hydrogen-high");
+-        expect(suffixedDefaultEffort.variant).toBeUndefined();
++        expect(bareUnoffered.model).toBe("gemini-4-hydrogen");
++        expect(bareUnoffered.variant).toBeUndefined();
+       } finally {
+         warn.mockRestore();
+       }

@@ -6,7 +6,7 @@
   "maintainedBy": "拓维 (OpenMausBot 拓展开发专员 · 后勤部门)",
   "ledger": "../PATCHSET_LEDGER.md",
   "intentsRegistry": "patch-intents.json",
-  "updatedAt": "2026-12-16T09:45:39.133401+00:00",
+  "updatedAt": "2026-12-27T07:05:29.997455+00:00",
   "desktopActiveCdhash": "d9adee9917a4c59f226e59a5690b8fdeec7925fa",
   "releasePromotion": {
     "sopDoc": "docs/RELEASE_PROMOTION_SOP.md",
@@ -15,8 +15,9 @@
     "hotUpdateBuilderScript": "scripts/build-local-update.sh",
     "hotUpdateApplierScript": "scripts/apply-local-update.py",
     "latestHotUpdate": {
-      "releaseId": "v0.1.181-hotupdate-078",
-      "patchLevel": 78,
+      "releaseId": "v0.1.181-hotupdate-091",
+      "patchLevel": 91,
+      "verifiedTreeSha": "a824b351e10cc6dc55439f881a44d785690f42e6",
       "patches": [
         "TOPIC-01",
         "TOPIC-02",
@@ -30,23 +31,24 @@
         "TOPIC-10",
         "TOPIC-11",
         "TOPIC-12",
-        "TOPIC-13"
+        "TOPIC-13",
+        "TOPIC-14",
+        "TOPIC-15",
+        "TOPIC-16",
+        "TOPIC-17"
       ],
-      "uiIndexSha256": "3671df32d937a828dec9a4cc100cbb3d31420377995a10710a9f751bbd60f2c6",
-      "serverEntrySha256": "cf823043e481d5173853e4509fa3a1247865bb24343d7694346a7190ff11e98e",
-      "builtAt": "2026-12-16T09:43:31.364Z",
-      "dir": "updates/v0.1.181-hotupdate-078",
+      "uiIndexSha256": "6c77488be38db887f7599fd64244b995eb4a64ec3800918ff4fa1c0013795a75",
+      "serverEntrySha256": "eca41e8fe230efa9f8e41bdd53ddb97b6c560ba3918cd0a7020c4f66b86b4304",
       "serverFileCount": 35,
-      "installCommand": "updates/v0.1.181-hotupdate-078/安装热更新.command",
-      "drainReloadCommand": "updates/v0.1.181-hotupdate-078/安全排空并重载热更新.command",
-      "rollbackCommand": "updates/v0.1.181-hotupdate-078/回退上一更新.command",
-      "clearCommand": "updates/v0.1.181-hotupdate-078/清除热更新回内置版.command",
-      "sourceCommit": "fa7d3eee"
+      "skillsFileCount": 22,
+      "builtAt": "2026-12-27T06:52:55.375Z",
+      "updateDir": "updates/v0.1.181-hotupdate-091",
+      "verifiedBy": "heqi independent review PASS (TOPIC-15/089, TOPIC-16/090, TOPIC-17/091) + zhenji 12-term routing gate PASS (9118 negatives 0% FP, 100% recall) + cleanroom 17-topic replay (698 files, OVERLAPS=0, Tree SHA a824b351e10cc6dc55439f881a44d785690f42e6) + oxlint 628 files 0 warnings + typecheck + i18n 16 locales (12136 strings) + Vitest 128/128 (1614/1614, 1 env-gated e2e skipped) + secret-scan 0 violations + smoke-packaged-server.mjs 9/9 PASS"
     },
     "latestCandidate": {
-      "releaseId": "v0.1.181-patchset-072",
-      "dir": "releases/v0.1.181-patchset-072",
-      "patchLevel": 72,
+      "releaseId": "v0.1.181-patchset-080",
+      "dir": "releases/v0.1.181-patchset-080",
+      "patchLevel": 80,
       "patches": [
         "TOPIC-01",
         "TOPIC-02",
@@ -62,11 +64,11 @@
         "TOPIC-12",
         "TOPIC-13"
       ],
-      "cdhash": "d9adee9917a4c59f226e59a5690b8fdeec7925fa",
-      "verifiedCandidateJson": "releases/v0.1.181-patchset-072/verified-candidate.json",
-      "installCommand": "releases/v0.1.181-patchset-072/安装本候选版.command",
-      "tier1RollbackCommand": "releases/v0.1.181-patchset-072/回退上一版本.command",
-      "tier2OfficialCommand": "releases/v0.1.181-patchset-072/恢复官方版并打开.command"
+      "cdhash": "fef9f3d445a1c34d764f423379ee8b332a1a89c0",
+      "verifiedCandidateJson": "releases/v0.1.181-patchset-080/verified-candidate.json",
+      "installCommand": "releases/v0.1.181-patchset-080/安装本候选版.command",
+      "tier1RollbackCommand": "releases/v0.1.181-patchset-080/回退上一版本.command",
+      "tier2OfficialCommand": "releases/v0.1.181-patchset-080/恢复官方版并打开.command"
     }
   },
   "sandbox": {
@@ -86,7 +88,11 @@
       "TOPIC-10",
       "TOPIC-11",
       "TOPIC-12",
-      "TOPIC-13"
+      "TOPIC-13",
+      "TOPIC-14",
+      "TOPIC-15",
+      "TOPIC-16",
+      "TOPIC-17"
     ],
     "livePorts": {
       "uiHmr": 15199,
@@ -103,8 +109,8 @@
     "seeder": "../openmausbot-sandbox/填充测试数据.command",
     "resetter": "../openmausbot-sandbox/重置隔离测试数据.command",
     "readme": "../openmausbot-sandbox/README.md",
-    "sandboxCommit": "fa7d3eee",
-    "patchLevel": 78
+    "sandboxCommit": "aa41eaf",
+    "patchLevel": 91
   },
   "desktopBackup": {
     "officialVersion": "0.1.181",
@@ -124,15 +130,15 @@
       "status": "applied",
       "installedOnDesktop": false,
       "baseCommit": "4556df2",
-      "sandboxCommit": "62051b5",
+      "sandboxCommit": "58dda4c",
       "files": [
         "patches/0001-ui-theme-typography-and-katex.patch"
       ],
       "sha256": {
-        "patches/0001-ui-theme-typography-and-katex.patch": "cb88c7c8a3044ae712dcb9e24ec604fbe020e8db17b0b0a39764025e48487ce3"
+        "patches/0001-ui-theme-typography-and-katex.patch": "d706807565b5fd3406b84bd8d9bfe23d3396abddad71f9eac828ddbe363f8b86"
       },
-      "fileCount": 13,
-      "bytes": 145463,
+      "fileCount": 35,
+      "bytes": 198851,
       "coversLinearPatches": [
         "PATCH-001",
         "PATCH-032",
@@ -143,7 +149,10 @@
         "PATCH-055",
         "PATCH-057",
         "PATCH-059",
-        "PATCH-062"
+        "PATCH-062",
+        "PATCH-079",
+        "PATCH-080",
+        "PATCH-088"
       ],
       "dependsOn": []
     },
@@ -155,15 +164,15 @@
       "status": "applied",
       "installedOnDesktop": false,
       "baseCommit": "4556df2",
-      "sandboxCommit": "62051b5",
+      "sandboxCommit": "58dda4c",
       "files": [
         "patches/0002-workspace-explorer-and-file-panes.patch"
       ],
       "sha256": {
-        "patches/0002-workspace-explorer-and-file-panes.patch": "1dc54dd702badc2e5f33c437e6d440482d9ac89ce680d0bd4e9fbd5282f51b09"
+        "patches/0002-workspace-explorer-and-file-panes.patch": "e1898439f570ff959e656755fec6e045624cdf9aa9927cecc0deb234eba52cbe"
       },
-      "fileCount": 48,
-      "bytes": 649241,
+      "fileCount": 49,
+      "bytes": 681247,
       "coversLinearPatches": [
         "PATCH-002",
         "PATCH-004",
@@ -184,7 +193,9 @@
         "PATCH-052",
         "PATCH-057",
         "PATCH-058",
-        "PATCH-059"
+        "PATCH-059",
+        "PATCH-079",
+        "PATCH-088"
       ],
       "dependsOn": [
         "TOPIC-01"
@@ -198,15 +209,15 @@
       "status": "applied",
       "installedOnDesktop": false,
       "baseCommit": "4556df2",
-      "sandboxCommit": "c21f4d6",
+      "sandboxCommit": "58dda4c",
       "files": [
         "patches/0003-split-tabs-and-navigation.patch"
       ],
       "sha256": {
-        "patches/0003-split-tabs-and-navigation.patch": "5c94b69e38cbc8b51d5a8dc4cd77ff54dea710b5b69dac70ecf23ca273079d93"
+        "patches/0003-split-tabs-and-navigation.patch": "31aff430c7703d00a8838247d4137fe2b96af370364b5cb7b158fa91cd6fafa5"
       },
-      "fileCount": 93,
-      "bytes": 609959,
+      "fileCount": 108,
+      "bytes": 675451,
       "coversLinearPatches": [
         "PATCH-011",
         "PATCH-013",
@@ -228,7 +239,11 @@
         "PATCH-062",
         "PATCH-063",
         "PATCH-066",
-        "PATCH-073"
+        "PATCH-073",
+        "PATCH-079",
+        "PATCH-081",
+        "PATCH-084",
+        "PATCH-088"
       ],
       "dependsOn": [
         "TOPIC-02"
@@ -242,15 +257,15 @@
       "status": "applied",
       "installedOnDesktop": false,
       "baseCommit": "4556df2",
-      "sandboxCommit": "77541b9",
+      "sandboxCommit": "0400287",
       "files": [
         "patches/0004-conversation-kernel-and-quotient-viewport.patch"
       ],
       "sha256": {
-        "patches/0004-conversation-kernel-and-quotient-viewport.patch": "52b34ea27a79aac3910d3b6f8349fcf8450d6b11283e7a71c324e0e423c53e75"
+        "patches/0004-conversation-kernel-and-quotient-viewport.patch": "fee63073e2ef38904b96bce7a4e208c5c5db6052ad8cd3b9984b73bfc4242bce"
       },
-      "fileCount": 113,
-      "bytes": 858238,
+      "fileCount": 160,
+      "bytes": 1077368,
       "coversLinearPatches": [
         "PATCH-009",
         "PATCH-012",
@@ -275,7 +290,14 @@
         "PATCH-062",
         "PATCH-066",
         "PATCH-067",
-        "PATCH-072"
+        "PATCH-072",
+        "PATCH-079",
+        "PATCH-080",
+        "PATCH-081",
+        "PATCH-084",
+        "PATCH-087",
+        "PATCH-088",
+        "PATCH-089"
       ],
       "dependsOn": [
         "TOPIC-03"
@@ -293,10 +315,10 @@
         "patches/0005-agent-runtime-resilience-and-tool-budget.patch"
       ],
       "sha256": {
-        "patches/0005-agent-runtime-resilience-and-tool-budget.patch": "38634376aa92b2d543d4fe4d25890776d35327d9a9565eda69ba402e8a18bb9b"
+        "patches/0005-agent-runtime-resilience-and-tool-budget.patch": "949ab2d1b440815f7ee7a9dbe58242bfd6483ac8ddcc7b38f28a8f017fb4a2a7"
       },
-      "fileCount": 78,
-      "bytes": 389511,
+      "fileCount": 86,
+      "bytes": 487907,
       "coversLinearPatches": [
         "PATCH-001",
         "PATCH-003",
@@ -305,12 +327,19 @@
         "PATCH-046",
         "PATCH-056",
         "PATCH-068",
-        "PATCH-073"
+        "PATCH-073",
+        "PATCH-081",
+        "PATCH-082",
+        "PATCH-083",
+        "PATCH-084",
+        "PATCH-088",
+        "PATCH-089",
+        "PATCH-091"
       ],
       "dependsOn": [
         "TOPIC-04"
       ],
-      "sandboxCommit": "c21f4d6"
+      "sandboxCommit": "aa41eaf"
     },
     {
       "id": "TOPIC-06",
@@ -351,10 +380,10 @@
         "patches/0007-prompt-prefix-split-and-session-pool.patch"
       ],
       "sha256": {
-        "patches/0007-prompt-prefix-split-and-session-pool.patch": "fe7750b5788b9ce46b1db24f104694b760c138ee04ece4e659b6b833fc06efeb"
+        "patches/0007-prompt-prefix-split-and-session-pool.patch": "13076fcb9ecba3b3ab7cc53f1965ebbf9303b97d1353b81b92383d28082670c4"
       },
-      "fileCount": 65,
-      "bytes": 646620,
+      "fileCount": 67,
+      "bytes": 691993,
       "coversLinearPatches": [
         "PATCH-038",
         "PATCH-042",
@@ -370,12 +399,19 @@
         "PATCH-073",
         "PATCH-074",
         "PATCH-075",
-        "PATCH-076"
+        "PATCH-076",
+        "PATCH-082",
+        "PATCH-083",
+        "PATCH-086",
+        "PATCH-088",
+        "PATCH-089",
+        "PATCH-090"
       ],
       "dependsOn": [
         "TOPIC-06"
       ],
-      "description": "；含 PATCH-047：X-OMB-Session-Handle 绑定到活体 AcpSession 生命周期（消灭 contract/reset/reestablish 重建误吊销导致 HTTP 401 与 agents 工具丢失）"
+      "description": "；含 PATCH-047：X-OMB-Session-Handle 绑定到活体 AcpSession 生命周期（消灭 contract/reset/reestablish 重建误吊销导致 HTTP 401 与 agents 工具丢失）",
+      "sandboxCommit": "fdc8b24"
     },
     {
       "id": "TOPIC-08",
@@ -469,10 +505,10 @@
         "patches/0011-desktop-packaging-and-wiring-integration.patch"
       ],
       "sha256": {
-        "patches/0011-desktop-packaging-and-wiring-integration.patch": "b1985839f2dc8f67ad9ca8177117c9f4500c9d8be19420ce954c9d9fef7e345b"
+        "patches/0011-desktop-packaging-and-wiring-integration.patch": "cc7dc0bc75456aefa238a723ca7b0db2bf7346080e5d15cf054b201b0c149c70"
       },
-      "fileCount": 19,
-      "bytes": 264365,
+      "fileCount": 25,
+      "bytes": 352475,
       "coversLinearPatches": [
         "PATCH-001",
         "PATCH-008",
@@ -494,11 +530,21 @@
         "PATCH-072",
         "PATCH-073",
         "PATCH-074",
-        "PATCH-075"
+        "PATCH-075",
+        "PATCH-079",
+        "PATCH-080",
+        "PATCH-081",
+        "PATCH-082",
+        "PATCH-087",
+        "PATCH-088",
+        "PATCH-089",
+        "PATCH-090",
+        "PATCH-091"
       ],
       "dependsOn": [
         "TOPIC-10"
-      ]
+      ],
+      "sandboxCommit": "aa41eaf"
     },
     {
       "id": "TOPIC-12",
@@ -512,17 +558,18 @@
         "patches/0012-realtime-model-cooldown-sync.patch"
       ],
       "sha256": {
-        "patches/0012-realtime-model-cooldown-sync.patch": "ab42c5716759889eeef24173960bc783f75c3f090d8a154012829b657af9cc9c"
+        "patches/0012-realtime-model-cooldown-sync.patch": "a689356db637bb2d80778f48154b76d397b2f325014e2f6551a568e71f34acd2"
       },
       "fileCount": 7,
-      "bytes": 72597,
+      "bytes": 76458,
       "coversLinearPatches": [
         "PATCH-060",
         "PATCH-067",
         "PATCH-069",
         "PATCH-070",
         "PATCH-074",
-        "PATCH-075"
+        "PATCH-075",
+        "PATCH-086"
       ],
       "dependsOn": [
         "TOPIC-11"
@@ -540,10 +587,10 @@
         "patches/0013-antigravity-flat-account-pool.patch"
       ],
       "sha256": {
-        "patches/0013-antigravity-flat-account-pool.patch": "c29c49285bd1fa50891399c01f42a45c014cbbb687753b8d66d65c91f040edbc"
+        "patches/0013-antigravity-flat-account-pool.patch": "4b481675b3363078eb78f7b39e0390dd9a0c9e4db11c45167029d40aa208c848"
       },
-      "fileCount": 23,
-      "bytes": 201516,
+      "fileCount": 27,
+      "bytes": 228789,
       "coversLinearPatches": [
         "PATCH-065",
         "PATCH-068",
@@ -551,17 +598,133 @@
         "PATCH-070",
         "PATCH-071",
         "PATCH-074",
-        "PATCH-075"
+        "PATCH-075",
+        "PATCH-085",
+        "PATCH-086",
+        "PATCH-088"
       ],
       "dependsOn": [
         "TOPIC-05",
         "TOPIC-07",
         "TOPIC-11"
+      ],
+      "sandboxCommit": "58dda4c"
+    },
+    {
+      "id": "TOPIC-14",
+      "order": 14,
+      "title": "额度中断工作活跃叶节点扫描、委派树自底向上原地恢复与双入口一键恢复条",
+      "category": "runtime",
+      "status": "applied",
+      "installedOnDesktop": false,
+      "baseCommit": "4556df2",
+      "files": [
+        "patches/0014-native-quota-interrupted-work-recovery.patch"
+      ],
+      "sha256": {
+        "patches/0014-native-quota-interrupted-work-recovery.patch": "8840440d47bf0a8b87dfec55c8886820c1333a44a80da9495a63ce0b5769edb1"
+      },
+      "fileCount": 25,
+      "bytes": 157294,
+      "coversLinearPatches": [
+        "PATCH-081",
+        "PATCH-089",
+        "PATCH-091"
+      ],
+      "dependsOn": [
+        "TOPIC-03",
+        "TOPIC-04",
+        "TOPIC-05",
+        "TOPIC-11",
+        "TOPIC-12",
+        "TOPIC-13"
+      ],
+      "sandboxCommit": "aa41eaf"
+    },
+    {
+      "id": "TOPIC-15",
+      "order": 15,
+      "title": "/swarm 多路并发工作流、/burst 静默兼容别名与运行中命令独立排队机制",
+      "category": "runtime",
+      "status": "applied",
+      "installedOnDesktop": false,
+      "baseCommit": "4556df2",
+      "sandboxCommit": "aa41eaf",
+      "files": [
+        "patches/0015-swarm-workflow.patch"
+      ],
+      "sha256": {
+        "patches/0015-swarm-workflow.patch": "b11407b3c7aa5628465aa57e1786104409729926683645139c86816c05f7f2f5"
+      },
+      "fileCount": 34,
+      "bytes": 90430,
+      "coversLinearPatches": [
+        "PATCH-089",
+        "PATCH-091"
+      ],
+      "dependsOn": [
+        "TOPIC-04",
+        "TOPIC-05",
+        "TOPIC-07",
+        "TOPIC-11",
+        "TOPIC-14"
+      ]
+    },
+    {
+      "id": "TOPIC-16",
+      "order": 16,
+      "title": "Script Skill Burgers 受限脚本工作流运行时与本地热更内置技能叠加验签",
+      "category": "runtime",
+      "status": "applied",
+      "installedOnDesktop": false,
+      "baseCommit": "4556df2",
+      "sandboxCommit": "fdc8b24",
+      "files": [
+        "patches/0016-script-skill-burgers.patch"
+      ],
+      "sha256": {
+        "patches/0016-script-skill-burgers.patch": "ff659bc86de310d6bdadc397b3f6980769d92ac86b2129684d4fe771d175dede"
+      },
+      "fileCount": 21,
+      "bytes": 104075,
+      "coversLinearPatches": [
+        "PATCH-090"
+      ],
+      "dependsOn": [
+        "TOPIC-06",
+        "TOPIC-07",
+        "TOPIC-11"
+      ]
+    },
+    {
+      "id": "TOPIC-17",
+      "order": 17,
+      "title": "Brave 独立浏览器自动发现、专属配置隔离与引擎切换优雅退场",
+      "category": "browser",
+      "status": "applied",
+      "installedOnDesktop": false,
+      "baseCommit": "4556df2",
+      "sandboxCommit": "aa41eaf",
+      "files": [
+        "patches/0017-brave-independent-browser.patch"
+      ],
+      "sha256": {
+        "patches/0017-brave-independent-browser.patch": "f08c94f5f89f410fafce473ba813bba8c755539fccc873000e05f3228cf64a7e"
+      },
+      "fileCount": 29,
+      "bytes": 107603,
+      "coversLinearPatches": [
+        "PATCH-091"
+      ],
+      "dependsOn": [
+        "TOPIC-05",
+        "TOPIC-11",
+        "TOPIC-14"
       ]
     }
   ],
-  "patchLevel": 78,
+  "patchLevel": 91,
   "patchsetLayout": "orthogonal-topics-v1",
   "linearArchiveDir": "archive/linear-0001-0044",
-  "verifiedTreeSha": "1b04cea694ef66ffda2cb4f9a7d22a2927d1dd18"
+  "verifiedTreeSha": "a824b351e10cc6dc55439f881a44d785690f42e6"
 }

@@ -7,6 +7,7 @@
 - **方法论依据**：
   - 概念架构工作台 [`functorial-programming-foundations`](../../concept-architecture-workbench/skills/functorial-programming-foundations/SKILL.md) 与 [`functorial-construction`](../../concept-architecture-workbench/skills/functorial-construction/SKILL.md)
   - 信息系统 [`Cell本机Agent对话服务规格.md`](../../信息系统/规范/Cell本机Agent对话服务规格.md)、[`插件间信息协议.md`](../../信息系统/规范/插件间信息协议.md)、[`桌面插件统一视图规范.md`](../../信息系统/规范/桌面插件统一视图规范.md)
+- **高阶保层与原生计算主干基线（`NORM-2026-12-25`）**：重型结构扫描、事务图谱与语境纤维化计算、组合编译发码（规范发码唯一锁定双靶 `supported_targets = ["rust", "julia"]`，不在 Python 或 TypeScript 侧发射或维护平行图谱/代数求解器）及形式核验主干统一锁定工作台 `Rust + Julia + Lean 4` 原生工具链；WebGL2 / TypeScript / JavaScript（`ui-suite/`、宿主界面补丁）与 Python（`omb_plugins/`、`scripts/`）严格定界为前端只读渲染宿主、UI 交互桥接与 MCP / CLI 薄协议适配器（`[NORM-2026-12-25-BACKLOG: OMB-PLUGINS-ADAPTER]`，严禁向 Python/TS 适配壳新增重型图/代数求解内核，重计算统一下沉至工作台原生 Rust 守护服务）。
 
 ---
 
@@ -48,8 +49,8 @@ flowchart TB
 | **绘境** | 后勤（新建） | 实现 OpenMausUI 右侧栏 `PlacesRail` 可插拔面板槽与 `Probe` 可视化套件（拓扑 DAG、局部邻域覆盖、伴随语境检查器、语境胶囊绑定） | 写面：`ui-suite/` 及沙箱 `ui/` 组件；严守只读投影不建第二状态源 |
 | **合契** | 后勤（新建） | 编写并执行函子保持定律自动化测试（`Witnesses`）、只读/写权限隔离验证、UI A19.1–A19.6 互动恢复核验与补丁冲突回归门禁 | 写面：`tests/`、`sketches.json` 见证绑定与收验报告 |
 | **Koda** | 后勤（整编） | 本地守护服务（`probe-site serve`、`math-service` 等）按需拉起、健康探针、Bearer/Session 鉴权头隔离与优雅停机保障 | 写面：服务托管脚本与运行态探针配置 |
-| **铸器 + 巧匠** | 工具开发 | 维护 `concept-architecture-workbench` 的 `functorial-kit`、`Cell`（`cell.protocol.v2`）规则及 `tooling/probe-site/` 原服务演进 | 保持 `probe-site` 作为事务事实唯一权威 owner |
-| **Otto + 验契** | 概念/形式/数学/哲学研发 | 把关函子化插件构造中的恒等律、有序复合律、截断边界（`open_world: true, adopted: false`）及与集中形式库的互操作边界 | 审定 `sketches.json` 定律分类与防伪测试 |
+| **铸器 + 巧匠** | 工具开发 | 维护 `concept-architecture-workbench` 原生 `Rust + Julia + Lean 4` 工具链（`supported_targets = ["rust", "julia"]`）、`functorial-kit`、`Cell`（`cell.protocol.v2`）、有色多项式分类挂载 `cwb.taxonomy-mount/1`、开放余端口 `PortKindTag(pub u16)` 及 `probe-site` 权威服务演进 | 保持工作台原生守护服务作为事务事实与重型纤维化计算唯一权威 owner |
+| **Otto + 验契** | 概念/形式/数学/哲学研发 | 把关 $\mathbf{Exit}(\mathcal{B})$ 与 $\mathbb{C}\mathrm{orr}_{(\infty,2)}(\mathcal{X})^\otimes$ 底座上的显式保层语义、恒等与有序复合律、`2LTT` 边界与收窄消层纪律、开放世界诚实标注（`open_world: true, adopted: false`）及集中形式库互操作门禁 | 审定 `sketches.json` 定律分类、保层自省契约与防伪测试 |
 
 ---
 
@@ -82,25 +83,31 @@ flowchart TB
 
 ### 3.1 拒绝“胶水脚本堆砌”：单一权威构造与三向同源派生
 
-遵循概念架构工作台《函子化编程基础》§1–§3 与《Cell 开发规格》§1.2 双能力面分解，OpenMausBot 插件不以“手写一份 MCP 脚本 + 手写一段 Prompt 拼接 + 手写一套前端状态库”的方式开发，而是建立从**插件领域构造范畴 $\mathcal D$** 到 **OpenMausBot 宿主承载结构 $\mathcal I_{\mathrm{OMB}}$** 的结构保持映射：
+遵循概念架构工作台《函子化编程基础》§1–§3 与《Cell 开发规格》§1.2 双能力面分解，并在分层 $(\infty,1)$-出口路径函子 $\mathbf{Exit}(\mathcal{B})$ 与对称幺半对应—余跨度 $(\infty,2)$-双装备 $\mathbb{C}\mathrm{orr}_{(\infty,2)}(\mathcal{X})^\otimes$ 底座上，OpenMausBot 插件不以“手写一份 MCP 脚本 + 手写一段 Prompt 拼接 + 手写一套前端状态库”的方式开发，而是建立从**插件领域构造范畴 $\mathcal D_{\mathrm{plugin}}$** 到 **OpenMausBot 宿主承载结构 $\mathcal I_{\mathrm{OMB}}$** 的显式保层映射：
 
 $$
 \mathcal D_{\mathrm{plugin}} \xrightarrow{\quad F \;=\; \langle F_{\mathrm{Tool}},\; F_{\mathrm{Context}},\; F_{\mathrm{UI}} \rangle \quad} \mathcal I_{\mathrm{OMB}}
 $$
 
+该插件函子派生模型 $\mathcal{D}_{\mathrm{plugin}} \to (F_{\mathrm{Tool}}, F_{\mathrm{Context}}, F_{\mathrm{UI}})$、事务工作树纤维化、有色多项式分类签名挂载（对齐 `cwb.taxonomy-mount/1`，段 `"taxonomy.polynomial_signature"`，沿左 Kan 保守扩充 $\vartheta_! \dashv \vartheta^*$ 挂载实例分类而不破坏核心公理）以及开放余端口 `PortKindTag(pub u16)` 在运行期均保持**显式分层结构与动态可自省挂载**，绝不套用一刀切静态消层将异类范畴层级压平。
+
 1. **构造源范畴 $\mathcal D_{\mathrm{plugin}}$（作者唯一手写的不可约内核）**：
-   - **领域对象（Objects）**：明确每个对象的身份标识规则（`ID` + `revision / source_sha256`）与唯一事实 owner（例如 `probe-site` 持有站点清单与进度记录，插件层绝不另建影子数据库）；
+   - **领域对象（Objects）**：明确每个对象的身份标识规则（`ID` + `revision / source_sha256`）、所属工作树纤维层与唯一事实 owner（例如 `probe-site` 持有站点清单与进度记录，插件层绝不另建影子数据库）；
    - **原语态射与效果分级（Morphisms & Effect Boundary）**：
-     - `OBSERVE`（纯只读观察）：零副作用，承诺不改变任何持久化字节；
+     - `OBSERVE`（纯只读观察）：零副作用，承诺不改变任何持久化字节，保留分层元数据与余端口签名供运行期动态自省；
      - `MUTATE`（显式状态变更）：必须声明被修改的权威对象、前置修订守卫（`expected_revision`）与原子写入边界；
-     - `HANDOFF`（工作交接）：从 UI 选定局部范围发起或续接一次 Agent 对话；
+     - `HANDOFF`（工作交接）：从 UI 选定局部范围发起或续接一次 Agent 对话，作为 $\mathbb{C}\mathrm{orr}_{(\infty,2)}(\mathcal{X})^\otimes$ 中的带见证有向跨度/余跨度衔接；
    - **闭合失败族（Closed Failure Family）**：区分 `domain_rejection`（不变量/引用/无环校验拒绝）、`authority_declined`（只读模式或审批级别拦截）、`staleness_conflict`（基准 SHA-256 失配）与 `transport_unavailable`（底层服务未就绪）；
-   - **开放轴与闭合轴声明（Axes）**：明确哪些维度对实例开放（如新增探测站点、新增插件实例），哪些协议字段在当前版本严格闭合（拒绝未知字段，版本演进显式标注 `extension / refinement / loss`）。
+   - **开放轴、有色多项式分类挂载与开放余端口声明（Axes & Taxonomy Mounts）**：明确哪些维度对实例开放（如新增探测站点、通过 `cwb.taxonomy-mount/1` 的 `"taxonomy.polynomial_signature"` 段执行 $\vartheta_! \dashv \vartheta^*$ 左 Kan 保守扩充挂载新分类，以及通过强类型开放余端口标签 `PortKindTag(pub u16)` 接入异构能力通道），哪些协议字段在当前版本严格闭合（拒绝未知字段，版本演进显式标注 `extension / refinement / loss`）。
 
 2. **机械派生三端实现（Derived Realizations）**：
-   - **$F_{\mathrm{Tool}}$（面向 Agent Core 的工具能力面）**：自动从态射表生成经过 `PATCH-003` 净化的工具 Schema、`readOnlyHint` 元数据、机器人审批门禁（非 Full Access 自动开启 `read_only=True` 拦截全部 `MUTATE`）以及统一结构化返回信封 `{ ok, status, data, revision, failure? }`；
-   - **$F_{\mathrm{Context}}$（面向 Agent Turn 的动态语境面）**：自动从选定的 `OBSERVE` 截面构造器生成受字节预算约束的 `PluginContextEnvelope`，内置基于 `source_sha256` 的增量幂等折叠；
+   - **$F_{\mathrm{Tool}}$（面向 Agent Core 的工具能力面）**：自动从态射表生成经过 `PATCH-003` 净化的工具 Schema、`readOnlyHint` 元数据、开放余端口 `PortKindTag(pub u16)` 路由签名、机器人审批门禁（非 Full Access 自动开启 `read_only=True` 拦截全部 `MUTATE`）以及统一结构化返回信封 `{ ok, status, data, revision, failure? }`；
+   - **$F_{\mathrm{Context}}$（面向 Agent Turn 的动态语境面）**：自动从选定的 `OBSERVE` 截面构造器生成受字节预算约束且保留分层阶次与 `"taxonomy.polynomial_signature"` 自省摘要的 `PluginContextEnvelope`，内置基于 `source_sha256` 的增量幂等折叠；
    - **$F_{\mathrm{UI}}$（面向用户的 OpenMausUI 可视化套件面）**：自动从插件声明的只读快照聚合器与显式意图动作表生成 `PlacesRail` 面板配置与内嵌卡片协议，UI 状态变更仅反映本地折叠/筛选偏好，绝不冒充业务写入成功。
+
+3. **`2LTT` 边界、收窄消层与薄协议适配器定位（`[NORM-2026-12-25-BACKLOG: OMB-PLUGINS-ADAPTER]`）**：
+   - 双层类型论宇宙嵌入 $c : \mathcal{U}_{\mathrm{obj}} \hookrightarrow \mathcal{U}_{\mathrm{exo}}$ 仅用于隔离外层未截断规范锚点与内层构造性可计算对象；`F3` 启动期消层**严格限定为**恒等/复合冗余基变换绕路重写消除及恒零死支路剪枝（$j_U^* i_{Z,*}=0$、$\delta^{p+1}\delta^p=0$），而叶级曲率消去 $\kappa_{\mathrm{cat}}^{\mathrm{leaf}} \equiv 0$（`kappa_cat_erasure_scope = "leaf_kernel_schedule"`）严格限定于底层密集算术、CSR 稀疏算子与力场数值步进叶节点核，绝不压扁插件三向函子、事务工作树纤维或开放余端口的分层拓扑；
+   - 重型图谱扫描、语境纤维化计算、组合编译（`supported_targets = ["rust", "julia"]`）与 Lean 4 形式核验统一归属工作台 `Rust + Julia + Lean 4` 原生主干；`omb_plugins/`、`scripts/`（Python）与 `ui-suite/`、宿主界面补丁（WebGL2 / TypeScript / JavaScript）严格定位为 MCP / CLI 薄协议适配器与前端只读渲染交互宿主（`[NORM-2026-12-25-BACKLOG: OMB-PLUGINS-ADAPTER]`），不在 Python/TS 适配壳内新增重型图谱或代数求解内核。
 
 ### 3.2 必须由自动化测试见证的五条函子与协议定律
 

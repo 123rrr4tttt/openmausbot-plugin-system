@@ -306,7 +306,25 @@ srv_map = m.get("serverFilesSha256") or {}
 for rel, exp in srv_map.items():
     if sha(bdir / "server" / rel).lower() != exp.lower():
         raise SystemExit(f"Extracted server/{rel} SHA-256 mismatch!")
-print(f"    OK extracted bundle verified ({len(srv_map)} server files + ui/index.html)")
+skills_dir = bdir / "skills"
+skills_map = m.get("skillsFilesSha256")
+if skills_dir.is_dir() or isinstance(skills_map, dict):
+    if not skills_dir.is_dir() or not isinstance(skills_map, dict) or not skills_map:
+        raise SystemExit("Extracted skills overlay requires both skills/ directory and non-empty skillsFilesSha256!")
+    actual_skills = {}
+    for fp in sorted(skills_dir.rglob("*")):
+        if fp.name == ".DS_Store" or fp.name.startswith("._"):
+            continue
+        if fp.is_symlink():
+            raise SystemExit(f"Refusing symlink in extracted skills overlay: {fp}")
+        if fp.is_file():
+            actual_skills[fp.relative_to(skills_dir).as_posix()] = sha(fp)
+    if len(actual_skills) != len(skills_map):
+        raise SystemExit("Extracted skillsFilesSha256 count mismatch!")
+    for rel, exp in skills_map.items():
+        if actual_skills.get(rel, "").lower() != str(exp).lower():
+            raise SystemExit(f"Extracted skills/{rel} SHA-256 mismatch!")
+print(f"    OK extracted bundle verified ({len(srv_map)} server files + {len(skills_map or {})} skills files + ui/index.html)")
 PY
 
 if [[ "$DRY_RUN" -eq 1 ]]; then

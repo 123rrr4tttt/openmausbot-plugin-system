@@ -19,12 +19,16 @@
    - **零笛卡尔网格**：撤除 `26px × 26px` 正交背景点阵与整数行列坐标公式，内置确定性连续测地势 $\tau(v) \in [0,1]$ 黄金角极坐标扇面初值与 280 步各向异性力场求解器（`solveFibrationManifold`）及 Čech 超图双部松弛求解器（`solveCechManifold`）。
 3. **OpenMaus 六套原生皮肤 1:1 继承（`docs/05`）**：
    - 全部表面、文字、焦点环与拓扑语义色均使用 `openmausbot-src/src/styles.css` 原生令牌（`--color-app`、`--color-panel`、`--color-control`、`--color-inset`、`--color-edge`、`--color-hairline`、`--color-ink`、`--color-ink-secondary`、`--color-ink-tertiary`、`--color-accent`、`--color-accent-text`、`--color-accent-ink`、`--identity-blue/purple/teal/orange`、`--color-success/warning/danger`），在 `Midnight`、`Daylight`、`Atelier`、`Foundry`（反色黄铜深字 `--color-accent-ink: #1c150c`）、`Graphite`、`Lagoon / Linen / Dusk / Meadow` 下无缝自适应且不硬编码孤立色值。
+4. **高阶显式保层动态自省与薄渲染宿主定位（`[NORM-2026-12-25-BACKLOG: OMB-PLUGINS-ADAPTER]`）**：
+   - 在分层 $(\infty,1)$-出口路径函子 $\mathbf{Exit}(\mathcal{B})$ 与对称幺半对应—余跨度 $(\infty,2)$-双装备 $\mathbb{C}\mathrm{orr}_{(\infty,2)}(\mathcal{X})^\otimes$ 底座上，WebGL2 / SVG / React TS 前端（`ProbeManifoldDrawer.tsx`、`PluginContextPill.tsx` 及 `ui-suite/`）严格定界为高阶学说几何、力场流形与分层截面的**只读渲染宿主与交互桥接壳**：运行期完整保留 `truncation_regime`、单调语境截面阶次（$\Sigma_0 < \Sigma_1 < \Sigma_2$）、有色多项式分类签名（对齐 `cwb.taxonomy-mount/1`，段 `"taxonomy.polynomial_signature"`，左 Kan 保守扩充 $\vartheta_! \dashv \vartheta^*$）、开放余端口 `PortKindTag(pub u16)` 与未闭合障碍余核直和束 $\bigoplus_\gamma \mathcal{P}_\gamma$ 的动态可自省元数据，绝不在 TS 侧承担形式归约、下降判定或重型几何/代数求解发码。
+   - 双层类型论宇宙嵌入 $c : \mathcal{U}_{\mathrm{obj}} \hookrightarrow \mathcal{U}_{\mathrm{exo}}$ 仅隔离外层未截断规范锚点与内层构造性可计算对象；`F3` 启动期消层严格限定为恒等/复合冗余基变换绕路消除及恒零死支路剪枝（$j_U^* i_{Z,*}=0$、$\delta^{p+1}\delta^p=0$），而 $\kappa_{\mathrm{cat}}^{\mathrm{leaf}} \equiv 0$（`kappa_cat_erasure_scope = "leaf_kernel_schedule"`）严格限定于客户端连续力场数值松弛步进（`solveFibrationManifold` / `solveCechManifold`）叶节点核，绝不压扁 0/1/2-胞腔分层或伴随语境拓扑。
+   - 重型结构扫描、图谱/语境纤维化计算、组合编译发码（唯一锁定原生双靶 `supported_targets = ["rust", "julia"]`）与形式核验主干归属概念架构工作台 `Rust + Julia + Lean 4` 原生工具链；前端 TS/JS 组件与 `omb_plugins/probe/daemon.py` Python 守护薄桥统一对齐 `[NORM-2026-12-25-BACKLOG: OMB-PLUGINS-ADAPTER]`，重计算统一下沉至工作台原生 Rust 守护服务。
 
 ---
 
 ## 二、`theory-geometry/1` 新几何复形的前端工程映射
 
-针对 `math-tutor` 最新升级的 **25 个学说节点、54 条基础边、35 条 `G1–G6` 本原几何 1-态射、8 个二阶融合/张量方块 `SQ-01..SQ-08`**，`ProbeManifoldDrawer.tsx` 与 `PluginContextPill.tsx` 完成了四层几何与语境适配：
+针对 `math-tutor` 最新升级的 **25 个学说节点、54 条基础边、35 条 `G1–G6` 本原几何 1-态射、8 个二阶融合/张量方块 `SQ-01..SQ-08`**，`ProbeManifoldDrawer.tsx` 与 `PluginContextPill.tsx` 在不压扁任何高阶胞腔与分类签名的前提下，完成了四层显式保层几何渲染与动态自省映射：
 
 | 拓扑维数 / 构造层 | 数据源字段（`theory_geometry_detail`） | 前端几何求解与 SVG 渲染实现 |
 | :--- | :--- | :--- |
@@ -37,7 +41,7 @@
 
 ## 三、OpenMausUI 宿主桥接线定位与接线规约
 
-基于 `openmausbot-src/typescript-observation.json`（`typescript.observation.v1`）锁定的宿主模块边界，Wave 2 合入宿主时仅需在以下 4 个既有锚点执行最小声明式挂载：
+基于 `openmausbot-src/typescript-observation.json`（`typescript.observation.v1`）锁定的宿主模块边界，并遵循 `[NORM-2026-12-25-BACKLOG: OMB-PLUGINS-ADAPTER]` 薄渲染宿主与 MCP / HTTP 薄协议桥接契约（前端仅传递分层自省句柄与 `source_sha256` 水位，不在 TS 或 Python 适配壳内新增图谱/代数求解内核），Wave 2 合入宿主时仅需在以下 4 个既有锚点执行最小声明式挂载：
 
 ```mermaid
 flowchart LR

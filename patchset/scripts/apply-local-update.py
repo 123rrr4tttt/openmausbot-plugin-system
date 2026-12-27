@@ -51,6 +51,19 @@ def compute_server_files_sha256(server_dir: Path) -> dict[str, str]:
     return result
 
 
+def compute_skills_files_sha256(skills_dir: Path) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for file_path in sorted(skills_dir.rglob("*")):
+        if file_path.name == ".DS_Store" or file_path.name.startswith("._"):
+            continue
+        if file_path.is_symlink():
+            raise ValueError(f"Refusing symlink in skills overlay: {file_path}")
+        if file_path.is_file():
+            rel = file_path.relative_to(skills_dir).as_posix()
+            result[rel] = sha256_file(file_path)
+    return result
+
+
 def read_rollback_blocklist(updates_root: Path) -> dict:
     path = updates_root / "rollback-blocklist.json"
     if not path.is_file():
@@ -166,6 +179,7 @@ def cmd_apply(update_dir: Path, data_dir: Path) -> int:
 
     src_ui = update_dir / "ui"
     src_server = update_dir / "server"
+    src_skills = update_dir / "skills"
     if not (src_ui / "index.html").is_file() or not (src_server / "index.js").is_file():
         print("Error: Update package is missing ui/index.html or server/index.js.", file=sys.stderr)
         return 1
@@ -191,6 +205,25 @@ def cmd_apply(update_dir: Path, data_dir: Path) -> int:
                 print(f"Error: server/{rel} SHA-256 mismatch!", file=sys.stderr)
                 return 1
 
+    expected_skills_files = manifest.get("skillsFilesSha256")
+    has_skills_overlay = src_skills.is_dir() or isinstance(expected_skills_files, dict)
+    if has_skills_overlay:
+        if not src_skills.is_dir() or not isinstance(expected_skills_files, dict) or not expected_skills_files:
+            print("Error: skills overlay requires both skills/ directory and non-empty skillsFilesSha256.", file=sys.stderr)
+            return 1
+        try:
+            actual_skills_files = compute_skills_files_sha256(src_skills)
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        if len(expected_skills_files) != len(actual_skills_files):
+            print("Error: skillsFilesSha256 count mismatch!", file=sys.stderr)
+            return 1
+        for rel, exp_sha in expected_skills_files.items():
+            if actual_skills_files.get(rel, "").lower() != str(exp_sha).lower():
+                print(f"Error: skills/{rel} SHA-256 mismatch!", file=sys.stderr)
+                return 1
+
     updates_root = data_dir / "local-updates"
     bundles_root = updates_root / "bundles"
     bundles_root.mkdir(parents=True, exist_ok=True)
@@ -204,6 +237,8 @@ def cmd_apply(update_dir: Path, data_dir: Path) -> int:
     tmp_bundle.mkdir(parents=True, exist_ok=True)
     shutil.copytree(src_ui, tmp_bundle / "ui")
     shutil.copytree(src_server, tmp_bundle / "server")
+    if has_skills_overlay:
+        shutil.copytree(src_skills, tmp_bundle / "skills", symlinks=False)
     shutil.copy2(manifest_path, tmp_bundle / "update-manifest.json")
 
     if dest_bundle.exists():
@@ -228,6 +263,13 @@ def cmd_apply(update_dir: Path, data_dir: Path) -> int:
     dest_ui = (dest_bundle / "ui").resolve()
     dest_server = (dest_bundle / "server").resolve()
     dest_srv_files = compute_server_files_sha256(dest_server)
+    skills_fields: dict = {}
+    if has_skills_overlay:
+        dest_skills = (dest_bundle / "skills").resolve()
+        skills_fields = {
+            "skillsDir": str(dest_skills),
+            "skillsFilesSha256": compute_skills_files_sha256(dest_skills),
+        }
     active_payload = {
         "schemaVersion": 1,
         "releaseId": release_id,
@@ -239,6 +281,7 @@ def cmd_apply(update_dir: Path, data_dir: Path) -> int:
         "uiIndexSha256": actual_ui_sha,
         "serverEntrySha256": actual_srv_sha,
         "serverFilesSha256": dest_srv_files,
+        **skills_fields,
         "previousReleaseId": prev_release,
         "appliedAt": datetime.now(timezone.utc).isoformat(),
     }
@@ -293,6 +336,33 @@ def cmd_rollback(data_dir: Path) -> int:
     prev_manifest = json.loads(prev_manifest_path.read_text(encoding="utf-8")) if prev_manifest_path.is_file() else {}
     dest_ui = (prev_bundle / "ui").resolve()
     dest_server = (prev_bundle / "server").resolve()
+    prev_skills = prev_bundle / "skills"
+    expected_prev_skills = prev_manifest.get("skillsFilesSha256")
+    has_prev_skills_overlay = prev_skills.is_dir() or isinstance(expected_prev_skills, dict)
+    prev_skills_fields: dict = {}
+    if has_prev_skills_overlay:
+        if not prev_skills.is_dir():
+            print(f"上一热更新缺少 skills/ 目录（{prev_bundle}），改为回退至 .app 内置版本...")
+            return cmd_clear(data_dir)
+        try:
+            prev_skills_map = compute_skills_files_sha256(prev_skills)
+        except ValueError as exc:
+            print(f"上一热更新 skills/ 含非法条目（{exc}），改为回退至 .app 内置版本...")
+            return cmd_clear(data_dir)
+        if not prev_skills_map:
+            print(f"上一热更新 skills/ 为空（{prev_bundle}），改为回退至 .app 内置版本...")
+            return cmd_clear(data_dir)
+        if isinstance(expected_prev_skills, dict):
+            if len(expected_prev_skills) != len(prev_skills_map) or any(
+                prev_skills_map.get(rel, "").lower() != str(exp_sha).lower()
+                for rel, exp_sha in expected_prev_skills.items()
+            ):
+                print(f"上一热更新 skills/ SHA-256 校验失败（{prev_bundle}），改为回退至 .app 内置版本...")
+                return cmd_clear(data_dir)
+        prev_skills_fields = {
+            "skillsDir": str(prev_skills.resolve()),
+            "skillsFilesSha256": prev_skills_map,
+        }
     restored = {
         "schemaVersion": 1,
         "releaseId": str(prev_id),
@@ -304,6 +374,7 @@ def cmd_rollback(data_dir: Path) -> int:
         "uiIndexSha256": sha256_file(dest_ui / "index.html"),
         "serverEntrySha256": sha256_file(dest_server / "index.js"),
         "serverFilesSha256": compute_server_files_sha256(dest_server),
+        **prev_skills_fields,
         "previousReleaseId": None,
         "appliedAt": datetime.now(timezone.utc).isoformat(),
     }

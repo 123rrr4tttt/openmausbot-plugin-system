@@ -1,5 +1,56 @@
+diff --git a/src/components/ArchivedBotsPanel.tsx b/src/components/ArchivedBotsPanel.tsx
+index 42e1cbb..c34aa84 100644
+--- a/src/components/ArchivedBotsPanel.tsx
++++ b/src/components/ArchivedBotsPanel.tsx
+@@ -185,7 +185,7 @@ export function ArchivedBotsPanel({
+ 
+   return createPortal(
+     <div
+-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px] sm:p-6"
++      className="glass-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 sm:p-6"
+       onMouseDown={(event) => event.target === event.currentTarget && !locked && onClose()}
+     >
+       <div
+diff --git a/src/components/BotInstructionsDialog.tsx b/src/components/BotInstructionsDialog.tsx
+index fe34d24..8a919c4 100644
+--- a/src/components/BotInstructionsDialog.tsx
++++ b/src/components/BotInstructionsDialog.tsx
+@@ -53,7 +53,7 @@ export function BotInstructionsDialog({ bot, onClose, inline = false }: { bot: B
+ 
+   const content = (
+     <div
+-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px] sm:p-6"
++      className="glass-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 sm:p-6"
+       onMouseDown={(event) => event.target === event.currentTarget && close()}
+     >
+       <div
+diff --git a/src/components/CallView.live-mode.test.ts b/src/components/CallView.live-mode.test.ts
+index 954894b..290a4a1 100644
+--- a/src/components/CallView.live-mode.test.ts
++++ b/src/components/CallView.live-mode.test.ts
+@@ -141,6 +141,6 @@ describe("call modes", () => {
+     configureLiveMedia({ getUserMedia: () => Promise.reject(new Error("no microphone")) });
+     await startLiveCall({ botId: bot.id, threadId: bot.threadId });
+     startCall(bot.id);
+-    expect(render(createElement(CallOverlay, { bot }))).toContain("backdrop-blur-sm");
++    expect(render(createElement(CallOverlay, { bot }))).toContain("glass-backdrop");
+   });
+ });
+diff --git a/src/components/CallView.tsx b/src/components/CallView.tsx
+index b8835e1..e08f723 100644
+--- a/src/components/CallView.tsx
++++ b/src/components/CallView.tsx
+@@ -488,7 +488,7 @@ export function CallOverlay({ bot }: { bot: Bot }) {
+   const onLiveCall = media.botId === bot.id && isLiveCallRunning(media.phase);
+   if (!active || onLiveCall) return null;
+   return (
+-    <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-6 bg-app/95 backdrop-blur-sm">
++    <div className="glass-backdrop absolute inset-0 z-30 flex flex-col items-center justify-center gap-6 bg-app/95">
+       <Call key="turns" bot={bot} />
+     </div>
+   );
 diff --git a/src/components/CarvedAvatar.tsx b/src/components/CarvedAvatar.tsx
-index 4513a61..6615239 100644
+index 4513a61..b3babe8 100644
 --- a/src/components/CarvedAvatar.tsx
 +++ b/src/components/CarvedAvatar.tsx
 @@ -12,7 +12,7 @@ import { MAUS_COLORS, type MausColor, type MausMotion, type MausState } from "@/
@@ -7,19 +58,93 @@ index 4513a61..6615239 100644
  import { CARVED_BODIES, type CarvedBody, type CarvedBodyId } from "../../shared/carved-bodies";
  import type { CursorAvatarHandle } from "./CursorAvatar";
 -import { mascotClock, put, usePrefersReducedMotion, type MascotTicket } from "./mascot-clock";
-+import { isWindowActive, mascotClock, put, usePrefersReducedMotion, useWindowActive, type MascotTicket } from "./mascot-clock";
++import { isWindowActive, mascotClock, put, putStyle, usePrefersReducedMotion, useWindowActive, type MascotTicket } from "./mascot-clock";
  import { ACTIVE_STATES, HOVER_BLINK_MS, blinkOpenness, frameFloorMs, nextFrameAt } from "./mascot-motion";
  import { mascotFaceInk, type MascotFaceColor } from "../../shared/bot-avatar";
  
-@@ -166,6 +166,7 @@ function CarvedAvatarComponent(
+@@ -32,6 +32,24 @@ export type CarvedPose = {
+ export const REST_POSE: CarvedPose = { gx: 0, gy: 0, wide: 0, shut: 0, smile: 1 };
+ 
+ const PIVOT = 150;
++const CARVED_VIEW_SPAN = 268;
++const CARVED_PIVOT_DY = PIVOT - 120;
++
++function carvedCssTransform(p: CarvedPose): string {
++  const lean = -p.gx * 9;
++  const sx = 1 - 0.06 * p.wide;
++  const sy = 1 + 0.09 * p.wide;
++  const ty = (1 - sy) * CARVED_PIVOT_DY;
++  const parts: string[] = [];
++  if (Math.abs(ty) >= 0.005) {
++    parts.push(`translate3d(0, ${((ty / CARVED_VIEW_SPAN) * 100).toFixed(3)}%, 0)`);
++  }
++  if (Math.abs(lean) >= 0.005) parts.push(`rotate(${r2(lean)}deg)`);
++  if (Math.abs(sx - 1) >= 0.00005 || Math.abs(sy - 1) >= 0.00005) {
++    parts.push(`scale(${r2(sx * 1000) / 1000}, ${r2(sy * 1000) / 1000})`);
++  }
++  return parts.join(" ");
++}
+ 
+ type Rect = { x: number; y: number; width: number; height: number; rx: number; transform: string };
+ export type CarvedGeometry = {
+@@ -166,12 +184,15 @@ function CarvedAvatarComponent(
    const faceInk = mascotFaceInk(faceColor);
    const uid = useId().replace(/:/g, "");
    const reduced = usePrefersReducedMotion();
 +  const windowActive = useWindowActive();
    const live = !reduced && (animated ?? ACTIVE_STATES.has(state));
++  const svgRef = useRef<SVGSVGElement>(null);
    const group = useRef<SVGGElement>(null);
    const eyes = [useRef<SVGRectElement>(null), useRef<SVGRectElement>(null)] as const;
-@@ -227,6 +228,7 @@ function CarvedAvatarComponent(
+   const smile = useRef<SVGPathElement>(null);
+   const open = useRef<SVGEllipseElement>(null);
+   const pose = useRef<CarvedPose>(moodPose(state));
++  const lastPainted = useRef<CarvedPose | null>(null);
+   const cue = useRef({ blinkAt: -1, startleUntil: 0, pointer: null as null | { x: number; y: number }, hovered: false });
+   const props = useRef({ state, gaze, live });
+   props.current = { state, gaze, live };
+@@ -199,8 +220,20 @@ function CarvedAvatarComponent(
+   }, [motion, motionKey, animated, reduced]);
+ 
+   const paint = (p: CarvedPose) => {
++    const prev = lastPainted.current;
++    if (
++      prev &&
++      Math.abs(p.gx - prev.gx) < 1e-4 &&
++      Math.abs(p.gy - prev.gy) < 1e-4 &&
++      Math.abs(p.wide - prev.wide) < 1e-4 &&
++      Math.abs(p.shut - prev.shut) < 1e-4 &&
++      Math.abs(p.smile - prev.smile) < 1e-4
++    ) {
++      return;
++    }
++    lastPainted.current = { ...p };
++    if (svgRef.current) putStyle(svgRef.current, "transform", carvedCssTransform(p));
+     const g = carvedGeometry(body, p);
+-    if (group.current) put(group.current, "transform", g.body);
+     g.eyes.forEach((rect, i) => {
+       const el = eyes[i].current;
+       if (!el) return;
+@@ -211,13 +244,17 @@ function CarvedAvatarComponent(
+       put(smile.current, "transform", g.smile.transform);
+       put(smile.current, "opacity", String(g.smile.opacity));
+     }
+-    if (open.current) for (const [k, v] of Object.entries(g.open)) put(open.current, k, String(v));
++    if (open.current && (p.wide >= 1e-4 || (prev && prev.wide >= 1e-4))) {
++      for (const [k, v] of Object.entries(g.open)) put(open.current, k, String(v));
++    }
+   };
+ 
+   useEffect(() => {
+     if (!reduced) return;
+     pose.current = moodPose(state);
++    lastPainted.current = null;
+     paint(pose.current);
++    if (svgRef.current) putStyle(svgRef.current, "willChange", "");
+   }, [state, reduced, body]);
+ 
+   useEffect(() => {
+@@ -227,6 +264,7 @@ function CarvedAvatarComponent(
      let blinkAt = last + 1500 + Math.random() * 3500;
      let target: [number, number] = [0, 0];
      const step = (now: number) => {
@@ -27,17 +152,24 @@ index 4513a61..6615239 100644
        const dt = Math.min(0.05, (now - last) / 1000);
        last = now;
        const mood = moodFor(props.current.state);
-@@ -263,7 +265,8 @@ function CarvedAvatarComponent(
+@@ -262,10 +300,13 @@ function CarvedAvatarComponent(
+       p.shut += (Math.max(want.shut, blink) - p.shut) * (open !== null ? 1 : k(10));
        paint(p);
        const settled = open === null && (Object.keys(want) as Array<keyof CarvedPose>).every((key) => Math.abs(want[key] - p[key]) < 0.003);
-       if (!engaged && settled) return now < cue.current.startleUntil ? cue.current.startleUntil : Infinity;
+-      if (!engaged && settled) return now < cue.current.startleUntil ? cue.current.startleUntil : Infinity;
 -      return nextFrameAt(now, frameFloorMs(size, cue.current.hovered));
-+      const floor = cue.current.hovered ? frameFloorMs(size, true) : Math.max(frameFloorMs(size, false), 100);
-+      return nextFrameAt(now, floor);
++      const due = !engaged && settled
++        ? (now < cue.current.startleUntil ? cue.current.startleUntil : Infinity)
++        : nextFrameAt(now, frameFloorMs(size, cue.current.hovered));
++      if (svgRef.current) putStyle(svgRef.current, "willChange", due === Infinity ? "" : "transform");
++      return due;
      };
-     const added = mascotClock().add(step, group.current?.ownerSVGElement);
+-    const added = mascotClock().add(step, group.current?.ownerSVGElement);
++    const added = mascotClock().add(step, svgRef.current);
      ticket.current = added;
-@@ -274,8 +277,8 @@ function CarvedAvatarComponent(
+     return () => {
+       added.remove();
+@@ -274,8 +315,8 @@ function CarvedAvatarComponent(
    }, [body, reduced, size]);
  
    useEffect(() => {
@@ -48,6 +180,23 @@ index 4513a61..6615239 100644
  
    const onPointerMove = (event: ReactPointerEvent<HTMLSpanElement>) => {
      if (!cue.current.hovered) return;
+@@ -324,6 +365,7 @@ function CarvedAvatarComponent(
+       onPointerLeave={trackPointer && !reduced ? onPointerLeave : undefined}
+     >
+       <svg
++        ref={svgRef}
+         viewBox="-14 -14 268 268"
+         width={size}
+         height={size}
+@@ -342,7 +384,7 @@ function CarvedAvatarComponent(
+             </mask>
+           )}
+         </defs>
+-        <g ref={group} transform={initial.body}>
++        <g ref={group}>
+           <g mask={cutFace ? `url(#carved-face-${uid})` : undefined}>
+             {body.parts.map((part, i) => <path key={i} d={part.d} fill={resolve(part.fill)} />)}
+           </g>
 diff --git a/src/components/ChatMarkdown.test.ts b/src/components/ChatMarkdown.test.ts
 index cdb2f14..56bcc79 100644
 --- a/src/components/ChatMarkdown.test.ts
@@ -160,7 +309,7 @@ index cdb2f14..56bcc79 100644
      "R$ 120.\n\n![receipt](/workspace/receipt.png)",
      "Pay $5.\n\n![receipt][image]\n\n[image]: /workspace/receipt.png",
 diff --git a/src/components/ChatMarkdown.tsx b/src/components/ChatMarkdown.tsx
-index 8274b34..7ea7fb3 100644
+index 8274b34..d6cc5bc 100644
 --- a/src/components/ChatMarkdown.tsx
 +++ b/src/components/ChatMarkdown.tsx
 @@ -1,16 +1,28 @@
@@ -195,15 +344,18 @@ index 8274b34..7ea7fb3 100644
  import { closedFence, mayHoldMath, openFence, splitMarkdownBlocks, splitStreamPieces, type StreamPieces } from "@/lib/markdown-stream-blocks";
  import { drawStreamPieces, type ItemScope, type ParsePiece } from "@/lib/markdown-stream-pieces";
  import { StreamingReplyContext } from "@/state/live-reply";
-@@ -39,6 +51,7 @@ import { useRevealOriginalMenu } from "./RevealOriginalMenu";
+@@ -39,8 +51,10 @@ import { useRevealOriginalMenu } from "./RevealOriginalMenu";
  
  const mermaidCache = new Map<string, string>();
  const MERMAID_CACHE_MAX = 50;
 +let mermaidCacheChars = 0;
  // mermaid.render() needs an id no earlier call used, failed calls included (they can leave an orphan element).
  let mermaidRenderId = 0;
++let mermaidInitializedFor: { mod: unknown; scheme: "dark" | "light" } | null = null;
  const mermaidKey = (scheme: "dark" | "light", code: string) => `${scheme}:${codeHash(code)}`;
-@@ -216,16 +229,52 @@ function mermaidScheme(element: HTMLElement | null): "dark" | "light" {
+ 
+ const WINDOWS_PATH = /^[a-zA-Z]:[\\/]/;
+@@ -216,16 +230,52 @@ function mermaidScheme(element: HTMLElement | null): "dark" | "light" {
    }
  }
  
@@ -250,14 +402,15 @@ index 8274b34..7ea7fb3 100644
 +}
 +
  /** Security: the only HTML injected is the SVG mermaid.render() returns under securityLevel "strict". */
- export function MermaidDiagram({ code }: MermaidDiagramProps) {
+-export function MermaidDiagram({ code }: MermaidDiagramProps) {
++export const MermaidDiagram = memo(function MermaidDiagram({ code }: MermaidDiagramProps) {
    const frame = useRef<HTMLDivElement | null>(null);
 -  const [skinEpoch, setSkinEpoch] = useState(0);
 +  const skinEpoch = useDocumentSkinEpoch();
    const [svg, setSvg] = useState<string | null>(() =>
      mermaidCache.get(mermaidKey(mermaidScheme(typeof document === "undefined" ? null : document.documentElement), code)) ?? null);
    const markup = useMemo(() => (svg ? { __html: svg } : null), [svg]);
-@@ -233,13 +282,20 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
+@@ -233,13 +283,20 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
    const [showSource, setShowSource] = useState(false);
    const { state: copied, copy } = useCopyFeedback(code);
    const simple = !useAdvancedMode();
@@ -284,7 +437,30 @@ index 8274b34..7ea7fb3 100644
  
    useEffect(() => {
      const scheme = mermaidScheme(frame.current);
-@@ -267,9 +323,15 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
+@@ -254,22 +311,31 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
+     import("mermaid")
+       .then((module) => {
+         mermaidRenderId += 1;
+-        module.default.initialize({
+-          startOnLoad: false,
+-          securityLevel: "strict",
+-          suppressErrorRendering: true,
+-          theme: scheme === "light" ? "default" : "dark",
+-          fontFamily: MERMAID_FONT,
+-        });
++        if (mermaidInitializedFor?.mod !== module.default || mermaidInitializedFor.scheme !== scheme) {
++          module.default.initialize({
++            startOnLoad: false,
++            securityLevel: "strict",
++            suppressErrorRendering: true,
++            theme: scheme === "light" ? "default" : "dark",
++            fontFamily: MERMAID_FONT,
++          });
++          mermaidInitializedFor = { mod: module.default, scheme };
++        }
+         return module.default.render(`omb-mermaid-${mermaidRenderId}`, code);
+       })
+       .then((out) => {
          if (!alive) return;
          if (mermaidCache.size >= MERMAID_CACHE_MAX) {
            const first = mermaidCache.keys().next().value;
@@ -301,7 +477,7 @@ index 8274b34..7ea7fb3 100644
          setSvg(out.svg);
          setError(null);
        })
-@@ -289,7 +351,20 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
+@@ -289,7 +355,20 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
          {t("chat.mermaid.failed", { error })}
        </p>
      )}
@@ -323,7 +499,7 @@ index 8274b34..7ea7fb3 100644
      {(showSource || !svg || error) && (
        <pre className={cn("overflow-x-auto text-[13px]", simple ? "px-3 py-2 leading-5 text-ink-secondary" : "p-3 leading-relaxed text-ink")}>{code}</pre>
      )}
-@@ -298,6 +373,7 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
+@@ -298,6 +377,7 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
      return (
        <div ref={frame} dir="ltr" className="group/code relative my-2.5 overflow-hidden rounded-xl bg-ink/[0.04]">
          <CodePlate copied={copied} onCopy={copy} copyLabel={t("code.copySource")} items={[
@@ -331,7 +507,7 @@ index 8274b34..7ea7fb3 100644
            { key: "source", label: t(showSource ? "code.hideSource" : "code.showSource"), icon: <WrapText size={14} aria-hidden="true" />, active: showSource, onSelect: () => setShowSource((shown) => !shown) },
            { key: "about", label: t("code.mermaid"), disabled: true, separatorBefore: true, onSelect: () => {} },
          ]} />
-@@ -312,6 +388,19 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
+@@ -312,6 +392,19 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
            {t("chat.mermaid.title")}
          </span>
          <div className="flex shrink-0 items-center gap-1 whitespace-nowrap">
@@ -351,7 +527,15 @@ index 8274b34..7ea7fb3 100644
            <button
              type="button"
              onClick={() => setShowSource((visible) => !visible)}
-@@ -363,7 +452,7 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
+@@ -356,14 +449,14 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
+       {diagram}
+     </div>
+   );
+-}
++});
+ 
+ // Security: no href at all, since an <a href="file://…"> reaches setWindowOpenHandler on a middle or modifier click,
+ // which calls shell.openExternal without main's containment check.
  // source: the original a delivered copy came from, offered on right-click (Show in Finder) like in the gallery.
  function LocalFileLink({ filePath, shownPath, shownName, name, source, children, message }: { filePath: string; shownPath: string; shownName: string; name?: string; source?: string; children?: ReactNode; message?: MessageAttachmentContext }) {
    const save = useLocalFileSave(filePath, name, message);
@@ -360,7 +544,7 @@ index 8274b34..7ea7fb3 100644
    const revealMenu = useRevealOriginalMenu();
    const fileOutsideWorkspace = useMessageFileOutsideWorkspace(filePath, message);
    const revealHere = typeof window !== "undefined" && Boolean(window.ogb?.revealInFolder) && !window.ogb?.remoteClient?.active;
-@@ -489,125 +578,77 @@ const NO_MENTION_PEERS: readonly MentionPeer[] = [];
+@@ -489,125 +582,77 @@ const NO_MENTION_PEERS: readonly MentionPeer[] = [];
  
  const MARKDOWN_IMAGE = "![";
  
@@ -535,7 +719,7 @@ index 8274b34..7ea7fb3 100644
    }).catch(error => {
      katexLoad = null;
      throw error;
-@@ -615,6 +656,44 @@ export function ensureChatKatex(): Promise<void> {
+@@ -615,6 +660,44 @@ export function ensureChatKatex(): Promise<void> {
    return katexLoad;
  }
  
@@ -580,7 +764,7 @@ index 8274b34..7ea7fb3 100644
  function normalizedSourceHasMath(source: string): boolean {
    for (let i = 0; i < source.length; i++) {
      if (source.charCodeAt(i) === 92) {
-@@ -680,12 +759,124 @@ function MarkdownCode({ node, children, fence }: BlockProps & { fence?: OpenFenc
+@@ -680,12 +763,124 @@ function MarkdownCode({ node, children, fence }: BlockProps & { fence?: OpenFenc
    return <CodeBlock code={code} lang={lang} initialWrap={wrap} open={open} />;
  }
  
@@ -705,7 +889,7 @@ index 8274b34..7ea7fb3 100644
    const filePath = localFilePath(src) ?? undefined;
    const sourceOffset = props.node?.position?.start.offset;
    return (
-@@ -721,6 +912,47 @@ function MarkdownLink({ href, children, ...rest }: { href?: string; children?: R
+@@ -721,6 +916,47 @@ function MarkdownLink({ href, children, ...rest }: { href?: string; children?: R
      const shownName = copy ? fileName(localPath) : fileName(shownPath);
      return <LocalFileLink filePath={copy ?? localPath} shownPath={shownPath} shownName={shownName} name={copy ? fileName(localPath) : undefined} source={copy ? original : shownPath} message={message}>{children}</LocalFileLink>;
    }
@@ -753,7 +937,7 @@ index 8274b34..7ea7fb3 100644
    if (!/^https?:\/\//i.test(href)) {
      return (
        <a href={href} target="_blank" rel="noreferrer" dir="auto" className={LINK_CLASS}>
-@@ -782,23 +1014,32 @@ const MARKDOWN_COMPONENTS: Components = {
+@@ -782,23 +1018,32 @@ const MARKDOWN_COMPONENTS: Components = {
    ol({ node, children }: BlockProps) {
      return <ol dir={blockDirection(node)} className="list-decimal space-y-1 ps-5">{children}</ol>;
    },
@@ -798,7 +982,7 @@ index 8274b34..7ea7fb3 100644
    },
    blockquote({ node, children }: BlockProps) {
      return (
-@@ -821,14 +1062,62 @@ const NO_THREAD_REFS: ThreadRefsValue = { threads: [] };
+@@ -821,14 +1066,62 @@ const NO_THREAD_REFS: ThreadRefsValue = { threads: [] };
  // links only when it may name one, so most messages render the same way whatever the bot list holds.
  const BASE_REMARK_PLUGINS: NonNullable<MarkdownOptions["remarkPlugins"]> = [[remarkGfm, GFM_OPTIONS], remarkMath, remarkWindowsPathDestinations, remarkPlainPaths, unwrapLinkedImages, remarkSoftBreaks, remarkGithubRefs];
  const NO_REHYPE_PLUGINS: NonNullable<MarkdownOptions["rehypePlugins"]> = [];
@@ -863,7 +1047,7 @@ index 8274b34..7ea7fb3 100644
  const peerSignatures = new WeakMap<readonly MentionPeer[], string>();
  const peerSignature = (peers: readonly MentionPeer[]) => {
    let signature = peerSignatures.get(peers);
-@@ -847,11 +1136,21 @@ const threadListId = (threads: object) => {
+@@ -847,11 +1140,21 @@ const threadListId = (threads: object) => {
    return id;
  };
  
@@ -886,7 +1070,7 @@ index 8274b34..7ea7fb3 100644
  interface MarkdownPart {
    text: string;
    source: string;
-@@ -874,31 +1173,49 @@ function remarkLooseList() {
+@@ -874,31 +1177,85 @@ function remarkLooseList() {
  
  /** A finished message is one part. A streaming one is its blocks: the finished ones are parsed once and kept, and only
   * the last is parsed again as text arrives. */
@@ -920,6 +1104,34 @@ index 8274b34..7ea7fb3 100644
  }
  
 -function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS, everyone = false, mentionPerson, delivered, originals }: {
++const EMPTY_DOC_MACROS: Readonly<Record<string, string>> = {};
++
++function sameMacroRecord(
++  a: Readonly<Record<string, string>>,
++  b: Readonly<Record<string, string>>,
++): boolean {
++  if (a === b) return true;
++  const aKeys = Object.keys(a);
++  const bKeys = Object.keys(b);
++  if (aKeys.length !== bKeys.length) return false;
++  for (const key of aKeys) {
++    if (!Object.prototype.hasOwnProperty.call(b, key) || a[key] !== b[key]) return false;
++  }
++  return true;
++}
++
++function mayContainMacroDefinition(text: string): boolean {
++  return (
++    text.includes("\\")
++    && (
++      text.includes("\\newcommand")
++      || text.includes("\\renewcommand")
++      || text.includes("\\DeclareMathOperator")
++      || text.includes("\\def")
++    )
++  );
++}
++
 +function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS, everyone = false, mentionPerson, delivered, originals, fullLatex = false, renderLatexFences = false, cacheable = true }: {
    text: string; message?: MessageAttachmentContext;
    mentionPeers?: readonly MentionPeer[]; everyone?: boolean; mentionPerson?: MentionPerson;
@@ -937,12 +1149,20 @@ index 8274b34..7ea7fb3 100644
    const streaming = use(StreamingReplyContext);
 -  const parts = useMemo(() => markdownParts(text, streaming), [text, streaming]);
 +  const mathOptions = useMemo<LatexNormalizeOptions>(() => ({ fullLatex, renderLatexFences }), [fullLatex, renderLatexFences]);
-+  const docMacros = useMemo(() => extractDocumentLatexMacros(text), [text]);
++  const docMacrosRef = useRef<Readonly<Record<string, string>>>(EMPTY_DOC_MACROS);
++  const docMacros = useMemo(() => {
++    const next = mayContainMacroDefinition(text) ? extractDocumentLatexMacros(text) : EMPTY_DOC_MACROS;
++    if (sameMacroRecord(docMacrosRef.current, next)) {
++      return docMacrosRef.current;
++    }
++    docMacrosRef.current = next;
++    return next;
++  }, [text]);
 +  const parts = useMemo(() => markdownParts(text, streaming, mathOptions, cacheable), [text, streaming, mathOptions, cacheable]);
    // One answer for the whole text, as a finished message gets: a block alone may hold half of a pair.
    const needsMath = useMemo(() => normalizedSourceHasMath(parts.length === 1 ? parts[0]!.source : parts.map((part) => part.source).join("")), [parts]);
    const [katexReady, setKatexReady] = useState(() => katexPlugin !== null);
-@@ -921,17 +1238,18 @@ function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS,
+@@ -921,17 +1278,25 @@ function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS,
    const linksThreads = threads.length > 0;
    const parse = (source: string, cacheKey: string | null, loose = false, joined?: () => ReactElement | null) => {
      const mentions = source.includes("@");
@@ -961,11 +1181,18 @@ index 8274b34..7ea7fb3 100644
 -    // Streamed text grows each render; keeping its drawing would only fill the cache with prefixes.
 -    return cacheKey === null ? render() : markdownCache.render(cacheKey, variant, render);
 +    // Streamed text grows each render and ephemeral IDE previews stay memo-bound without pinning global cache memory.
-+    return !cacheable || cacheKey === null ? render() : markdownCache.render(cacheKey, variant, render);
++    if (!cacheable || cacheKey === null) return render();
++    const sizeBefore = markdownCache.size;
++    const bytesBefore = markdownCache.bytes;
++    const element = markdownCache.render(cacheKey, variant, render);
++    if (markdownCache.size !== sizeBefore || markdownCache.bytes !== bytesBefore) {
++      enforceMemoryBudget();
++    }
++    return element;
    };
    const piece: ParsePiece = (source, cacheKey, loose) => parse(source, cacheKey, loose);
    const itemScope: ItemScope = (nodes, index, open) => <StreamSourceContext key={index} value={open}>{nodes}</StreamSourceContext>;
-@@ -946,7 +1264,7 @@ function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS,
+@@ -946,11 +1311,16 @@ function ChatMarkdownComponent({ text, message, mentionPeers = NO_MENTION_PEERS,
      }
      const joined = pieces && drawStreamPieces(pieces, true, piece, itemScope);
      if (joined) return <StreamSourceContext value={null}><>{joined}</></StreamSourceContext>;
@@ -974,7 +1201,17 @@ index 8274b34..7ea7fb3 100644
      return <StreamSourceContext value={whole}>{parse(whole, null)}</StreamSourceContext>;
    };
    // A message still streaming has no saved files to fetch yet.
-@@ -974,6 +1292,9 @@ export function samePeers(previous: readonly MentionPeer[], next: readonly Menti
+-  const scope = { message: streaming ? undefined : message, imageOffsets: streaming ? undefined : parts[0]?.imageOffsets, threads, currentBotId, delivered, originals };
++  const scopeMessage = streaming ? undefined : message;
++  const scopeImageOffsets = streaming ? undefined : parts[0]?.imageOffsets;
++  const scope = useMemo<MessageScope>(
++    () => ({ message: scopeMessage, imageOffsets: scopeImageOffsets, threads, currentBotId, delivered, originals }),
++    [scopeMessage, scopeImageOffsets, threads, currentBotId, delivered, originals],
++  );
+   return (
+     <MessageScopeContext.Provider value={scope}>
+       <div data-look="bot-text" data-streaming={streaming ? "" : undefined} className="chat-md min-w-0 [&>*+*]:mt-2">
+@@ -974,6 +1344,9 @@ export function samePeers(previous: readonly MentionPeer[], next: readonly Menti
  
  export const ChatMarkdown = memo(ChatMarkdownComponent, (previous, next) => (
    previous.text === next.text
@@ -984,8 +1221,41 @@ index 8274b34..7ea7fb3 100644
    && samePeers(previous.mentionPeers ?? NO_MENTION_PEERS, next.mentionPeers ?? NO_MENTION_PEERS)
    && previous.everyone === next.everyone && sameMentionPerson(previous.mentionPerson, next.mentionPerson)
    && previous.message?.threadId === next.message?.threadId
+diff --git a/src/components/ChatView.live-reply.test.ts b/src/components/ChatView.live-reply.test.ts
+index c5af124..399e2ac 100644
+--- a/src/components/ChatView.live-reply.test.ts
++++ b/src/components/ChatView.live-reply.test.ts
+@@ -10,13 +10,27 @@ import type { ModelPicker } from "./ModelPicker";
+ (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+ 
+ const dispatch = vi.hoisted(() => vi.fn());
++const mockStoreState = vi.hoisted(() => ({ current: null as unknown }));
+ vi.mock("@/state/store", async (importOriginal) => {
+   const original = await importOriginal<typeof import("@/state/store")>();
++  mockStoreState.current = { ...original.initialState, config: null, instances: [{ instanceId: "test", driverKind: "claudeAgent", displayName: "Test" } as InstanceInfo] };
+   return { ...original, useStore: () => ({
+-    state: { ...original.initialState, config: null, instances: [{ instanceId: "test", driverKind: "claudeAgent", displayName: "Test" } as InstanceInfo] },
++    state: mockStoreState.current,
+     dispatch,
+   }) };
+ });
++vi.mock("@/state/store-select", () => ({
++  useStoreSelector: <T,>(selector: (state: never) => T) => selector(mockStoreState.current as never),
++  useStoreChannelSelector: <T,>(_channels: unknown, selector: (state: never) => T) => selector(mockStoreState.current as never),
++  useStoreEntitySelector: <T,>(_kind: unknown, _id: unknown, selector: (state: never) => T) => selector(mockStoreState.current as never),
++  useStoreDispatch: () => dispatch,
++  useStoreActions: () => ({ dispatch, flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() }),
++  sameItems: (a: readonly unknown[], b: readonly unknown[]) => a.length === b.length && a.every((item, i) => Object.is(item, b[i])),
++  sameFields: (a: Record<string, unknown>, b: Record<string, unknown>) => {
++    const keys = Object.keys(a);
++    return keys.length === Object.keys(b).length && keys.every((k) => Object.is(a[k], b[k]));
++  },
++}));
+ vi.mock("./DesktopCapabilities", async (importOriginal) => ({
+   ...await importOriginal<typeof import("./DesktopCapabilities")>(),
+   useDesktopCapabilities: () => ({ capabilities: { dictation: { available: false }, host: { packaged: true, platform: "other" }, localComputer: { available: false, reasonCode: "x", message: "" } }, ready: true }),
 diff --git a/src/components/CodeBlock.tsx b/src/components/CodeBlock.tsx
-index 60ac6be..c4a5ed2 100644
+index 60ac6be..3961ef8 100644
 --- a/src/components/CodeBlock.tsx
 +++ b/src/components/CodeBlock.tsx
 @@ -1,5 +1,5 @@
@@ -995,12 +1265,30 @@ index 60ac6be..c4a5ed2 100644
  import type { HighlighterCore } from "shiki/core";
  import { Check, Copy, Download, MoreHorizontal, WrapText, X } from "lucide-react";
  
-@@ -8,22 +8,48 @@ import { useCopyFeedback } from "@/lib/copy-text";
+@@ -8,22 +8,65 @@ import { useCopyFeedback } from "@/lib/copy-text";
  import { t } from "@/lib/i18n";
  import { useAdvancedMode } from "@/lib/interface-mode";
  import { useNearScreen } from "@/lib/on-screen";
+-import { countLines, downloadSnippetFile, formatLineCount, getLanguageDisplayName, getSnippetFileName } from "../lib/code-block";
 +import { enforceMemoryBudget, registerCache } from "@/lib/runtime-scheduler";
- import { countLines, downloadSnippetFile, formatLineCount, getLanguageDisplayName, getSnippetFileName } from "../lib/code-block";
++import { downloadSnippetFile, formatLineCount, getLanguageDisplayName, getSnippetFileName } from "../lib/code-block";
++
++function countLinesFast(code?: string | null): number {
++  if (!code) return 0;
++  let count = 1;
++  for (let i = 0; i < code.length; i += 1) {
++    const ch = code.charCodeAt(i);
++    if (ch === 10) {
++      count += 1;
++    } else if (ch === 13) {
++      count += 1;
++      if (code.charCodeAt(i + 1) === 10) {
++        i += 1;
++      }
++    }
++  }
++  return count;
++}
  import { SidebarPopoverMenu, type SidebarMenuItem } from "./SidebarPopoverMenu";
  
  const highlightCache = new Map<string, string>();
@@ -1048,7 +1336,7 @@ index 60ac6be..c4a5ed2 100644
  }
  
  /** A short stable hash for cache keys. */
-@@ -162,6 +188,32 @@ async function highlightFence(code: string, lang: string): Promise<string> {
+@@ -162,6 +205,32 @@ async function highlightFence(code: string, lang: string): Promise<string> {
  const highlightKey = (lang: string, code: string) => `${lang}:${codeHash(code)}`;
  // Shiki tokenizes on the renderer's main thread: 100 KB of TypeScript took 1.1 s, 1 MB took 12 s.
  export const HIGHLIGHT_MAX_CHARS = 100_000;
@@ -1081,7 +1369,7 @@ index 60ac6be..c4a5ed2 100644
  
  export interface CodeBlockProps {
    code: string;
-@@ -169,6 +221,8 @@ export interface CodeBlockProps {
+@@ -169,6 +238,8 @@ export interface CodeBlockProps {
    initialWrap?: boolean;
    /** The fence is still being written: no colouring and no actions until it closes. */
    open?: boolean;
@@ -1090,7 +1378,7 @@ index 60ac6be..c4a5ed2 100644
  }
  
  const PLATE_BUTTON = "inline-flex size-7 touch:size-11 items-center justify-center rounded-full text-ink-secondary transition-colors hover:bg-ink/[0.06] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60";
-@@ -198,7 +252,7 @@ export function CodePlate({ copied, onCopy, copyLabel, items }: {
+@@ -198,7 +269,7 @@ export function CodePlate({ copied, onCopy, copyLabel, items }: {
    );
  }
  
@@ -1099,7 +1387,7 @@ index 60ac6be..c4a5ed2 100644
    const simple = !useAdvancedMode();
    const frame = useRef<HTMLDivElement>(null);
    // A long chat can hold dozens of blocks: coloured ones are thousands of spans to style and lay out on every switch,
-@@ -221,14 +275,27 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
+@@ -221,14 +292,27 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
      const cached = highlightCache.get(key);
      if (cached) return setHtml(cached);
      let alive = true;
@@ -1135,7 +1423,13 @@ index 60ac6be..c4a5ed2 100644
      return () => {
        alive = false;
      };
-@@ -245,18 +312,25 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
+@@ -240,23 +324,30 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
+   };
+ 
+   const displayLanguage = getLanguageDisplayName(lang);
+-  const lineCount = countLines(code);
++  const lineCount = open ? 0 : countLinesFast(code);
+   const body = (pad: string, plainInk: string) => markup ? (
      <div
        className={cn(`text-[13px] [&_pre]:!bg-transparent [&_pre]:m-0 ${pad}`, wrapLines
          ? "whitespace-pre-wrap break-words overflow-x-hidden [&_pre]:!whitespace-pre-wrap [&_pre]:!break-words [&_code]:!whitespace-pre-wrap [&_code]:!break-words"
@@ -1164,7 +1458,7 @@ index 60ac6be..c4a5ed2 100644
          {!open && <CodePlate copied={copied} onCopy={copy} copyLabel={t("code.copyTitle")} items={[
            { key: "wrap", label: t("code.wrapLines"), icon: <WrapText size={14} aria-hidden="true" />, active: wrapLines, onSelect: () => setWrapLines((wrap) => !wrap) },
            { key: "save", label: t("code.saveAsFile"), icon: <Download size={14} aria-hidden="true" />, onSelect: download },
-@@ -268,7 +342,14 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
+@@ -268,7 +359,14 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
    }
  
    return (
@@ -1180,12 +1474,51 @@ index 60ac6be..c4a5ed2 100644
        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline/30 bg-raised/30 px-3 py-1.5 text-xs">
          <div className="flex min-w-0 flex-1 items-center gap-2">
            <span title={displayLanguage} className="min-w-0 truncate rounded border border-hairline/40 bg-raised px-1.5 py-0.5 text-[11px] font-medium tracking-wide text-ink select-none">
-@@ -326,4 +407,4 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
+@@ -326,4 +424,4 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
        {body("leading-relaxed [&_pre]:p-3", "text-ink")}
      </div>
    );
 -}
 +});
+diff --git a/src/components/ComposerQueuedMessages.tsx b/src/components/ComposerQueuedMessages.tsx
+index 34e9a47..9044466 100644
+--- a/src/components/ComposerQueuedMessages.tsx
++++ b/src/components/ComposerQueuedMessages.tsx
+@@ -97,7 +97,7 @@ export function QueuedComposerMessages({
+ 
+   return (
+     <div
+-      className="relative z-[1] mx-3 -mb-3 max-h-36 overflow-y-auto rounded-t-2xl border border-b-0 border-hairline/40 bg-raised/95 pb-3 shadow-sm backdrop-blur-sm"
++      className="relative z-[1] mx-3 -mb-3 max-h-36 overflow-y-auto rounded-t-2xl border border-b-0 border-hairline/40 bg-raised pb-3 shadow-sm"
+       aria-label={
+         items.length === 1
+           ? t("composer.queued.regionOne")
+diff --git a/src/components/ComputerNode.tsx b/src/components/ComputerNode.tsx
+index c8bc17c..9c97c60 100644
+--- a/src/components/ComputerNode.tsx
++++ b/src/components/ComputerNode.tsx
+@@ -50,7 +50,7 @@ export const ComputerNode = memo(function ComputerNode({ computer, bots, frameUr
+             {state === "starting" ? <Loader2 size={20} className="animate-spin" /> : state === "asleep" ? <Moon size={20} /> : state === "problem" ? <TriangleAlert size={20} /> : <MonitorOff size={20} />}
+             {t(state === "starting" ? "mapComputer.empty.starting" : state === "asleep" ? "mapComputer.empty.asleep" : state === "problem" ? "mapComputer.empty.problem" : state === "off" ? "mapComputer.empty.off" : "mapComputer.empty.waiting")}
+           </span>}
+-        <span className="absolute left-2 top-2 flex items-center gap-1.5 rounded-full bg-black/65 px-2 py-0.5 text-[10px] font-medium text-white/90 backdrop-blur-[2px]">
++        <span className="absolute left-2 top-2 flex items-center gap-1.5 rounded-full bg-black/80 px-2 py-0.5 text-[10px] font-medium text-white/90">
+           <span className={cn("size-1.5 rounded-full", STATE_DOT[state], live && "animate-pulse")} />{t(STATE_LABEL[state])}
+         </span>
+         {activity && live && <span className="absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-black/85 via-black/55 to-transparent px-2.5 pb-1.5 pt-6 text-[11px] leading-tight text-white/90">{activity}</span>}
+diff --git a/src/components/GroupCallView.tsx b/src/components/GroupCallView.tsx
+index b8914c6..db9676f 100644
+--- a/src/components/GroupCallView.tsx
++++ b/src/components/GroupCallView.tsx
+@@ -469,7 +469,7 @@ function GroupCall({ group, members }: { group: Group; members: Bot[] }) {
+             : t("chat.activity.working");
+ 
+   return (
+-    <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-6 bg-app/95 px-8 backdrop-blur-sm">
++    <div className="glass-backdrop absolute inset-0 z-30 flex flex-col items-center justify-center gap-6 bg-app/95 px-8">
+       <button
+         onClick={() => endCall(group.id)}
+         aria-label={t("call.live.hangUp")}
 diff --git a/src/components/HtmlFilePreview.tsx b/src/components/HtmlFilePreview.tsx
 index d9cefd4..02195e4 100644
 --- a/src/components/HtmlFilePreview.tsx
@@ -1227,6 +1560,54 @@ index d9cefd4..02195e4 100644
    const kind = message === undefined ? null
      : isHtmlFile(name) || isHtmlFile(path) ? "html"
        : isMarkdownFile(name) || isMarkdownFile(path) ? "markdown" : null;
+diff --git a/src/components/KeyboardShortcutsModal.tsx b/src/components/KeyboardShortcutsModal.tsx
+index 3093d2e..13dcf9a 100644
+--- a/src/components/KeyboardShortcutsModal.tsx
++++ b/src/components/KeyboardShortcutsModal.tsx
+@@ -63,7 +63,7 @@ export function KeyboardShortcutsModal({ open, onClose }: KeyboardShortcutsModal
+     <dialog
+       ref={dialogRef}
+       aria-labelledby="shortcuts-dialog-title"
+-      className="m-auto w-[min(500px,calc(100%-32px))] max-h-[85vh] overflow-hidden rounded-2xl border border-hairline/50 bg-panel p-0 text-ink shadow-2xl backdrop:bg-black/60 backdrop:backdrop-blur-xs"
++      className="glass-backdrop m-auto w-[min(500px,calc(100%-32px))] max-h-[85vh] overflow-hidden rounded-2xl border border-hairline/50 bg-panel p-0 text-ink shadow-2xl backdrop:bg-black/60"
+       onCancel={(event) => { event.preventDefault(); onClose(); }}
+       onKeyDown={(event) => event.stopPropagation()}
+       onMouseDown={(event) => event.target === event.currentTarget && onClose()}
+diff --git a/src/components/RoutineCalendarPage.tsx b/src/components/RoutineCalendarPage.tsx
+index 9954a3a..980bbc3 100644
+--- a/src/components/RoutineCalendarPage.tsx
++++ b/src/components/RoutineCalendarPage.tsx
+@@ -855,7 +855,7 @@ export function EventEditor({
+   return (
+     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-3" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+       <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={t(existingRoutine || existingCall ? "routines.event.editLabel" : "routines.event.createLabel")} tabIndex={-1} className="max-h-[94vh] w-full max-w-[760px] overflow-y-auto rounded-2xl border border-hairline/60 bg-panel shadow-2xl">
+-        <div className="sticky top-0 z-20 flex items-center justify-between border-b border-hairline/40 bg-panel/95 px-5 py-3.5 backdrop-blur">
++        <div className="sticky top-0 z-20 flex items-center justify-between border-b border-hairline/40 bg-panel px-5 py-3.5">
+           <div className="text-[15px] font-semibold text-ink">{headerTitle}</div>
+           <button onClick={onClose} className="rounded-full p-2 text-ink-secondary hover:bg-raised hover:text-ink" aria-label={t("common.close")}><X size={18} /></button>
+         </div>
+@@ -993,7 +993,7 @@ export function EventEditor({
+         </div>
+ 
+ 
+-        <div className="sticky bottom-0 flex items-center justify-end gap-2 border-t border-hairline/40 bg-panel/95 px-5 py-3.5 backdrop-blur">
++        <div className="sticky bottom-0 flex items-center justify-end gap-2 border-t border-hairline/40 bg-panel px-5 py-3.5">
+           <button onClick={onClose} className="rounded-lg px-4 py-2 text-[13px] text-ink-secondary hover:bg-raised hover:text-ink">{t("common.cancel")}</button>
+           <button onClick={save} disabled={saving || attachmentPending || !valid} className="flex items-center gap-2 rounded-lg bg-accent px-5 py-2 text-[13px] font-semibold text-white hover:brightness-110 disabled:opacity-40">{(saving || attachmentPending) && <Loader2 size={14} className="animate-spin" />}{attachmentPending ? t("routines.attachment.attaching") : existingRoutine || existingCall || (kind === "routine" && !isRoomGoal) ? t("automations.editor.app.save") : t(kind === "call" ? "routines.event.scheduleCall" : "routines.goal.schedule")}</button>
+         </div>
+diff --git a/src/components/ScreenFrame.tsx b/src/components/ScreenFrame.tsx
+index a4e866e..8d58971 100644
+--- a/src/components/ScreenFrame.tsx
++++ b/src/components/ScreenFrame.tsx
+@@ -34,7 +34,7 @@ export function ScreenFrame({ threadId, message }: { threadId: string; message:
+         />
+         <span
+           aria-hidden
+-          className="absolute right-2 top-2 flex size-7 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition-opacity group-hover/image:opacity-100 group-focus-within/image:opacity-100"
++          className="absolute right-2 top-2 flex size-7 items-center justify-center rounded-full bg-black/75 text-white opacity-0 transition-opacity group-hover/image:opacity-100 group-focus-within/image:opacity-100"
+         >
+           <ZoomIn size={13} />
+         </span>
 diff --git a/src/components/TableFilePreview.tsx b/src/components/TableFilePreview.tsx
 index ea34cb6..72e6d43 100644
 --- a/src/components/TableFilePreview.tsx
@@ -1262,12 +1643,77 @@ index ea34cb6..72e6d43 100644
    </>;
  }
  
+diff --git a/src/components/TurnPresence.test.ts b/src/components/TurnPresence.test.ts
+index 39120f6..b6cf812 100644
+--- a/src/components/TurnPresence.test.ts
++++ b/src/components/TurnPresence.test.ts
+@@ -201,15 +201,14 @@ describe("thinking shimmer box", () => {
+     const copy = css.match(/\.thinking-sheen > span::before \{[^}]*\}/)?.[0] ?? "";
+     expect(copy).toMatch(/padding: 0\.35em 0\.12em/);
+     expect(copy).toContain("content: attr(data-text) / \"\"");
++    const wrapper = css.match(/\.thinking-sheen > span \{[^}]*\}/)?.[0] ?? "";
++    expect(wrapper).not.toContain("mask-image:");
+   });
+ 
+-  it("moves the sheen by transform alone, in steps, so a turn does not redraw the page every display frame", () => {
+-    for (const name of ["sheen-band", "sheen-letters"]) {
+-      const frames = css.match(new RegExp(`@keyframes ${name} \\{([\\s\\S]*?)\\n\\}`))?.[1] ?? "";
+-      const properties = [...frames.matchAll(/([a-z-]+):/g)].map((match) => match[1]);
+-      expect(new Set(properties)).toEqual(new Set(["transform", "animation-timing-function"]));
+-      expect(frames).toMatch(/steps\(\d+/);
+-    }
++  it("animates the thinking sheen with opacity alone so a turn avoids mask-image recomposition", () => {
++    const frames = css.match(/@keyframes thinking-breathe \{([\s\S]*?)\n\}/)?.[1] ?? "";
++    const properties = [...frames.matchAll(/([a-z-]+):/g)].map((match) => match[1]);
++    expect(new Set(properties)).toEqual(new Set(["opacity"]));
+   });
+ 
+   it("keeps the phrase's text to one copy for screen readers, selection and tests", () => {
+diff --git a/src/components/automations/NewAutomation.tsx b/src/components/automations/NewAutomation.tsx
+index 722b1bd..1949b9a 100644
+--- a/src/components/automations/NewAutomation.tsx
++++ b/src/components/automations/NewAutomation.tsx
+@@ -52,7 +52,7 @@ export function NewAutomation({ initialText = "", onClose, onSetUpYourself }: {
+   );
+ 
+   return (
+-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 p-5 pt-[14vh] backdrop-blur-sm" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
++    <div className="glass-backdrop fixed inset-0 z-50 flex items-start justify-center bg-black/50 p-5 pt-[14vh]" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+       <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={t("automations.newBox.title")} tabIndex={-1} className="w-full max-w-[560px] rounded-2xl border border-hairline/60 bg-panel p-5 shadow-2xl">
+         <div className="flex items-start justify-between gap-3">
+           <h2 className="text-[17px] font-semibold text-ink">{yourself ? t("automations.newBox.when") : t("automations.newBox.title")}</h2>
+diff --git a/src/components/bot-panel/ComputerTab.tsx b/src/components/bot-panel/ComputerTab.tsx
+index 0e7443d..1410d4f 100644
+--- a/src/components/bot-panel/ComputerTab.tsx
++++ b/src/components/bot-panel/ComputerTab.tsx
+@@ -164,7 +164,7 @@ export function ComputerTab({ bot, derived, onOpen }: { bot: Bot; derived: Deriv
+         )}
+         <span
+           aria-hidden="true"
+-          className="absolute bottom-2.5 right-2.5 flex h-7 items-center gap-1.5 rounded-full border border-ink/10 bg-panel/80 px-2.5 text-[12px] text-ink opacity-0 backdrop-blur-sm transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 touch:opacity-100"
++          className="absolute bottom-2.5 right-2.5 flex h-7 items-center gap-1.5 rounded-full border border-ink/10 bg-panel/95 px-2.5 text-[12px] text-ink opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 touch:opacity-100"
+         >
+           <Monitor size={13} aria-hidden="true" />
+           {t("place.action.watch")}
+diff --git a/src/components/routines/CalendarGrid.tsx b/src/components/routines/CalendarGrid.tsx
+index 8f82be9..f8bedfa 100644
+--- a/src/components/routines/CalendarGrid.tsx
++++ b/src/components/routines/CalendarGrid.tsx
+@@ -112,7 +112,7 @@ export function CalendarGrid({
+ 
+   return (
+     <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto border-l border-t border-hairline/40 bg-app">
+-      <div className="sticky top-0 z-30 grid bg-app/95 backdrop-blur" style={{ gridTemplateColumns, minWidth }}>
++      <div className="sticky top-0 z-30 grid bg-app" style={{ gridTemplateColumns, minWidth }}>
+         <div className="border-b border-r border-hairline/40 px-2 py-3 text-center text-[9px] uppercase tracking-wider text-ink-secondary">{formatGmtOffset(-new Date(anchor).getTimezoneOffset())}</div>
+         {starts.map((start) => {
+           const date = new Date(start);
 diff --git a/src/components/t1-compositor-perf.test.ts b/src/components/t1-compositor-perf.test.ts
 new file mode 100644
-index 0000000..277735b
+index 0000000..0f54f92
 --- /dev/null
 +++ b/src/components/t1-compositor-perf.test.ts
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,222 @@
 +// @vitest-environment happy-dom
 +import { readFileSync } from "node:fs";
 +import { act, createElement } from "react";
@@ -1358,9 +1804,31 @@ index 0000000..277735b
 +    const batKeyframes = css.match(/@keyframes halloween-bat \{[\s\S]*?\n\}/)?.[0] ?? "";
 +    expect(batKeyframes).not.toContain("background-position");
 +    expect(batKeyframes).toContain("transform: translate3d");
-+    expect(css).toContain(':root[data-window-active="false"] .maus-motion--working .maus-character');
-+    expect(css).toContain(':root[data-window-active="false"] .thinking-sheen > span');
++    expect(css).toContain(':root[data-window-active="false"] :is(*, *::before, *::after)');
 +    expect(css).toContain("animation-play-state: paused !important;");
++  });
++
++  it("removes full-viewport mask-image from glass-scroller fades and dual-layer mask from thinking-sheen", () => {
++    const topFade = css.match(/\.glass-scroller\[data-top-fade\] \{[^}]*\}/)?.[0] ?? "";
++    const feedFade = css.match(/\.glass-scroller\[data-feed-fade\] \{[^}]*\}/)?.[0] ?? "";
++    expect(topFade).not.toContain("mask-image");
++    expect(feedFade).not.toContain("mask-image");
++    const sheenSpan = css.match(/\.thinking-sheen > span \{[^}]*\}/)?.[0] ?? "";
++    expect(sheenSpan).not.toContain("mask-image");
++    expect(css).toContain("@keyframes thinking-breathe");
++  });
++
++  it("replaces 60fps animate-spin in background sidebar rows and burst cards with low-frequency status pulse", () => {
++    for (const file of [
++      "src/components/SidebarThreadRow.tsx",
++      "src/components/SidebarThreadLabels.tsx",
++      "src/components/SidebarBotActivity.tsx",
++      "src/components/BurstCard.tsx",
++    ]) {
++      const source = readFileSync(file, "utf8");
++      expect(source, file).not.toContain("animate-spin");
++      expect(source, file).toContain("animate-status-pulse");
++    }
 +  });
 +
 +  it("cancels pending frames immediately when the last mascot subscriber is removed", () => {
@@ -1421,31 +1889,237 @@ index 0000000..277735b
 +    act(() => root.unmount());
 +    unsub();
 +  });
++
++  it("isolates high-frequency local animations and scroller paint boundaries onto dedicated compositor layers", () => {
++    const scroller = css.match(/\.glass-scroller \{[^}]*\}/)?.[0] ?? "";
++    expect(scroller).toContain("contain: layout paint;");
++    expect(scroller).toContain("isolation: isolate;");
++
++    const paneContainers = css.match(/main\.bg-app,\n\[data-sidebar\] \{[^}]*\}/)?.[0] ?? "";
++    expect(paneContainers).toContain("isolation: isolate;");
++
++    const sheen = css.match(/\.thinking-sheen \{[^}]*\}/)?.[0] ?? "";
++    expect(sheen).toContain("contain: layout paint;");
++    expect(sheen).toContain("isolation: isolate;");
++
++    const sheenBefore = css.match(/\.thinking-sheen > span::before \{[^}]*\}/)?.[0] ?? "";
++    expect(sheenBefore).toContain("contain: layout paint;");
++    expect(sheenBefore).toContain("will-change: opacity;");
++    expect(sheenBefore).toContain("transform: translateZ(0);");
++    expect(sheenBefore).toContain("thinking-breathe");
++
++    const mausMotion = css.match(/\.maus-motion \{[^}]*\}/)?.[0] ?? "";
++    expect(mausMotion).toContain("contain: layout paint;");
++    expect(mausMotion).toContain("isolation: isolate;");
++
++    for (const selector of [".maus-motion--working .maus-character", ".maus-motion--working .maus-orbit", ".maus-motion--working .maus-orbit-dot"]) {
++      const rule = css.slice(css.indexOf(`${selector} {`), css.indexOf("}", css.indexOf(`${selector} {`)) + 1);
++      expect(rule, selector).toContain("will-change:");
++      expect(rule, selector).toContain("maus-working-");
++    }
++
++    const containedAnimations = css.match(/\.animate-spin,\n\.animate-pulse,\n\.dot-bob,\n\.animate-status-pulse,\n\.animate-caret \{[^}]*\}/)?.[0] ?? "";
++    expect(containedAnimations).toContain("contain: layout paint;");
++    expect(containedAnimations).toContain("isolation: isolate;");
++
++    const opacityPromoted = css.match(/\.animate-pulse,\n\.animate-status-pulse,\n\.animate-caret \{[^}]*\}/)?.[0] ?? "";
++    expect(opacityPromoted).toContain("will-change: opacity;");
++    expect(opacityPromoted).toContain("transform: translateZ(0);");
++
++    const computerGlow = css.match(/\.animate-computer-glow \{[^}]*\}/)?.[0] ?? "";
++    expect(computerGlow).toContain("isolation: isolate;");
++    expect(computerGlow).toContain("will-change: opacity;");
++    expect(computerGlow).toContain("transform: translateZ(0);");
++    expect(computerGlow).not.toContain("contain: paint");
++
++    const linkFlow = css.match(/(?:^|\n)\.animate-link-flow \{[^}]*\}/)?.[0] ?? "";
++    expect(linkFlow).toContain("will-change: stroke-dashoffset;");
++  });
 +});
+diff --git a/src/components/usage/UsageInsights.tsx b/src/components/usage/UsageInsights.tsx
+index c09260f..e4ae75f 100644
+--- a/src/components/usage/UsageInsights.tsx
++++ b/src/components/usage/UsageInsights.tsx
+@@ -164,7 +164,7 @@ function bucketValue(bucket: InsightBucket, metric: InsightMetric, models: reado
+ 
+ function Tooltip({ left, top, children }: { left: number; top: number; children: ReactNode }) {
+   return (
+-    <div role="presentation" className="pointer-events-none absolute z-20 min-w-[10rem] max-w-[16rem] -translate-y-full rounded-[10px] bg-menu/95 px-3 py-2 text-[12px] leading-5 text-ink shadow-[0_8px_24px_rgb(0_0_0/0.18),inset_0_0_0_0.5px_var(--settings-edge,var(--color-hairline))] backdrop-blur-md"
++    <div role="presentation" className="pointer-events-none absolute z-20 min-w-[10rem] max-w-[16rem] -translate-y-full rounded-[10px] bg-menu px-3 py-2 text-[12px] leading-5 text-ink shadow-[0_8px_24px_rgb(0_0_0/0.18),inset_0_0_0_0.5px_var(--settings-edge,var(--color-hairline))]"
+       style={{ left, top }}>
+       {children}
+     </div>
+diff --git a/src/components/whats-new/TeamsPopup.tsx b/src/components/whats-new/TeamsPopup.tsx
+index ea3f296..cf02e1f 100644
+--- a/src/components/whats-new/TeamsPopup.tsx
++++ b/src/components/whats-new/TeamsPopup.tsx
+@@ -113,7 +113,7 @@ export function TeamsPopup({ action, onStep, onStart, onDone }: {
+         </div>
+       </div>
+       <button type="button" onClick={() => end("close")} aria-label={t("cloudAdd.close")}
+-        className={cn(CLOSE, "absolute end-3 top-3 z-10 bg-app/80 backdrop-blur-sm")}><X size={16} /></button>
++        className={cn(CLOSE, "glass-backdrop absolute end-3 top-3 z-10 bg-app/80")}><X size={16} /></button>
+     </div>
+   </div>;
+ }
+diff --git a/src/components/whats-new/WhatsNewPopup.tsx b/src/components/whats-new/WhatsNewPopup.tsx
+index 3f0f2a4..b3b06cd 100644
+--- a/src/components/whats-new/WhatsNewPopup.tsx
++++ b/src/components/whats-new/WhatsNewPopup.tsx
+@@ -138,7 +138,7 @@ export function WhatsNewPopup({ view, report, onBuy, onDone }: {
+         </>}
+       </div>
+       <button type="button" onClick={() => end("close")} aria-label={t("cloudAdd.close")}
+-        className={cn(CLOSE, "absolute end-3 top-3 z-10 bg-app/80 backdrop-blur-sm")}><X size={16} /></button>
++        className={cn(CLOSE, "glass-backdrop absolute end-3 top-3 z-10 bg-app/80")}><X size={16} /></button>
+     </div>
+   </div>;
+ }
+diff --git a/src/lib/follow-bounds.dom.test.ts b/src/lib/follow-bounds.dom.test.ts
+index 2700ddd..7ea4a5a 100644
+--- a/src/lib/follow-bounds.dom.test.ts
++++ b/src/lib/follow-bounds.dom.test.ts
+@@ -21,17 +21,35 @@ afterEach(() => {
+ });
+ 
+ describe("following a box a native view sits over", () => {
+-  it("follows every frame of a sidebar sliding, which moves the box without resizing it", async () => {
++  it("syncs on ancestor class/style/transitionend and window resize without running a document-wide rAF loop", async () => {
+     const seen: number[] = [];
+     stop = followBounds(element, () => seen.push(element.getBoundingClientRect().left));
+-    document.body.dispatchEvent(new Event("transitionrun", { bubbles: true }));
+-    for (const left of [280, 240, 180, 120, 80]) {
+-      box = { ...box, left };
+-      await frames(1);
+-    }
+-    document.body.dispatchEvent(new Event("transitionend", { bubbles: true }));
+-    await frames(6);
+-    expect(seen).toEqual([280, 240, 180, 120, 80]);
++    const raf = vi.spyOn(window, "requestAnimationFrame");
++    await frames(4);
++    raf.mockClear();
++
++    // Unrelated document-level transitionrun must not trigger rAF polling.
++    const unrelated = document.createElement("div");
++    document.body.append(unrelated);
++    unrelated.dispatchEvent(new Event("transitionrun", { bubbles: true }));
++    await new Promise((resolve) => setTimeout(resolve, 60));
++    expect(raf).not.toHaveBeenCalled();
++    unrelated.remove();
++
++    // Ancestor class change, transitionend, and window resize sync on demand.
++    box = { ...box, left: 240 };
++    document.body.className = "sidebar-collapsed";
++    await frames(4);
++
++    box = { ...box, left: 80 };
++    document.body.dispatchEvent(new Event("transitionend"));
++    await frames(4);
++
++    box = { ...box, left: 120 };
++    window.dispatchEvent(new Event("resize"));
++    await frames(4);
++
++    expect(seen).toEqual([240, 80, 120]);
+   });
+ 
+   it("goes quiet once the box keeps still, and wakes on a page change", async () => {
+@@ -53,7 +71,9 @@ describe("following a box a native view sits over", () => {
+     const moved = vi.fn();
+     stop = followBounds(element, moved);
+     stop();
+-    document.body.dispatchEvent(new Event("transitionrun", { bubbles: true }));
++    document.body.className = "changed";
++    document.body.dispatchEvent(new Event("transitionend"));
++    window.dispatchEvent(new Event("resize"));
+     box = { ...box, left: 10 };
+     await frames(3);
+     expect(moved).not.toHaveBeenCalled();
 diff --git a/src/lib/follow-bounds.ts b/src/lib/follow-bounds.ts
-index 190224c..877e6cb 100644
+index 190224c..5e22a3b 100644
 --- a/src/lib/follow-bounds.ts
 +++ b/src/lib/follow-bounds.ts
-@@ -52,7 +52,16 @@ export function followBounds(element: HTMLElement, moved: () => void): () => voi
+@@ -1,22 +1,16 @@
+ /** Frames a box must keep still before following it stops. */
+ const SETTLE_FRAMES = 3;
+-/** A transition or animation that never reports its end stops being followed after this long. */
+-const MAX_FOLLOW_MS = 5_000;
+ 
+-const STARTS = ["transitionrun", "transitionstart", "animationstart"] as const;
+-const ENDS = ["transitionend", "transitioncancel", "animationend", "animationcancel"] as const;
++const TRANSITION_ENDS = ["transitionend", "transitioncancel"] as const;
+ 
+ /**
+- * Calls `moved` whenever `element`'s box changes: on resize, scroll, a page change, and on every frame while a
+- * transition or animation runs anywhere on the page, since a sliding sidebar moves a box without resizing it. A native
+- * view placed over the box follows it this way. Returns the function that stops following.
++ * Calls `moved` whenever `element`'s box changes: on element resize, window resize, and ancestor class/style/transitionend
++ * changes. A native view placed over the box follows it this way. Returns the function that stops following.
+  */
+ export function followBounds(element: HTMLElement, moved: () => void): () => void {
+   let frame = 0;
+   let last = "";
+   let still = 0;
+-  let running = 0;
+-  let runningUntil = 0;
+   const box = () => {
+     const rect = element.getBoundingClientRect();
+     return `${Math.round(rect.left)},${Math.round(rect.top)},${Math.round(rect.width)},${Math.round(rect.height)}`;
+@@ -31,39 +25,33 @@ export function followBounds(element: HTMLElement, moved: () => void): () => voi
+     } else {
+       still += 1;
+     }
+-    if (running > 0 && performance.now() > runningUntil) running = 0;
+-    if (running > 0 || still < SETTLE_FRAMES) frame = requestAnimationFrame(tick);
++    if (still < SETTLE_FRAMES) frame = requestAnimationFrame(tick);
+   };
+   const watch = () => {
+     still = 0;
+     if (!frame) frame = requestAnimationFrame(tick);
+   };
+-  const started = () => {
+-    running += 1;
+-    runningUntil = performance.now() + MAX_FOLLOW_MS;
+-    watch();
+-  };
+-  const ended = () => {
+-    running = Math.max(0, running - 1);
+-    watch();
+-  };
+   last = box();
+   const resizes = new ResizeObserver(watch);
    resizes.observe(element);
-   resizes.observe(document.documentElement);
+-  resizes.observe(document.documentElement);
    const changes = new MutationObserver(watch);
 -  changes.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "style", "hidden", "open"] });
+-  for (const name of STARTS) document.addEventListener(name, started, true);
+-  for (const name of ENDS) document.addEventListener(name, ended, true);
 +  const attrFilter = ["class", "style", "hidden", "open"];
++  const ancestors: HTMLElement[] = [];
 +  let observed: HTMLElement | null = element;
-+  while (observed && observed !== document.documentElement) {
++  while (observed) {
++    ancestors.push(observed);
 +    changes.observe(observed, { attributes: true, attributeFilter: attrFilter });
++    for (const name of TRANSITION_ENDS) observed.addEventListener(name, watch);
 +    observed = observed.parentElement;
 +  }
-+  if (element.parentElement) {
-+    changes.observe(element.parentElement, { childList: true });
-+  }
-+  changes.observe(document.body, { attributes: true, attributeFilter: ["class", "hidden", "open"] });
-   for (const name of STARTS) document.addEventListener(name, started, true);
-   for (const name of ENDS) document.addEventListener(name, ended, true);
    window.addEventListener("resize", watch);
+-  window.addEventListener("scroll", watch, true);
+   return () => {
+     if (frame) cancelAnimationFrame(frame);
+     resizes.disconnect();
+     changes.disconnect();
+-    for (const name of STARTS) document.removeEventListener(name, started, true);
+-    for (const name of ENDS) document.removeEventListener(name, ended, true);
++    for (const ancestor of ancestors) {
++      for (const name of TRANSITION_ENDS) ancestor.removeEventListener(name, watch);
++    }
+     window.removeEventListener("resize", watch);
+-    window.removeEventListener("scroll", watch, true);
+   };
+ }
 diff --git a/src/lib/glass-surface.test.ts b/src/lib/glass-surface.test.ts
-index e2a7ded..d07b919 100644
+index e2a7ded..a716e3e 100644
 --- a/src/lib/glass-surface.test.ts
 +++ b/src/lib/glass-surface.test.ts
 @@ -22,8 +22,10 @@ describe("glass surface", () => {
@@ -1461,6 +2135,20 @@ index e2a7ded..d07b919 100644
      expect(surface).toContain("var(--color-ink) 10%");
      expect(surface).toMatch(/inset 0 1px 0/);
      expect(rule(".glass-card")).toContain("var(--color-card) 60%");
+@@ -110,4 +112,13 @@ describe("glass surface", () => {
+     expect(mcp).toContain('data-mcp-row className="flex flex-wrap items-center gap-3"');
+     expect(mcp).toContain('data-mcp-row-actions className="ml-auto flex flex-wrap items-center justify-end gap-1"');
+   });
++
++  it("gates modal and lightbox backdrop blur behind data-glass-blur='on'", () => {
++    const base = rule(".glass-backdrop:not(dialog),\n.glass-backdrop::backdrop");
++    expect(base).toContain("backdrop-filter: none");
++    const optIn = rule(':where(:root[data-glass-blur="on"], [data-glass-blur="on"]) .glass-backdrop:not(dialog)');
++    expect(optIn).toContain("backdrop-filter: blur(6px)");
++    const dialogOptIn = rule(':where(:root[data-glass-blur="on"], [data-glass-blur="on"]) .glass-backdrop::backdrop');
++    expect(dialogOptIn).toContain("backdrop-filter: blur(4px)");
++  });
+ });
 diff --git a/src/lib/latex-markdown.ts b/src/lib/latex-markdown.ts
 new file mode 100644
 index 0000000..1249232
@@ -2880,8 +3568,65 @@ index 2c2a948..0f60452 100644
      clear() {
        entries.clear();
        held = 0;
+diff --git a/src/lib/markdown-stream-blocks.test.ts b/src/lib/markdown-stream-blocks.test.ts
+index 9a1c4e5..0c2a827 100644
+--- a/src/lib/markdown-stream-blocks.test.ts
++++ b/src/lib/markdown-stream-blocks.test.ts
+@@ -70,11 +70,19 @@ describe("splitting streamed Markdown into blocks", () => {
+     expect(blocks.at(-1)).toContain("code");
+   });
+ 
++  it("normalizes CRLF and CR line endings before splitting blocks", () => {
++    expect(splitMarkdownBlocks("Line\r\n\r\nother")).toEqual(["Line\n\n", "other"]);
++    expect(splitMarkdownBlocks("A\r\rB")).toEqual(["A\n\n", "B"]);
++    expect(splitMarkdownBlocks("Intro\r\n\r\n| a | b |\r\n|---|---|\r\n| $100 | 2 |")).toEqual([
++      "Intro\n\n",
++      "| a | b |\n|---|---|\n| $100 | 2 |",
++    ]);
++  });
++
+   it("falls back to the whole text when syntax ties blocks together", () => {
+     for (const text of [
+       "See [the docs][1].\n\n[1]: https://example.com",
+       "A claim.[^1]\n\n[^1]: The source.",
+-      "Line\r\n\r\nother",
+     ]) expect(splitMarkdownBlocks(text), text).toBeNull();
+   });
+ });
+@@ -112,10 +120,21 @@ describe("cutting a streamed list or table into pieces", () => {
+   it("leaves a list whole when a line is not plainly an item or inside one", () => {
+     for (const text of [
+       "- one\n* two", "1. one\n2) two", "- one\n- - -\n- two", "- one\n---\n- two", "- one\nlazy\n- two", "1. one\n  - under-indented\n2. two",
+-      "- one\n  ```\n  code\n- two", "-\n\n  not inside\n- two", "- one\n  <div>\n- two", "- one\n\t- tab\n- two", "- costs $5\n- two", "- \\(x\\)\n- two",
++      "- one\n  ```\n  code\n- two", "-\n\n  not inside\n- two", "- one\n  <div>\n- two", "- one\n\t- tab\n- two", "- $x$\n- two", "- $1$\n- two", "- \\(x\\)\n- two",
+     ]) expect(splitStreamPieces(text), text).toBeNull();
+   });
+ 
++  it("splits currency-only lists and tables without full-block fallback", () => {
++    expect(splitStreamPieces("- costs $5\n- costs $100")).toEqual(list(["- costs $5\n", "- costs $100"]));
++    expect(splitStreamPieces("| a | b |\n|---|---|\n| $1 | 2 |\n| $100 | 3 |")).toEqual({
++      kind: "table",
++      head: "| a | b |\n|---|---|\n",
++      rows: ["| $1 | 2 |\n", "| $100 | 3 |"],
++    });
++    expect(splitStreamPieces("- $5 and $6\n- two")).toBeNull();
++    expect(splitStreamPieces("| a | b |\n|---|---|\n| $100 | $200 |")).toBeNull();
++  });
++
+   it("cuts a table into its header and rows", () => {
+     expect(splitStreamPieces("| a | b |\n|---|:-:|\n| 1 | 2 |\n| 3 |")).toEqual({ kind: "table", head: "| a | b |\n|---|:-:|\n", rows: ["| 1 | 2 |\n", "| 3 |"] });
+     expect(splitStreamPieces("| a | b |\n|---|---|\n| 1 | 2 |\n\n")).toEqual({ kind: "table", head: "| a | b |\n|---|---|\n", rows: ["| 1 | 2 |\n\n"] });
+@@ -125,7 +144,7 @@ describe("cutting a streamed list or table into pieces", () => {
+   it("leaves a table whole until its header is certain and while a row may not be one", () => {
+     for (const text of [
+       "| a | b |", "| a | b |\n|---|", "| a | b |\n|---|---|---|", "| a |\n|---|\n| 1 |", "| `a` | b |\n|---|---|\n| 1 | 2 |", "a | b\n--|--\n1 | 2",
+-      "| a | b |\n|---|---|\n| 1 | 2 |\n3 | 4", "| a | b |\n|---|---|\n| 1 | 2 |\n> quote", "| a | b |\n|---|---|\n| $1 | 2 |",
++      "| a | b |\n|---|---|\n| 1 | 2 |\n3 | 4", "| a | b |\n|---|---|\n| 1 | 2 |\n> quote", "| a | b |\n|---|---|\n| $x$ | 2 |",
+     ]) expect(splitStreamPieces(text), text).toBeNull();
+   });
+ 
 diff --git a/src/lib/markdown-stream-blocks.ts b/src/lib/markdown-stream-blocks.ts
-index 594ed52..e024ca6 100644
+index 594ed52..2e990b2 100644
 --- a/src/lib/markdown-stream-blocks.ts
 +++ b/src/lib/markdown-stream-blocks.ts
 @@ -11,9 +11,19 @@ const MATH_DELIMITER = /\$\$|\\[[\]()]/;
@@ -2905,8 +3650,110 @@ index 594ed52..e024ca6 100644
  }
  
  /** A line whose only math delimiters are `\(…\)` pairs that open and close on it. */
+@@ -27,7 +37,8 @@ function inlineMathOnly(line: string): boolean {
+  * column one (`$$` or `\[` lines, or one line holding both ends); after any other display delimiter nothing is cut.
+  */
+ export function splitMarkdownBlocks(text: string): string[] | null {
+-  if (text.includes("\r") || DOCUMENT_WIDE_SYNTAX.test(text)) return null;
++  const normalized = text.includes("\r") ? text.replace(/\r\n?/g, "\n") : text;
++  if (DOCUMENT_WIDE_SYNTAX.test(normalized)) return null;
+   const blocks: string[] = [];
+   let blockStart = 0;
+   let lineStart = 0;
+@@ -39,7 +50,7 @@ export function splitMarkdownBlocks(text: string): string[] | null {
+   let listLike = false;
+   let maybeHtml = false;
+   let afterCode = false;
+-  for (const line of text.split("\n")) {
++  for (const line of normalized.split("\n")) {
+     const opener = FENCE_OPENER.exec(line)?.[1];
+     if (fence !== null) {
+       // A line left of an indented fence may end the list item holding it, which is not tracked.
+@@ -65,7 +76,7 @@ export function splitMarkdownBlocks(text: string): string[] | null {
+       // table row there opens.
+       const continues = marker ? listLike : /^[ \t]/.test(line) || (afterCode && /^>|[<|]/.test(line));
+       if (afterBlankLine && lineStart > blockStart && !continues) {
+-        blocks.push(text.slice(blockStart, lineStart));
++        blocks.push(normalized.slice(blockStart, lineStart));
+         blockStart = lineStart;
+         listLike = false;
+       }
+@@ -90,7 +101,7 @@ export function splitMarkdownBlocks(text: string): string[] | null {
+     }
+     lineStart += line.length + 1;
+   }
+-  blocks.push(text.slice(blockStart));
++  blocks.push(normalized.slice(blockStart));
+   return blocks;
+ }
+ 
+@@ -191,15 +202,62 @@ function listPieces(text: string, lines: string[]): StreamPieces | null {
+   return { kind: "list", lead: text.slice(0, starts[0]), items: starts.map((start, index) => text.slice(start, starts[index + 1])), loose: blankBetween };
+ }
+ 
++function countUnescapedDollars(text: string): number {
++  let count = 0;
++  for (let i = 0; i < text.length; i += 1) {
++    if (text[i] !== "$") continue;
++    let backslashes = 0;
++    for (let j = i - 1; j >= 0 && text[j] === "\\"; j -= 1) backslashes += 1;
++    if ((backslashes & 1) === 0) count += 1;
++  }
++  return count;
++}
++
++function hasUnescapedNonCurrencyDollar(text: string): boolean {
++  for (let i = 0; i < text.length; i += 1) {
++    if (text[i] !== "$") continue;
++    let backslashes = 0;
++    for (let j = i - 1; j >= 0 && text[j] === "\\"; j -= 1) backslashes += 1;
++    if ((backslashes & 1) === 1) continue;
++    const next = text[i + 1] ?? "";
++    if (!/\d/.test(next)) return true;
++  }
++  return false;
++}
++
++function mayHoldPieceMath(text: string): boolean {
++  if (
++    text.includes("\\(")
++    || text.includes("\\[")
++    || text.includes("\u0000")
++    || text.includes("$$")
++    || BARE_MATH_ENV.test(text)
++    || MATH_FENCE.test(text)
++  ) {
++    return true;
++  }
++  return text.includes("$") && hasUnescapedNonCurrencyDollar(text);
++}
++
+ /**
+  * Cuts a block that is one list into its top-level items, or one table into its header and rows, when each piece
+  * parsed alone gives what it gives inside the block. Null for anything else, and for text that normalization or table
+  * repair could rewrite.
+  */
+ export function splitStreamPieces(block: string): StreamPieces | null {
+-  if (mayHoldMath(block) || /[\t\r]/.test(block)) return null;
++  if (mayHoldPieceMath(block) || /[\t\r]/.test(block)) return null;
+   const lines = block.split("\n");
+-  return block.startsWith("|") ? tablePieces(lines) : listPieces(block, lines);
++  const pieces = block.startsWith("|") ? tablePieces(lines) : listPieces(block, lines);
++  if (!pieces || !block.includes("$")) return pieces;
++  // Without math normalization, two `$` inside one piece can pair as inline math.
++  if (pieces.kind === "table") {
++    if (countUnescapedDollars(pieces.head) >= 2 || pieces.rows.some((row) => countUnescapedDollars(row) >= 2)) {
++      return null;
++    }
++  } else if (countUnescapedDollars(pieces.lead) >= 2 || pieces.items.some((item) => countUnescapedDollars(item) >= 2)) {
++    return null;
++  }
++  return pieces;
+ }
+ 
+ /** A block that is one code fence still being written, from its first column: its info string and code so far. */
 diff --git a/src/styles.css b/src/styles.css
-index 81fdb75..83afca8 100644
+index 81fdb75..a907bc9 100644
 --- a/src/styles.css
 +++ b/src/styles.css
 @@ -1328,6 +1328,18 @@
@@ -2958,7 +3805,40 @@ index 81fdb75..83afca8 100644
  /* Where a glass pop-up sits: inside the window less a safe area. The top
     inset clears the macOS traffic lights and the Windows caption buttons
     (--glass-popup-top, set from lib/glass-popup.ts); 24px elsewhere. The pane
-@@ -2071,17 +2088,30 @@ body {
+@@ -1811,6 +1828,32 @@ body {
+ .glass-scrim {
+   background: color-mix(in srgb, black 28%, transparent);
+ }
++/* Modal and lightbox backdrops: solid translucent scrim by default; blur is opt-in. */
++.glass-backdrop:not(dialog),
++.glass-backdrop::backdrop {
++  -webkit-backdrop-filter: none;
++  backdrop-filter: none;
++}
++:where(:root[data-glass-blur="on"], [data-glass-blur="on"]) .glass-backdrop:not(dialog) {
++  -webkit-backdrop-filter: blur(6px);
++  backdrop-filter: blur(6px);
++}
++:where(:root[data-glass-blur="on"], [data-glass-blur="on"]) .glass-backdrop::backdrop {
++  -webkit-backdrop-filter: blur(4px);
++  backdrop-filter: blur(4px);
++}
++@media (prefers-reduced-transparency: reduce) {
++  .glass-backdrop:not(dialog),
++  .glass-backdrop::backdrop {
++    -webkit-backdrop-filter: none;
++    backdrop-filter: none;
++  }
++}
++:root[data-software-rendering] .glass-backdrop:not(dialog),
++:root[data-software-rendering] .glass-backdrop::backdrop {
++  -webkit-backdrop-filter: none;
++  backdrop-filter: none;
++}
+ @media (prefers-reduced-transparency: reduce) {
+   .glass-surface {
+     background: var(--color-menu);
+@@ -2071,17 +2114,30 @@ body {
    inset: 0;
    z-index: -1;
    pointer-events: none;
@@ -2992,50 +3872,156 @@ index 81fdb75..83afca8 100644
  /* A fading bar has no tint and no blur. What scrolls under it stays hidden at the window edge and is
     at most a tenth visible at the bar's inner edge, across the last --glass-fade of the bar, which is
     the whole of Simple mode's 60px header: its controls stay readable over any content. A taller bar
-@@ -2539,6 +2569,7 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
+@@ -2105,15 +2161,11 @@ body {
+ }
+ .glass-scroller[data-top-fade] {
+   --top-fade: 60px;
+-  -webkit-mask-image: linear-gradient(to bottom, transparent calc(var(--glass-top, 0px) - var(--top-fade)), #000 var(--glass-top, 0px));
+-  mask-image: linear-gradient(to bottom, transparent calc(var(--glass-top, 0px) - var(--top-fade)), #000 var(--glass-top, 0px));
+ }
+-/* A room's feed of threads: its header is plain words, so nothing that scrolls under it shows through. Rows fade in over
+-   the last --feed-fade above the bar's edge, where the top row rests; a mask, so any skin's ground shows. */
++/* A room's feed of threads: its header is plain words, so nothing that scrolls under it shows through.
++   Top edge fade is handled by a lightweight pointer-events-none overlay rather than a full-scroller mask. */
+ .glass-scroller[data-feed-fade] {
+   --feed-fade: 12px;
+-  -webkit-mask-image: linear-gradient(to bottom, transparent calc(var(--glass-top, 0px) - var(--feed-fade)), #000 var(--glass-top, 0px));
+-  mask-image: linear-gradient(to bottom, transparent calc(var(--glass-top, 0px) - var(--feed-fade)), #000 var(--glass-top, 0px));
+ }
+ [data-chathead-float] {
+   pointer-events: none;
+@@ -2172,10 +2224,15 @@ body {
+    keyboard focus scrolls them clear, and the scrollbar runs only between the
+    bars (a bar over it would swallow the drag). */
+ .glass-scroller {
++  contain: layout paint;
+   isolation: isolate;
+   scroll-padding-top: var(--glass-top, 0px);
+   scroll-padding-bottom: calc(var(--glass-bottom, 0px) + var(--glass-bottom-reach, 0px));
+ }
++main.bg-app,
++[data-sidebar] {
++  isolation: isolate;
++}
+ .glass-scroller::-webkit-scrollbar-track {
+   margin-top: var(--glass-top, 0px);
+   margin-bottom: var(--glass-bottom, 0px);
+@@ -2502,17 +2559,11 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
+ @keyframes progress-fill {
+   from { clip-path: inset(0 100% 0 0 round 999px); }
+ }
+-/* "Thinking…" label sheen while the model reasons. The band crosses the phrase while the brighter copy inside it
+-   crosses back, so the letters hold still and only the light moves. It moves by transform, in a dozen steps, and
+-   rests between sweeps: a smooth sweep (or a background-position one) draws the whole page every display frame for
+-   as long as a turn runs. */
+-@keyframes sheen-band {
+-  from { transform: translateX(-70%); animation-timing-function: steps(12, jump-none); }
+-  35%, to { transform: translateX(70%); }
+-}
+-@keyframes sheen-letters {
+-  from { transform: translateX(70%); animation-timing-function: steps(12, jump-none); }
+-  35%, to { transform: translateX(-70%); }
++/* "Thinking…" label sheen while the model reasons: single-layer low-frequency opacity pulse
++   over the secondary-ink base text to avoid dual-layer mask-image RenderPasses. */
++@keyframes thinking-breathe {
++  0%, 100% { opacity: 0.25; }
++  50% { opacity: 0.9; }
+ }
+ @keyframes reduced-loader-pulse {
+   0%, 100% { opacity: 0.45; }
+@@ -2539,15 +2590,14 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
    position: absolute;
    inset: 0;
    overflow: hidden;
-+  contain: paint;
++  contain: layout paint;
++  isolation: isolate;
    pointer-events: none;
    user-select: none;
  }
-@@ -2809,6 +2840,10 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
+ .thinking-sheen > span {
+   position: absolute;
+   inset: 0;
+-  -webkit-mask-image: linear-gradient(90deg, transparent 30%, #000 50%, transparent 70%);
+-  mask-image: linear-gradient(90deg, transparent 30%, #000 50%, transparent 70%);
+-  animation: sheen-band var(--sheen-period) linear var(--sheen-delay) infinite;
+ }
+ .thinking-sheen > span::before {
+   content: attr(data-text) / "";
+@@ -2557,7 +2607,10 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
+   overflow: hidden;
+   text-overflow: ellipsis;
+   color: var(--color-ink);
+-  animation: sheen-letters var(--sheen-period) linear var(--sheen-delay) infinite;
++  contain: layout paint;
++  will-change: opacity;
++  transform: translateZ(0);
++  animation: thinking-breathe 2.4s ease-in-out var(--sheen-delay, 0s) infinite;
+ }
+ /* Simple mode's typing row is quieter: the sheen runs from tertiary ink up to secondary. */
+ .turn-phrase-quiet .thinking-shimmer { color: var(--color-ink-tertiary); }
+@@ -2809,18 +2862,61 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
  .maus-motion--thinking .maus-ellipsis-dot--two { animation-delay: 70ms; }
  .maus-motion--thinking .maus-ellipsis-dot--three { animation-delay: 140ms; }
  
 +.maus-motion {
 +  contain: layout paint;
++  isolation: isolate;
 +}
 +
  .maus-motion--working .maus-character {
++  will-change: transform;
    animation: maus-working-body 1150ms ease-in-out infinite;
  }
-@@ -2821,6 +2856,23 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
+ 
+ .maus-motion--working .maus-orbit {
++  will-change: transform, opacity;
+   animation: maus-working-orbit 1150ms linear infinite;
+ }
+ 
+ .maus-motion--working .maus-orbit-dot {
++  will-change: transform, opacity;
    animation: maus-working-dot 1150ms ease-in-out infinite;
  }
  
 +.animate-spin,
 +.animate-pulse,
-+.dot-bob {
++.dot-bob,
++.animate-status-pulse,
++.animate-caret {
 +  contain: layout paint;
++  isolation: isolate;
 +}
 +
-+:root[data-window-active="false"] .maus-motion--working .maus-character,
-+:root[data-window-active="false"] .maus-motion--working .maus-orbit,
-+:root[data-window-active="false"] .maus-motion--working .maus-orbit-dot,
-+:root[data-window-active="false"] .thinking-sheen > span,
-+:root[data-window-active="false"] .thinking-sheen > span::before,
-+:root[data-window-active="false"] .animate-spin,
-+:root[data-window-active="false"] .animate-pulse,
-+:root[data-window-active="false"] .dot-bob {
++.animate-pulse,
++.animate-status-pulse,
++.animate-caret {
++  will-change: opacity;
++  transform: translateZ(0);
++}
++
++.animate-spin,
++.dot-bob {
++  will-change: transform, opacity;
++}
++
++.animate-computer-glow {
++  isolation: isolate;
++  will-change: opacity;
++  transform: translateZ(0);
++}
++
++.animate-link-flow {
++  will-change: stroke-dashoffset;
++}
++
++:root[data-window-active="false"] :is(*, *::before, *::after) {
 +  animation-play-state: paused !important;
 +}
 +
  .maus-motion--launch .maus-character {
    animation: maus-launch-body 1180ms cubic-bezier(0.2, 0.8, 0.18, 1) both;
  }
-@@ -3335,28 +3387,37 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
+@@ -3335,28 +3431,37 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
    main.bg-app::after {
      content: "";
      position: absolute;
@@ -3084,7 +4070,7 @@ index 81fdb75..83afca8 100644
  }
  
  @media (prefers-reduced-motion: reduce) {
-@@ -3388,6 +3449,7 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
+@@ -3388,6 +3493,7 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
      height: 120px;
      z-index: -1;
      pointer-events: none;
@@ -3092,7 +4078,7 @@ index 81fdb75..83afca8 100644
      background: no-repeat center / contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'%3E%3Cpath d='M60.0 42.0L60.0 18.0M69.0 44.4L81.0 23.6M75.6 51.0L96.4 39.0M78.0 60.0L102.0 60.0M75.6 69.0L96.4 81.0M69.0 75.6L81.0 96.4M60.0 78.0L60.0 102.0M51.0 75.6L39.0 96.4M44.4 69.0L23.6 81.0M42.0 60.0L18.0 60.0M44.4 51.0L23.6 39.0M51.0 44.4L39.0 23.6' stroke='%23ffc861' stroke-opacity='.3' stroke-width='2.4' stroke-linecap='round'/%3E%3Cg fill='%23fff3e0' fill-opacity='.28'%3E%3Ccircle cx='73.5' cy='9.8' r='2.2'/%3E%3Ccircle cx='96.8' cy='23.2' r='2.2'/%3E%3Ccircle cx='110.2' cy='46.5' r='2.2'/%3E%3Ccircle cx='110.2' cy='73.5' r='2.2'/%3E%3Ccircle cx='96.8' cy='96.8' r='2.2'/%3E%3Ccircle cx='73.5' cy='110.2' r='2.2'/%3E%3Ccircle cx='46.5' cy='110.2' r='2.2'/%3E%3Ccircle cx='23.2' cy='96.8' r='2.2'/%3E%3Ccircle cx='9.8' cy='73.5' r='2.2'/%3E%3Ccircle cx='9.8' cy='46.5' r='2.2'/%3E%3Ccircle cx='23.2' cy='23.2' r='2.2'/%3E%3Ccircle cx='46.5' cy='9.8' r='2.2'/%3E%3C/g%3E%3C/svg%3E");
      opacity: 0;
      animation: diwali-burst 9s ease-out infinite;
-@@ -3416,39 +3478,63 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
+@@ -3416,39 +3522,63 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
    }
  }
  
@@ -3169,7 +4155,7 @@ index 81fdb75..83afca8 100644
    }
    /* In Tailwind's own layer, at a utility's weight, so hover and expanded fills still win over the glass. */
    @layer utilities {
-@@ -3463,6 +3549,11 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
+@@ -3463,6 +3593,11 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
    }
  }
  
@@ -3181,7 +4167,7 @@ index 81fdb75..83afca8 100644
  /* Disabled buttons.
     Upstream fades them with `disabled:opacity-40`. On a dark ground that holds:
     the button stays darker than the page and the white label survives. On a
-@@ -3939,6 +4030,12 @@ button:disabled.bg-danger {
+@@ -3939,6 +4074,12 @@ button:disabled.bg-danger {
    [data-chathead-tabs]::before { left: 0; background: radial-gradient(circle at 100% 100%, transparent calc(var(--chat-card-radius) - 0.5px), var(--color-edge) calc(var(--chat-card-radius) - 0.5px), var(--color-edge) var(--chat-card-radius), var(--color-panel) calc(var(--chat-card-radius) + 0.5px)); }
    [data-chathead-tabs]::after { right: 0; background: radial-gradient(circle at 0 100%, transparent calc(var(--chat-card-radius) - 0.5px), var(--color-edge) calc(var(--chat-card-radius) - 0.5px), var(--color-edge) var(--chat-card-radius), var(--color-panel) calc(var(--chat-card-radius) + 0.5px)); }
    [data-chathead-tabs]:has([data-panel-beside])::after { display: none; }
@@ -3194,7 +4180,7 @@ index 81fdb75..83afca8 100644
    :root:has([data-chathead-tabs="simple"]) [data-sidebar] { border-image: linear-gradient(to bottom, transparent 60px, var(--color-edge) 60px) 1; }
    :root:has([data-chathead-tabs="advanced"]) [data-sidebar] { border-image: linear-gradient(to bottom, transparent 54px, var(--color-edge) 54px) 1; }
    :root[data-skin="midnight"]:has([data-chathead-tabs]) { --color-frame: #0a0a0a; }
-@@ -3947,6 +4044,9 @@ button:disabled.bg-danger {
+@@ -3947,6 +4088,9 @@ button:disabled.bg-danger {
    :root:has([data-chathead-tabs="simple"]) [data-sidebar-top-row="simple"] :is([data-rail-toggle], [data-sidebar-top-buttons] button.size-9) { width: 32px; height: 32px; }
    [data-chathead-tabs] [data-chathead-row] { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; height: 100%; }
    [data-chathead-tabs] [data-chathead-identity] { grid-column: 2; justify-self: stretch; align-self: stretch; -webkit-app-region: drag !important; }
@@ -3204,7 +4190,7 @@ index 81fdb75..83afca8 100644
    [data-chathead-tabs] [data-chathead-identity] > :not([data-thread-tabs], [data-chathead-status]) { display: none; }
    [data-chathead-tabs="advanced"] [data-chathead-identity] { margin-inline-start: 8px; }
    [data-chathead-tabs] [data-chathead-controls] { grid-column: 3; margin-inline-start: 8px; gap: 10px; }
-@@ -3971,6 +4071,8 @@ button:disabled.bg-danger {
+@@ -3971,6 +4115,8 @@ button:disabled.bg-danger {
  }
  .thread-tab[aria-selected="true"]::before,
  .thread-tab[aria-selected="true"] + .thread-tab::before,
@@ -3213,7 +4199,7 @@ index 81fdb75..83afca8 100644
  .thread-tab:hover::before,
  .thread-tab:hover + .thread-tab::before { opacity: 0; }
  .thread-tab[data-entering] { animation: thread-tab-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both; }
-@@ -3983,3 +4085,157 @@ button:disabled.bg-danger {
+@@ -3983,3 +4129,161 @@ button:disabled.bg-danger {
  :root[data-reduced-motion="true"] .thread-tab,
  :root[data-reduced-motion="true"] .thread-tab::before,
  :root[data-reduced-motion="true"] .thread-tab-indicator { animation: none !important; transition: none !important; }
@@ -3235,6 +4221,10 @@ index 81fdb75..83afca8 100644
 +}
 +[data-explorer-code-view] .chat-code-block {
 +  overflow: visible;
++}
++
++[data-explorer-md-zoom-view] {
++  zoom: var(--explorer-md-scale, 1);
 +}
 +
 +/* IDE Markdown preview math enhancements: crisp baseline-aligned inline formulas (no nested scrollers

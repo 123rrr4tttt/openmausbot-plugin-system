@@ -5,10 +5,10 @@
 > - **当前基准版本**：OpenMausBot `v0.1.181`（commit `4556df2`）
 > - **机器可读清单**：[openmausbot-patches/manifest.json](openmausbot-patches/manifest.json)
 > - **维护规范与脚本目录**：[openmausbot-patches/README.md](openmausbot-patches/README.md) · [RELEASE_PROMOTION_SOP.md](openmausbot-patches/docs/RELEASE_PROMOTION_SOP.md) · [apply-patches.sh](openmausbot-patches/scripts/apply-patches.sh) · [build-release-candidate.sh](openmausbot-patches/scripts/build-release-candidate.sh) · [promote-desktop.py](openmausbot-patches/scripts/promote-desktop.py) · [build-local-update.sh](openmausbot-patches/scripts/build-local-update.sh) · [apply-local-update.py](openmausbot-patches/scripts/apply-local-update.py) · [auto-update-watcher.py](openmausbot-patches/scripts/auto-update-watcher.py) · [rebuild-sandbox.sh](openmausbot-patches/scripts/rebuild-sandbox.sh) · [seed-sandbox-data.mjs](openmausbot-patches/scripts/seed-sandbox-data.mjs)
-> - **当前本机正式版（`/Applications/OpenMausBot.app`）已装补丁**：`PATCH-001`–`032`（`CDHash=fa07c35e7ff4a7b57b3df5225360e3e97508568e`，由 `auto-update-watcher.py` 于 2026-11-29 04:28 闲时自动原子实装）
-> - **最新免重签本地热更新包（不触动 `.app`、不重签）**：`openmausbot-patches/updates/v0.1.181-hotupdate-056/`（`patchLevel=56`，由 11 份正交专题补丁 `TOPIC-01`–`TOPIC-11` 从纯净基线 `4556df2` 零死重构建，涵盖原 `PATCH-001`–`056` 全部有效变更，含 35 文件瘦身服务端包与全量 `serverFilesSha256` 校验）
-> - **最新深度签名桌面候选 `.app`（含 `PATCH-031` 拍平多窗口 Electron 壳 + `PATCH-001`–`032` 全量能力）**：`openmausbot-patches/releases/v0.1.181-patchset-001-032/`（已由监控脚本自动装机）
-> - **长期隔离测试版沙盒（免重构热更新模式，可与正式版并行运行）**：[openmausbot-sandbox/README.md](openmausbot-sandbox/README.md) · 源码目录 `openmausbot-sandbox/sandbox-src/`（当前 `HEAD=1c0d133`，已加载 `PATCH-001`–`047` / `TOPIC-01`–`11`，Vite HMR `15199` + 直跑 TS 后端 `18799`）
+> - **当前本机正式版（`/Applications/OpenMausBot.app`）已装补丁**：`PATCH-001`–`072`（`CDHash=d9adee9917a4c59f226e59a5690b8fdeec7925fa`，含 `offline-maintenance-v1` 不停窗维护钩子，已由 `auto-update-watcher.py` 闲时原子实装）
+> - **最新本地热更新包** `openmausbot-patches/updates/v0.1.181-hotupdate-091/`，17 份专题共 698 个文件（`OVERLAPS=0`），基线 `4556df2`，重放树 `a824b351e10cc6dc55439f881a44d785690f42e6`（累积包含 `TOPIC-15` `/swarm`、`TOPIC-16` Script Skill Burgers 与 `skills/` 22 文件热更叠加验签、`TOPIC-17` Brave 独立浏览器），经 `@合契` 签发全量 PASS 后已正式晋升 `updates/`、同步远端 Release 并通过安全空闲排空本机激活。
+> - **最新深度签名桌面候选 `.app`（含 `PATCH-072` Electron 主进程停服维护钩子 + `PATCH-001`–`072` / `TOPIC-01`–`13` 全量能力）**：`openmausbot-patches/releases/v0.1.181-patchset-072/`（`CDHash=d9adee9917a4c59f226e59a5690b8fdeec7925fa`，待全线程空闲时由监控脚本一次性原子装机，此后轨道 1 与轨道 2 均永不关窗）
+> - **长期隔离测试版沙盒（免重构热更新模式，可与正式版并行运行）**：[openmausbot-sandbox/README.md](openmausbot-sandbox/README.md) · 源码目录 `openmausbot-sandbox/sandbox-src/`（当前 `HEAD=7381ffb`，已加载 `PATCH-001`–`077` / `TOPIC-01`–`13`，Vite HMR `15199` + 直跑 TS 后端 `18799`）
 > - **官方 `0.1.181` 备份位置（已迁移固化并严格验签，`TeamIdentifier=993D98NH4J`，`CDHash=d2021f8eb8c39b431474308477bd054a8348821e`）**：`openmausbot-patches/official/OpenMausBot-0.1.181-official.app`
 > - **历史线性补丁归档（`0001`–`0044`，完整保留只读溯源）**：`openmausbot-patches/archive/linear-0001-0044/`（与当前 11 份正交专题补丁 `TOPIC-01`–`11` 经 Git 树哈希 `9fe068e304df9255e7bd333fb623c207cd552204` 逐字节等价验证）
 
@@ -1143,16 +1143,501 @@
   5. **前端整页上移修复（拓维）**：`src/styles.css` 锁定 `html, body, #root` 为 `overflow: hidden; overflow: clip; overscroll-behavior: none;`，`src/App.tsx` 外层容器锁定 `overflow-hidden` 并绑定根视口 `scroll` 归零守卫，杜绝 `scrollIntoView()`/`focus()` 引发整页上移与底部空白。
 - **备份**：修改前 `061` 补丁集完整备份留存于 `patch-062-backup-061/`。
 
+---
 
-### PATCH-068（2026-12-13 · 隔离仓实现与单测验证通过 `isolated-verified` · 宿主技能治理与确定性报错收口）
-- **归属正交专题**：`TOPIC-05`（`packages/phone-protocol/src/agents-tool-names.ts`、`server/drivers/agents-catalog.ts`、`server/drivers/agents-call.ts`、`server/runtime-coordinator.ts`、`server/runtime/envelope.ts`、新增 `server/near-path-hint.ts`、`server/host-file-tools.ts`、`server/drivers/acp/client-file-request.ts`）、`TOPIC-07`（`server/imported-skills.ts`、`server/host/skills-library.ts`、`server/skills.ts`、`server/routes/bot-patch.ts`、`server/routes/bots-create.ts`、`server/team-setup-requests.ts`、`server/system-prompt.ts`、新增 `server/host-skill-governance-068.test.ts`）。
-- **核心改进（衔接甄技 2026-12-13 全栈技能巡检 Wave A/B 宿主工程侧五项结构闭环）**：
-  1. **部门默认白名单模板自动继承与调岗和解（P0）**：建制化 `skill-state/department-skill-templates.json`（兼容回退 `section-templates.json`），支持通用部 `""` 岗位规则与主身份（`name/title/description`）优先匹配防 `SOUL.md` 协作专名串扰，补齐运行态缺失 `imported-skills.json` 时的模板自动继承与 `PATCH /api/bots/:id` / `TeamSetupRequestService` 调岗和解 `reconcileBotDepartmentImportedSkills`；
-  2. **`.revisions/` 迁移与同步期确定性清除旧直目录影子（P0/P1）**：新增 `purgeLegacyDirectSkillShadow`（校验 `SKILL.md` 防误删非技能目录、禁符号链接穿透、原子重命名隔离清理），挂载于 `updatePreparedSkill`、`retireReviewedSkillStorage`、`removeSkill` 与 `syncSkillLinks`；
-  3. **项目仓 `skills/` 与 `imported-skills/` 同名去重及主仓优先解析（P0）**：修正 `projectInUse` 反向遮蔽漏洞，在提示词索引、文件挂载、技能列表、读取与 `/skill` 展开全链路确立项目仓 `skills/` 优先并去重同名全局导入拷贝（含只读咨询作用域防旧版旁路）；
-  4. **子代理技能承接防重读提示（P1）**：`DAG_TOOL_BATCHING_PROMPT` 增补 `SUBAGENT_SKILL_HANDOFF_PROMPT` 双向约束（父线程提炼技能约束入 Brief、子代理免重复重读同一 `SKILL.md`）；
-  5. **宿主残余确定性报错收口（P1/P2）**：`LAZY_MCP_TOOL_CALL_PROMPT` + `mcp_agents_*`/`agents.*` 前缀归一 + 近邻工具名提示收口 `unknown_tool`；双语 `isAcknowledgementBrief` 拦寒暄 + 显式 `doneWhen`/`thread: "new"` 下一波任务放行收口 `already_completed_assignment`；`TEAM_MEMORY_PROMPT` 前置 `<=120/<=600 chars` 预算提示（`285 B`）；新增 `near-path-hint.ts` 在 `allowedRoots` 内提供跨机 `/Users/<other>/` 重映射与 Top-3 近邻文件提示收口 `file does not exist`。
-- **隔离仓验证与产物（严守边界：0 修改现役技能/白名单/线上运行态）**：
-  - 隔离仓：`task-workspaces/536d3607-1320-48ee-8b94-92bd0b69a61b/ad0638c8-252e-4469-aca6-cec2f9504664/omb-host-opt-src`（commit `d8d3cd476f55421fcd2db3ec00e2bfb448ec25cd`，16 文件 `+1,017 / -84`）；
-  - 独立补丁：`0068-host-skill-governance-and-error-closures.patch`（SHA-256 `ff1d8b0c33eac7008ea8104fd0b3f670860fc8f2cc9e58930ef20f6585a4cb40`）；
-  - 门禁：`pnpm typecheck` 0 errors、`oxlint --deny-warnings` 16 文件 0 warnings、`pnpm i18n:check` 16 语言通过、`pnpm build:server` 652ms 通过、Vitest **16 套 611/611 全绿**；待双机同步 `064..067` 补丁源并经甄技沙箱四道门禁与合契独立终审后合入 `hotupdate-068`。
+### PATCH-063（2026-12-09 · `v0.1.181-hotupdate-063` · 双端正交补丁集全量合流：主窗口卡片 `overflow-clip` 四层防裁切 + 宿主技能默认全关白名单 / `section-templates.json` 动态模板 / 自动提炼强制 `staged.json` 与零专名纯净门禁）
+- **归属正交专题**：在远端 `v0.1.181-hotupdate-062`（`TOPIC-01`..`TOPIC-12` 共 404 文件，树哈希 `d5e3e444ead0bd05db80b499d949bcda6958aef7`）基础上，无损三方合入本机分支自 `PATCH-056` 以来的全部 3 项提交（原本地分支提交 `93f3702`、`91afedb`、`441e2e0`），增量落入 `TOPIC-03`（83 文件，`SHA-256 = 0e469ccdab1e1f01...`）、`TOPIC-07`（54 文件，`SHA-256 = 410f829f0632c05d...`）、`TOPIC-10`（10 文件，`SHA-256 = 8d11a0ba71b986f8...`）与 `TOPIC-11`（13 文件，`SHA-256 = 099b178d43865691...`），其余 8 份专题补丁（`TOPIC-01`、`02`、`04`、`05`、`06`、`08`、`09`、`12`）与远端 `062` 保持逐字节一致。12 份正交专题补丁总计 **420 个文件严格两两零交集**，纯净基线 `4556df2` 重放树哈希与合并提交 `6489ba5`（Tree SHA `971ca7b8f7b61f3018d759d700a92dffa2ccec2d`）逐字节一致。
+- **合入的三大核心能力与双端融合细节**：
+  1. **主窗口四栏防上移裁切四层闭环（`TOPIC-03`，与远端 `PATCH-062` 根视口守卫融合）**：
+     - 保留远端 `PATCH-062` 在 `src/styles.css`（`html, body, #root` `overflow: clip`）与 `src/App.tsx` 的 `resetRootScroll` 根视口归零守卫，同时将 `src/App.tsx` 中 `[data-look="app"]`、`[data-window-card]` 及内外两层弹性行由仍具编程滚动能力的 `overflow-hidden` 升级为 `overflow-clip`，从 CSS 引擎层彻底锁死 `[data-window-card].scrollTop = 0` 且完整保留 `12px` 三圆角裁剪。
+     - 为 `GlassScrollFrame.tsx`（`fade=true`）、`SidebarSectionHeader.tsx`、`Sidebar.tsx`（`BotThreadList`）、`inbox/InboxPanel.tsx` 与 `room-feed/RoomFeedView.tsx` 补齐内层 `relative` / `overflow-clip` 包含块，防止折叠分组或列表内 `.sr-only`（`position: absolute; top: auto`）穿透底栏撑高祖先 `scrollHeight`。
+     - 将 `HeaderThreadTabs.tsx`（仅更新横向 `scrollLeft`，无损融合 `PATCH-061` T4 共享标签投影）、`lib/focus-message.ts`（仅滚动外围 `.glass-scroller`）与 `SidebarThreadRow.tsx`（经 `scrollParent` 局部揭示）收敛为容器内局部滚动，并附 `App.window-card-clip.test.ts` 回归套件。
+  2. **新建/无状态 Bot 导入技能默认全关白名单与 `skill-state/section-templates.json` 动态数据驱动（`TOPIC-07`）**：
+     - `server/imported-skills.ts` 扩展可选 `allow?: string[]`：存量 `imported-skills.json`（无 `allow` 字段）100% 保持原语义；新建或无状态 Bot 默认退化为 `{ off: [], on: {}, listed: [], allow: [] }`（Fail-Closed 默认 0 项，同步封堵引擎原生目录直读旁路）。
+     - 运行时通过 `readFileNoFollow`（禁符号链接、上限 `256 KB`）+ Zod Schema + `Object.hasOwn` 按需读取 `DATA_DIR/skill-state/section-templates.json` 动态解析部门与岗位初始白名单，覆盖 `routes/bots-create.ts`、`new-bot-defaults.ts`、`team-setup-requests.ts` 与 `host/skills-library.ts`，宿主源码零团队/部门/岗位字面量硬编码。
+  3. **自动技能提炼前置静态门禁、强制 `staged.json` 待审与记忆 L0 门禁通用化（`TOPIC-07` + `TOPIC-10` + `TOPIC-11`）**：
+     - `shared/skill-md.ts`、`server/skills.ts`、`server/skill-review.ts` 新增 `validateAutoLearnedSkillFiles`（`SKILL.md <= 2,560B` UTF-8 字节上限 + `SKILL.md` 及 `references/*.md` 禁 `/Users/<username>/` 硬编码绝对路径）；`server/index.ts`（`TOPIC-11`，与 `PATCH-061` T6 实体增量广播无损合流）切断 `createSkillReview.apply` 后台静默直写分支，强制所有 `learn:automatic review` 产出一律写入 `staged.json` 待审队列。
+     - `server/memory-promotion.ts`（`TOPIC-10`）移除 `LOCAL_ROLE_OR_PROJECT_RE` / `GLOBAL_L0_SIGNAL_RE` 中具体专名硬编码，收敛为纯通用单角色/单仓库结构信号加 `deriveScopeFromDomain` 动态支撑域拦截。
+  4. **构建流水线跨机兼容合并**：`scripts/build-local-update.sh` 融合远端环境变量净化、`--testTimeout=60000`、失败包自动清理与本机 `~/.local/node-v24/bin` 自动挂载及新增单测注册。
+- **净室门禁与构建指纹**：`v0.1.181-hotupdate-063`（`builtAt = 2026-12-09T10:19:27.083Z`，`uiIndexSha256 = f638455357bcee0a549c315ff3d13c69633ff0da546969571453b32af3f4e13c`，`serverEntrySha256 = ba6c7b085257fb925ddeefd39ccf95016c51bf5cf9da1edf4c12f9aacca1b85e`，35 份服务端脚本 SHA-256 全量封存；`check-store-usage.mjs` 178/178 且 54 核心入口 0 泄漏，`oxlint` 392 文件 0 警，`typecheck` 0 错，`i18n:check` 16 语言，打包冒烟 9/9 通过）。
+
+
+---
+
+### PATCH-064（2026-12-09 · `v0.1.181-hotupdate-064` · Wave 3 宿主动态 `effectiveTargetRoots`、导入技能 `context_scope` / `advisory` 过滤与 `syncSkillLinks` 线程级支撑域裁剪）
+- **归属正交专题**：`TOPIC-07`（56 文件，`SHA-256 = 669cc280ce3b...`：新增 `server/skill-context-scope.ts`、纳入 `server/skill-task-links.ts`，更新 `server/imported-skills.ts`、`server/skills.ts`、`server/host/skills-library.ts`、`server/skill-contextualization.test.ts`）与 `TOPIC-11`（13 文件，`SHA-256 = dd31297e140f...`：更新 `server/index.ts`）。其余 10 份专题补丁与 `063` 逐字节一致；12 份正交专题补丁共 **422 个文件严格两两零交集**，纯净 `4556df2` 重放树哈希与隔离仓提交 `e1eba3365148cbbbed08272356742eeb9050b6b4`（Tree SHA `8d3bd4b6f05f5d4bf83cebeef34aed471158e0d8`）逐字节一致。
+- **核心架构演进（根治静态 `bot.cwd` 假阳性与 `task-links` 绕过过滤双重退化）**：
+  1. **四阶动态目标根目录 `resolveEffectiveTargetRoots` 与负边界对比度推断（`server/skill-context-scope.ts` + `server/host/skills-library.ts`）**：
+     - 优先从调用方显式覆盖、当轮附件（`<attached-file>` / `<attached-image>` / `attachmentPaths`）与当轮简报文本（含同线程多轮无路径跟进时的最近目标路径继承）及显式非默认 `task.cwd` / `group.cwd` 解析真实已存在外部项目根目录集合 `effectiveTargetRoots`（上限 32 KB / 32 候选防大文本阻塞，自动剔除 `DATA_DIR` 内部状态与 `task-workspaces`、系统与隐藏工具链目录 `~/.local` / `/opt` / `/usr`、多仓伞根 `isMultiRepoContainer` 及否定子句中的禁改路径）。
+     - 当解析出明确外部目标目录且与静态默认 `bot.cwd` 不相交时，以 `effectiveTargetRoots` 取代静态 `bot.cwd` 作为 `cwd_prefixes` 拉回匹配真源；未解析出外部目标路径时平滑回退至静态 `bot.cwd`。
+     - 新增纯通用负边界信号 `inferTurnContrastSignals`（仅对比技能显式声明的 `scope.contrasts`，支持工程/架构方案 `implementation-plan` / `engineering-spec` 与首轮独立轻量问答 `quick-qa` 排除，零专名硬编码且不误杀自定义 `task_modes`）。
+  2. **导入技能 `context_scope` 与 `activation: "advisory"` 全链路支持（`server/imported-skills.ts` + `server/host/skills-library.ts`）**：
+     - `skillsIndex`、`turnImports`、`turnSkillFiles` 统一通过 `filterAndAnnotateImports` 执行 `parseSkillContextScope` + `matchesSkillContextScope` 过滤（未声明 `context_scope` 的存量导入技能 100% 向后兼容）；`importedSkillsPrompt` 支持全 advisory 指引与混合 `(advisory)` 标注。
+  3. **线程级 `syncSkillLinks` / `syncTaskSkillLinks` 接入支撑域过滤与全入口接线（`server/skills.ts` + `server/skill-task-links.ts` + `server/index.ts`）**：
+     - `syncSkillLinks`、`syncTaskSkillLinks` 与 `ensureTaskWorkspaceWithSkills` 在传入 `turnContext` 时同步按 `matchesSkillContextScope` 过滤 `.claude/skills`、`.agents/skills`、`.grok/skills` 软链与 `skill-state/<botId>/task-links/<tid>.json`（失配时安全隔离撤销旧软链；无 `turnContext` 的维护调用 100% 向后兼容）。
+     - `server/index.ts` 在 `enginePrestart.folder`、直接/委派回合与房间回合统一构造并透传 `SkillTurnContext`（含 `turnText` 与 `consult`）。
+- **门禁与构建证据**：
+  - 合契独立门禁：**PASS**（assignment `b7ee0d88-bdd6-4003-9ed2-6fee528146a0`，16 次只读工具核验与测试实跑复验，确认五项契约与 259 个编译包文件零硬编码双扫描通过）；
+  - 净室门禁与构建指纹：`v0.1.181-hotupdate-064`（`uiIndexSha256 = f638455357bcee0a549c315ff3d13c69633ff0da546969571453b32af3f4e13c`，`serverEntrySha256 = 1f85a4478894275165ada01df7084555b774317cdacd404df9a3134003b6f1da`，35 份服务端脚本 SHA-256 封存；`oxlint --deny-warnings` 394 文件 0 警，`typecheck` 0 错，`i18n:check` 16 语言，`check-store-usage.mjs` 178/178 且 54 核心入口 0 泄漏，净室 Vitest **97 套 1,168/1,168** 全过，打包冒烟 9/9 通过，266 个源码与编译产物文件 `raw + \uXXXX` 双扫描 **0 命中**）；
+  - 生效方式与回退备份：已暂存归位至 `openmausbot-patches/updates/v0.1.181-hotupdate-064/` 交由 `com.openmausbot.local-auto-updater` 在全线程空闲时自动安全排空重载（未重签 `/Applications/OpenMausBot.app`，`CDHash = fa07c35e7ff4a7b57b3df5225360e3e97508568e` 不变，未触碰 `~/.openmausbot/skill-state/` 与 `~/.openmausbot/imported-skills/`）；`063` 备份与设计记录见 `/Users/mars/.openmausbot/task-workspaces/536d3607-1320-48ee-8b94-92bd0b69a61b/0e5521f5-031c-4e27-bfb5-c3d2f0609909/`。
+
+---
+
+### TOPIC-13 / PATCH-065：Antigravity 通用扁平号池、顺位调度与解耦冷却重置（2026-12-10）
+- **状态**：`archived-standalone`（纯净 `v0.1.181` 基线零依赖验证通过；对当前 `sandbox/live` 叠栈 `git apply --check` 零冲突通过；未实装线上桌面版）
+- **补丁文件**：`openmausbot-patches/patches/0013-antigravity-flat-account-pool.patch`（9 files, +2372/-5, 102,417 B, SHA-256: `99226b3bd75686ca724390cc3ef9dd1d4a00d0a1e6f96bb458ec74b3654730c0`）
+- **独立同事分发包**：`antigravity-account-pool-patch-v0.1.181.tar.gz`（含 `.patch`、`apply-patch.sh`、`README.md`、`SHA256SUMS.txt`）
+- **核心变更**：
+  1. `server/account-pool.ts`：统一平等存储所有登录态（`~/.openmausbot/account-pools.json`），消除默认主账号特权，支持任意增删改、禁用与精确顺位重排，并自动无损收编旧版 `antigravity` / `antigravity-*` 登录态。
+  2. `server/account-pool-cooldown.ts`：运行态冷却与静态号池彻底解耦，按模型配额家族隔离，支持实时额度探针提前重置解封、手动一键重置、登录/成功回合自动清零及全池冷却时的最早到期探测兜底。
+  3. `server/drivers/antigravity-pool.ts` & `server/drivers/antigravity.ts`：对外暴露单一逻辑 `antigravity` 引擎，对内按 `#1 → #2 → #3` 严格顺位调用并在限额/登出时自动无感顺延切换（带会话游标隔离与 `recoveryText` 上下文接续）。
+  4. `server/routes/account-pools.ts` & `server/index.ts`：新增 `/api/account-pools/...` 管理与单号 OAuth 路由。
+  5. `src/components/AntigravityAccountPool.tsx` & `src/components/EnginesSettings.tsx`：设置页统一扁平号池交互卡片。
+- **验证**：`vitest run server/account-pool.test.ts`（7/7 通过）、`pnpm typecheck`（0 错）、`pnpm i18n:check`（通过）、`oxlint --deny-warnings`（0 警告 0 错）、纯净 `v0.1.181` 与 `sandbox/live` 双基线 `git apply --check` 零冲突通过。
+
+---
+
+### PATCH-066（2026-12-12 · `v0.1.181-hotupdate-066` · 侧边栏对话右键直出新窗口 + 顶部标签页启动归零按点击加入）
+- **需求发起**：用户要求支持右键侧边栏对话直接显示创建新窗口（无需经顶部标签栏进入）、保留顶部标签页与分屏选项，并将顶部标签页改为每次启动默认从头开始、仅按点击逐步加入页面，避免启动时标签栏拉满。
+- **归属正交专题**：纯前端 UI 变更，合入 `TOPIC-03`（88 文件，`SHA-256 = 5a8bed54188d...`）与 `TOPIC-04`（111 文件，`SHA-256 = 429ccd839d10...`），12 份正交专题共 427 文件严格两两零交集；沙盒提交 `5e247b9`，纯净 `4556df2` 重放树哈希 `c3c27d2bd44dff664c775bf08ba4663656e3e24f` 逐字节一致。
+- **核心改动**：
+  1. **侧边栏全对话入口右键直出「在新窗口中打开」**（桌面壳启用且非远端客户端时显示，保留原有标签页与分屏全部能力）：
+     - `SidebarBotMenu.tsx`（机器人行/置顶圆头像/磁贴，覆盖精简与高级双模式）、`Sidebar.tsx`（`RoomContextMenu` 房间/私聊行，补充视口测量防裁切与焦点管理，`BotListItem` 补齐 `ContextMenu`/`Shift+F10` 键盘触发）、`PinnedCircleThreads.tsx`（补齐键盘触发）；
+     - `SidebarThreadRow.tsx` / `SidebarGroupThreadList.tsx` / `room-feed/RoomFeedRow.tsx` / `room-feed/ThreadPanelHeading.tsx`（新增 `ownerKind` 区分 `bot`/`group`，线程行右键直出「在新窗口中打开」）；
+     - `SidebarThreadLabels.tsx`（精简模式展开子线程右键直出「在新窗口中打开」「在右侧分页打开」、重命名与隐藏，含视口测量与方向键导航）；
+     - `SidebarBotActivity.tsx` 与 `hooks/use-popover-dismiss.ts`（活跃/关注线程右键直出「在新窗口中打开」，并豁免浮层菜单点击防止提前关闭 `SidebarActiveThreads` 弹窗）。
+  2. **顶部标签页启动归零、按点击加入与无损关闭**：
+     - `thread-tab-groups.ts` 与 `HeaderThreadTabs.tsx`：展开/隐藏/已打开页签全部收敛至窗口级 `sessionStorage`（不再读取/写入 `localStorage`），每次启动或新建窗口仅从当前落点页开始，后续每次点击机器人/线程/房间主页/房间线程按稳定插入序追加且自动展开新加入分组，不预填全部机器人与历史线程；关闭标签页（`×`、中键、`Delete` 或右键关闭）仅移出本会话标签条，不再误触发服务端归档；同步修复左右分屏关闭/隐藏协作边界与折叠邻接自动展开。
+     - `lib/window-peers.ts`、`App.tsx`、`state/store.tsx`、`RoomHeader.tsx`、`SplitTabWorkspace.tsx`：将 `takeWindowOpenTarget()` 移至 `hydrated` 后 `useEffect` 执行并补齐 `hasWindowOpenTarget()`、`clearSessionTabStrip()` 与房间 `group.switchingTo`，根除新建目标窗口的首帧幻影标签与启动竞态。
+- **验证与交付**：
+  - 独立审查子代理审计并修复全部 P0/P1/高价值 P2 项；
+  - 纯净基线 `build-local-update.sh v0.1.181-hotupdate-066` 全绿（`oxlint --deny-warnings` 399 文件 0 告警、`pnpm typecheck`、`pnpm i18n:check`、全量回归 Vitest + 新增 `sidebar-new-window-context-menu.dom.test.ts`、`pnpm build`、`pnpm build:server`、`smoke-packaged-server.mjs`）；
+  - 纯前端热更新对齐当前运行态 `hotupdate-065` 服务端校验和（`69ec722e...`，保留登录 Shell PATH 修复），通过 `apply-local-update.py` 原子激活（零服务端重启、未触动 `/Applications/OpenMausBot.app`，各窗口按 `⌘R` 即生效，回退锚点 `v0.1.181-hotupdate-065`）。
+
+---
+
+### PATCH-067（2026-12-12 · `v0.1.181-hotupdate-067` · 跨机 SMB 本地 APFS 临时快照镜像层与硬预算熔断 + `/api/bots` 瘦身 + `setup.sync` 去毛刺）
+- **需求背景**：Mac mini 通过统一虚拟路径 `/Users/Shared/mesh/projects/*` 跨机直连 MacBook（`/Volumes/Macintosh HD-1` `smbfs`）并迁入长历史会话后，`setup.checkpoint` 单次达 125–536s（7 路并发全卡 125–137s）、`/api/bots` 单次达 10.5 MB、`setup.sync` 涨至 1.5–67s。用户要求全部纳入 Track 1 热更新补丁体系，为跨机挂载提供本地临时快照层以避免每次跨数据线全盘扫描。
+- **归属正交专题**：增量原位合入 `TOPIC-04`（112 文件）、`TOPIC-07`（56 文件）、`TOPIC-08`（4 文件）、`TOPIC-09`（5 文件）、`TOPIC-11`（13 文件）与 `TOPIC-12`（7 文件），12 份正交专题总计 **430 个文件严格两两零交集**；沙盒提交 `1e677e9`，纯净 `4556df2` 重放树哈希 `4ace63a85e4c2616151388d6965cc927a568d3b6` 逐字节一致。
+- **三大核心架构改造**：
+  1. **跨机 SMB 工作区本机 APFS 共享临时镜像层（`TOPIC-08`：`server/checkpoints-local-mirror.ts` + `server/checkpoints.ts`）**：
+     - 自动识别 `/Volumes/*`、`/Network/*`、`/Users/Shared/mesh/hosts/book/*` 及 `smbfs/nfs/afpfs/fuse` 挂载（支持符号链接穿透判定，本机路径保持原 `GIT_WORK_TREE` 直通零开销），`cwdHash` 继续锚定规范化 `worktree` 以 100% 兼容既有 `checkpoints/<botId>/<cwdHash>` 与 `_pools/<cwdHash>/objects`。
+     - 在 `~/.openmausbot/checkpoints/_mirrors/<cwdHash>/tree` 维护过滤排除项（`EXCLUDES` / `SKIPPED_WALK_DIRS` / `>5MB` 二进制）后的本机 APFS 临时工作树镜像，所有 `git add / ls-files / write-tree / diff` 均在本机 APFS 执行并免除 SMB 上的 `findLargeBinaries` 与 `caseRenamed` 重复遍历；支持从已有 `_pools` 反向秒级检出冷启动基线与 `48h` 闲置自动回收。
+     - 内置 `20s` 新鲜度免走线短路（`SMB_MIRROR_FRESH_TTL_MS`）、按 `cwdHash` 单飞合并（Singleflight）、读写锁并发隔离与独立 `remoteMirrorSyncSlots(2)` 限流槽；派发前设非拉黑式硬耗时预算熔断（默认 `3,000ms`），超时立即返回已知 `HEAD` / `null` 放行回合（绝不误入 `disabledFolders` 黑名单）并留驻后台跑完暖机；提供 `rewindWorkingTree` 显式回退定向写穿能力。
+     - **实测 `/Users/Shared/mesh/projects/mindustry`**：首次冷调用严格在 `3.25s` 硬预算熔断放行（后台 `16.25s` 完成全量镜像落盘），热态单次快照 **`0.21ms`**，**7 路新 Bot 并发建影子仓 + 共享池仅 `338.26ms`**，**7 路并发热态快照总墙钟仅 `0.87ms`**（由 125–317s 降至亚毫秒级）。
+  2. **`/api/bots` 响应瘦身（`TOPIC-04`：`server/routes/threads.ts` + `server/host/entity-patch-frames.ts`）**：
+     - `summarizeBot` 默认剥离 `messages`（置 `[]` 并保留 `hasMore` / `activeLeafId`）与 `HEAVY_BOT_FIELDS`；`GET /api/bots?summary=1` 对非打开 Bot 与房间零 SQLite `messagePage` 读取；前端列表态 `?messages=200&tail=4&open=...` 对非打开 Bot 与房间统一收紧 `heldTail` 扫描上限（`<=12`）并剥离后台房间冗余 `heldMessages`，无参裸调默认封顶 `8` 条防全量历史倾泻。
+     - **实测 48 Bot + 277 MB `messages.db`**：`?summary=1` 由 **`10.22 MB` 降至 `0.11 MB`（`110.4 KB`，`-98.9%`，耗时 `2.05ms`）**；前端首屏 `?messages=200&tail=4&open=...` 降至 **`0.95 MB`（`968.1 KB`，`8.27ms`）**。
+  3. **`setup.sync` / `prompt` / `workspace` 去毛刺（`TOPIC-07` / `09` / `11` / `12`）**：
+     - `server/context-domain.ts` 为 `isMultiRepoContainer` 与 `normalizeProjectRoot` 增加 TTL 缓存（远端挂载 5min 免 SMB `readdirSync`，本地 30s + 目录 `mtime` 即时失效；实测 490 路径遍历由 `2,979ms` 降至 `2.93ms`）；
+     - `server/skill-context-scope.ts` 与 `server/skill-task-links.ts` 增加外部路径 `statKind` TTL 缓存与每线程技能软链签名 `30s` 幂等短路；
+     - `server/recall.ts` 与 `server/index.ts` 新增 `buildRecallAsync` / `autoRecallPromptAsync`，走只读 SQLite Worker 并施加 `70ms` 软超时预算（超时优雅回退本地笔记，不阻塞回合派发）；
+     - `server/limit-resets.ts` 与 `server/index.ts` 为派发前 `limitClock.alignNow({ swrBudgetMs: 50 })` 引入非阻塞 SWR 刷新，消除 `2,000ms` 同步等待毛刺。
+- **备份与发版**：修改前 `066` 补丁集完整备份于 `patch-067-backup-066/`；经 `build-local-update.sh v0.1.181-hotupdate-067` 净室全量门禁构建交付至 `openmausbot-patches/updates/v0.1.181-hotupdate-067/`，由 Track 1 自动热更新守护与 `mesh-patch-sync.py` 自动同步双机排空生效。
+
+---
+
+### PATCH-068（2026-12-12 · Antigravity 号池）
+
+- 从 `067` 增量接入，沙箱提交 `f4040b5`。TOPIC-05 管理桌面身份校验，07 管理引擎接入，11 管理宿主调度，13 管理独立模块和界面。
+- 独立版 PATCH-065 历史记录保留。交付前的独立补丁为 `openmausbot-patches/records/0013-antigravity-standalone/6621fee082894b91992a4d44f95ee511ada83450853423dc530356e121155a0b/0013-antigravity-flat-account-pool.patch`，SHA-256 为 `6621fee082894b91992a4d44f95ee511ada83450853423dc530356e121155a0b`，单独分发包未改。
+- 原账号保留登录入口。新槽位独立授权，登录由发起者管理。跨账号不复用对话游标，已受理回合不自动重放。核对桌面身份、审批归属、冷却、在途保护、清理重试及全包一致性。
+- 258 项专项通过，分批回归 3642 文件。首次通过 46547 项、失败 549 项，另有 4 个套件级错误，跳过 366 项、待办 3 项。按用例、错误摘要及位置对照，7 处差异在 068 单独复测通过，其余在 067 复现，未发现可复现的新增失败。隔离构建检查 1206 项通过。由三名子代理交叉审查，合契因额度未参与。真实账号和多主题界面未实测。
+- `v0.1.181-hotupdate-068` 为免重签包，发布时尚未激活。回退使用包内 `回退上一更新.command`。归档备份 `openmausbot-sandbox/pre-068-6hh86o54`。
+
+---
+
+### PATCH-069（2026-12-13 · Antigravity 同回合自动换号）
+
+- 基于 `068`，沙箱提交 `1b299a6`。涉及 TOPIC-07、12、13。仅当明确限额拒绝、尚无模型或工具活动且已停止原请求时才按顺序换号，跨账号重建上下文。停止、审批、输出和工具活动均阻止自动重发。
+- 合契独立复验 17 项通过，构建测试 1208 项通过。扩展回归 713 项通过、2 项跳过、1 项 Native CLI 测试在 068 同样失败。使用模拟对话，未用真实账号发消息。
+- 等待空闲更新，未强退。回退使用包内 `回退上一更新.command`。备份 `openmausbot-sandbox/pre-069-8d5o84ap`。
+
+---
+
+### PATCH-070（2026-12-13 · Antigravity JSON 额度拒绝识别）
+
+- 基于 `069`，沙箱提交 `52574dd`。涉及 TOPIC-12、13。识别带 Google ErrorInfo 和 QUOTA_EXHAUSTED 的 429 JSON。仅当明确限额拒绝、尚无模型或工具活动且已停止原请求时才按顺序换号，跨账号重建上下文。停止、审批、输出和工具活动均阻止自动重发。
+- 合契独立复验 17 项通过，三组相关测试 264 项通过，构建测试 1208 项通过。两次原生额度错误离线分类符合预期，尚未验证真实在线换号。
+- 等待空闲更新，未强退。回退使用包内 `回退上一更新.command`。备份 `openmausbot-sandbox/pre-070-ml4hqqpk`。
+
+---
+
+### PATCH-071（2026-12-13 · Antigravity 对话额度警告与模型选项通知）
+
+- 基于 `070`，沙箱提交 `62051b5`。涉及 TOPIC-07、13。仅暂存模型选项和完整额度警告，须另有本轮独立额度证据才换号。仅当明确限额拒绝、尚无模型或工具活动且已停止原请求时才按顺序换号，跨账号重建上下文。停止、审批、输出和工具活动均阻止自动重发。
+- 合契独立复验 19 项通过，三组相关测试 266 项通过，构建测试 1208 项通过。首轮打包检查超时，重建通过。两次真实警告均离线匹配，模拟三号接力通过，尚未验证上线后的真实换号。
+- 等待空闲更新，未强退。回退使用包内 `回退上一更新.command`。备份 `openmausbot-sandbox/pre-071-no69kg5a`。
+
+---
+
+### PATCH-072（2026-12-13 · Electron 主进程「停服维护钩子」与轨道 2 窗体不关闭状态热重载 · `v0.1.181-patchset-072` & `v0.1.181-hotupdate-072`）
+
+- **需求背景与架构目标**：基于 `071`（`62051b5`）叠栈，沙盒提交 `77541b9`，纯净基线 `4556df2` 重放 13 份正交专题补丁（453 文件两两零交集）Git 树哈希 `a24cb7c94189b48afa5a402988dc5c6acf8c667c`。涉及 `TOPIC-04`（113 文件）、`TOPIC-06`（6 文件）、`TOPIC-11`（17 文件）及 `openmausbot-patches/scripts/auto-update-watcher.py` 与 `/Users/Shared/mesh/bin/*`。解决轨道 2（跨机 SQLite `messages.db` / `bots.json` / `groups.json` 会话与状态合入）原先必须整包退出再 `open -a` 重开 `OpenMausBot.app` 的问题。
+- **核心改动**：
+  1. **Electron 主进程停服维护窗口（`electron/offline-maintenance.mjs`、`electron/server-supervisor.mjs`、`electron/main.mjs`、`electron/preload.cjs`）**：在 `<OMB_DATA_DIR>/local-updates/desktop-supervisor.json` 公布 `"offline-maintenance-v1"` 能力信标；`serverSupervisor` 在后端 `utilityProcess` 原子排空退出后、`restart()` 拉起前开辟 `50ms` 快速停服维护窗口（桌面 `BrowserWindow` 全程保持打开、不计入崩溃重试配额，且异常完全隔离绝不阻断 `restart()` 原位拉起后端）；健康检查就绪后向本地页面窗口发送 `server:reloaded` IPC，`preload.cjs` 严格在 `isLocalPage` 门禁内派发 `omb:server-reloaded`。
+  2. **8 道安全白名单与 APFS CoW 原子回滚**：强制 `spawn(shell=false)`、解释器白名单且硬性阻断 `-c`/`-m` 等内联代码参数、`realpathSync` 受控目录边界（`state-updates/`、`openmausbot-patches/scripts/`、`/Users/Shared/mesh/bin`）、UID 与禁 `0o002` 全局可写校验、单次消费请求防死循环、`payloadSha256` 校验、子进程租约（`.openmausbot-server-child/openmausbot-server.lease`）无存活持有者二次校验，以及执行前 APFS `COPYFILE_FICLONE` 快照与失败/超时/JSON 或 SQLite 16 字节头损坏时的原子回滚（含清理脏 `-wal`/`-shm`）。
+  3. **服务端排空信号与前端无闪烁原位水合（`server/local-update-drain.ts`、`src/lib/live-events.ts`、`src/components/LocalUpdateBanner.tsx`）**：`reload-request.json` 新增 `action: "maintenance"` 分支触发原子回合排空；`openLiveEvents` 监听 `omb:server-reloaded` 即时零退避重连 `/api/events` 并触发 `hydrate()`（即使窗口失焦或后台隐藏亦立即水合，纯状态维护不触发整页 `window.location.reload()`）。
+  4. **守护脚本轨道 2 默认切换（`auto-update-watcher.py` & `/Users/Shared/mesh/bin/*`）**：轨道 2 默认策略切为 `drain-maintenance-reload`，检测到 `"offline-maintenance-v1"` 信标时自动将旧版 `"graceful-quit-apply-relaunch"` 清单平滑升级为不停窗原位维护重载；跨机合入脚本（`apply-book-threads-sync.py` 等）精确按子进程租约与 `OMB_OFFLINE_MAINTENANCE=1` 放行维护窗口执行并继续拦截日常带电误跑。
+- **验证与门禁收验**：
+  - 合契独立契约与安全收验：**PASS**（assignment `4e81424d-2d2b-4842-a9c5-5b9e3cbd6585`，5 大门禁全绿，`review072.sh` 92/92 测试全过，零本机用户名硬编码）；
+  - 净室构建测试：`oxlint --deny-warnings`（425 文件 0 警告）、`pnpm typecheck`、`pnpm i18n:check`、Vitest **104 套 1,209/1,209 通过**、Electron `node:test` **42/42 通过**、Python `test_auto_update_watcher.py` **23/23 通过**、`codesign --verify --deep --strict` 通过；
+  - 真实 Electron 隐藏窗口端到端模拟（`verify-e2e-track2-inplace.mjs`）：正向状态合入与故障注入回滚双轮实测通过（`electronMainPid` 不变、`windowClosedCount=0`、`spaSessionPreservedWithoutPageReload=true`、后端子进程 `84358 -> 85051 -> 85510` 原位重拉起、前端自动 SSE 重连 + React `hydrate()` 原位渲染新会话与 DOM 消息 `domRenderedActiveThreadMsg=true`、故障脚本 `rolledBack=true` 且后端正常恢复）。
+- **交付产物、一次性升级与回退锚点**：
+  - 深度签名桌面候选包：`openmausbot-patches/releases/v0.1.181-patchset-072/OpenMausBot-candidate.app`（`CDHash=d9adee9917a4c59f226e59a5690b8fdeec7925fa`）；
+  - 轨道 1 热更包：`openmausbot-patches/updates/v0.1.181-hotupdate-072/`（`uiIndexSha256=019f674005654cdfd793c128e1e74db1c1595256d4d9837fdf4062658b35d088`，`serverEntrySha256=85991221b62def9f6abf13aea06ef07c6e888927993482ab2db767ea06b96ea1`）；
+  - 因本次修改含 Electron 主进程（`app.asar`），仅由 `com.openmausbot.local-auto-updater` 在全线程 `3×3s` 空闲时执行唯一一次必要的 `.app` 升级重启，此后所有轨道 1 热更新与轨道 2 状态合入均不再关闭或重开 App；回退使用候选包 `回退上一版本.command` / 热更包 `回退上一更新.command`，源码与脚本修改前快照归档于 `openmausbot-sandbox/pre-072-backup/`。
+---
+
+### PATCH-073（2026-12-13 · 移除专员开启线程与默认并发运行上限 + 放开单部门多首席（Chief）共存 · `v0.1.181-hotupdate-073`）
+
+- **需求背景与架构目标**：基于 `072`（`77541b9`）叠栈，沙盒提交 `c21f4d6`（27 文件，`+577 / -253`），纯净基线 `4556df2` 重放 13 份正交专题补丁（474 文件严格两两零交集）Git 树哈希 `8c9ed31ba5817aa1a2635b81bbf201a3cef918db` 与沙盒逐字节一致。增量合入 `TOPIC-03`（93 文件，`SHA-256 = 5c94b69e38cb...`）、`TOPIC-05`（78 文件，`SHA-256 = a561f3a02fbb...`）、`TOPIC-07`（60 文件，`SHA-256 = 1e3fe4e3fd43...`）与 `TOPIC-11`（19 文件，`SHA-256 = 8321d337a473...`）。满足大规模并行扇出与部门级多首席协同需求。
+- **核心改动**：
+  1. **移除专员单轮开启线程上限与放宽并行派发扇出**：
+     - `server/index.ts`：移除 `MAX_THREADS_OPENED_PER_TURN = 5` 单回合开线程（含 `start_thread` 与 `coordinate_bots(..., thread: "new")`）的 `429` 拦截，保留 `selfThreadRefusal`（禁自我委派开线程）与 `outsideWorkStaysHere`（外部例行/触发器禁开新线程）安全门禁。
+     - `server/host/room-new-thread.ts`：移除 `manage_room(action="new_thread")` 单回合 4 个房间新线程上限。
+     - `server/drivers/agents-catalog.ts` 及 4 份 catalog golden 快照：`coordinate_bots.bot_ids` 单次并行扇出上限由 `12` 提升至 `32`，同步更新工具描述与契约快照。
+  2. **每专员并发运行线程默认无上限（`0` / `∞`）**：
+     - `server/bot-thread-limits.ts`、`server/config.ts`、`server/app-settings/registry.ts`、`scripts/control-omb.ts`、`src/components/ThreadConcurrencySettings.tsx`：新增 `UNLIMITED_BOT_THREADS = 0` 作为默认值（运行时映射为 `Number.POSITIVE_INFINITY`），手动可选限流上限由 `8` 扩展至 `64`（前端提供 `∞` 无上限按钮与 `1`、`2`、`3`、`4`、`8`、`16`、`32`、`64` 快捷档位），同时完整保留 Cloud Starter `host.oneThreadPerBot` 返回 `1` 的套餐边界。
+  3. **允许同一部门同时存在多位首席（Chief of Staff）**：
+     - `shared/bot-owner.ts`：`chiefConflict` 与 `withOneChief` 收窄为仅对带 `botOwner(bot)` 的 Team Cloud 个人归属（`owner:<email>`）执行单人单专属首席约束；无个人归属的部门级首席（含默认 `General` 与各命名部门）允许任意数量并存且互不顶替。
+     - `server/store.ts`、`server/team-setup-requests.ts`、`src/lib/sidebar-layout.ts`、`src/components/bot-settings/PermissionsSection.tsx`：任命首席（`setChiefOfStaff`）、迁移专员部门（`setBotsSection` / `updateTeamMembers`）、删除部门回落 `General`（`deleteSection`）、磁盘 `bots.json` 启动归一化、`propose_team_setup` 多首席编排提案、侧边栏同部门多首席王冠标识与角色排序、以及专员权限开关文案全链路打通多首席共存。
+- **验证与门禁收验**：
+  - 合契独立契约与安全收验：**PASS**（assignment `8b84efd8-f75d-4202-a629-986954811ddd`，正交补丁 `OVERLAPS=0`、`SHA_MISMATCHES=0`、35 项服务端文件与 UI 产物逐字节 SHA-256 一致、权限边界与多首席契约全过）；补验 `NODE_OPTIONS=--experimental-strip-types npx vitest run server/drivers/agents-catalog-wire.test.ts` **58/58 通过**；
+  - 净室构建全套门禁：`oxlint --deny-warnings` 0 告警、`pnpm typecheck`、`pnpm i18n:check`、Vitest **105 套 1,214/1,214 全部通过**（含新增专项单元与真实 HTTP 端到端套件 `server/multi-chief-and-unlimited-threads.test.ts`：单回合连续开启 12 条新线程 + 8 条房间线程零 429、同部门多首席任命/迁移/删除部门/磁盘持久化重载与 `propose_team_setup` 多首席实跑）、`smoke-packaged-server.mjs` 无依赖冒烟全绿。
+- **交付产物与回退锚点**：
+  - 免重签热更包：`openmausbot-patches/updates/v0.1.181-hotupdate-073/`（`uiIndexSha256=d989ec4f8d139513e8b36706e2e30997c030e7bda7e9a660990dda2a82909f7d`，`serverEntrySha256=c1ffbb11868ad5a2a8ce892bad2644ce454a6dbabc1dea15b091b73a4c3fc3fa`）；
+  - 已登记 `manifest.json`（`latestHotUpdate = v0.1.181-hotupdate-073`）与 `patch-intents.json`，交由 `com.openmausbot.local-auto-updater`（`auto-update-watcher.py`）在全线程 `3×3s` 空闲时自动执行不停窗原子排空热重载；回退使用包内 `回退上一更新.command`（回退锚点 `v0.1.181-hotupdate-072`）。
+
+---
+
+### PATCH-074（2026-12-14 · Antigravity 回合中途额度耗尽交接续跑、恢复会话步序识别、冷却子族隔离与全池耗尽跨引擎归一化兜底 · `v0.1.181-hotupdate-074`）
+
+- **需求背景与根因定位**：基于 `073`（`c21f4d6`）无冲突叠栈，沙盒提交 `81ce29f`，纯净基线 `4556df2` 重放 13 份正交专题补丁（477 个文件严格两两零交集）Git 树哈希 `4b4b14587be0abd1c134105d52d764a91afffca0`。涉及 `TOPIC-07`（60 文件）、`TOPIC-11`（19 文件）、`TOPIC-12`（7 文件）与 `TOPIC-13`（21 文件）。解决 2026-12-13 23:13–23:14 实机运行中仍暴露额度报错的四处漏口：
+  1. **回合中途额度耗尽自动交接续跑（`server/index.ts`、`server/turn-outcome.ts`、`server/drivers/acp/core.ts`）**：原先换号仅覆盖“零输出、零工具”的回合起点；多步工具调用中途（如第 44 步）触发 429 时直接停机并刷出额度警告。现新增 `maybeAntigravityMidTurnQuotaHandoff`，在确认 `acpUsageLimit` 且无审批挂起、无外部不可逆动作（`outwardActions` 为空）、无挂起恢复卡片且非零进展的安全前提下，拦截中途末尾 `⚠ Individual quota reached...` 横幅，写入 `writeTurnHandoff` 已完成步骤交接单并交由 `coordinator` 自动切换下一可用池账号或备份引擎继续未完成回合。
+  2. **`session/resume` 系统提示步序识别（`server/drivers/antigravity-turn-outcome.ts`）**：识别恢复会话时插入的 `SYSTEM_MESSAGE_STEP_TYPE = 101`，使 `(USER_INPUT 14, SYSTEM_MESSAGE 101, ERROR 17)` 零工作序列正确判定为 `onlyInputAndError = true` 允许起点无缝换号，同时对含任何真实模型输出或工具步骤的轨迹保持严禁整轮重放。
+  3. **冷启动备号判定与 Gemini 子族冷却隔离（`server/account-pool-cooldown.ts`、`server/drivers/antigravity-pool.ts`）**：`normalizeQuotaFamily` 保持 `gemini-argon` / `gemini-carbon` / `gemini` 冷却锁独立；`hasReadyAlternative` 改为按启用、`available(accountId)`、`!knownSignedOut.has(accountId)` 与未冷却判定，消除服务重启后内存 `signedIn` 未预热导致误判“无可用备号”。
+  4. **全池耗尽时迁移 Codex 模型 ID 归一化兜底（`server/host/limit-takeover.ts`）**：当号池全部 Google 账号同时处于冷却窗口时，`resolveOfferedModel` 自动将跨机迁入的 `codex_model_router_v2::gpt-6.2-astra`（`provider::model`）归一化为本机订阅版 Codex 可用的裸模型 ID `gpt-6.2-astra` 接管兜底。
+- **验证与门禁收验**：
+  - 合契独立契约与安全收验：**PASS**（assignment `68f00868-264b-4a44-a730-5b00b3b87d9c`，`review074/heqi.log` 退出码 `0`，4 文件 24 项定向单测 + `server/antigravity-midturn-quota.e2e.test.ts` 双阶段端到端换号续跑与跨引擎兜底实测全绿，8 文件 407 项全量配额回归全绿）；
+  - 净室构建全套门禁：`oxlint --deny-warnings`、`pnpm typecheck`、`pnpm i18n:check`、Vitest **1,217 项门禁测试**及 `smoke-packaged-server.mjs` 9 项打包冒烟全部通过。
+- **交付产物与回退锚点**：
+  - 纯轨道 1 免重签服务端热更包：`openmausbot-patches/updates/v0.1.181-hotupdate-074/`（`uiIndexSha256=d989ec4f8d139513e8b36706e2e30997c030e7bda7e9a660990dda2a82909f7d`，`serverEntrySha256=f253fa20f796d6a4c05e59b0a24ca3d2208fc240d2897b879f7b52d5379e36b9`，不触碰 `/Applications/OpenMausBot.app` 签名与 macOS TCC 权限）；
+  - 已登记 `manifest.json`（`latestHotUpdate = v0.1.181-hotupdate-074`）与 `patch-intents.json`，交由 `com.openmausbot.local-auto-updater`（`auto-update-watcher.py`）在全线程空闲时自动执行不停窗原子排空热重载；回退使用包内 `回退上一更新.command`（备份 `openmausbot-sandbox/pre-074-backup`）。
+
+---
+
+### PATCH-075（2026-12-14 · 反重力号池非空精准识别、个人版共享 Gemini 配额桶对齐、主号默认钥匙串只读配额读取与残留全局锁自愈 · `v0.1.181-hotupdate-075`）
+
+- **需求背景与根因定位**：基于 `074`（`81ce29f`）无冲突叠栈，沙盒提交 `c457aba`（`c457aba624992f2f703bd34945a84f684cf36d5e`），纯净基线 `4556df2` 重放 13 份正交专题补丁（479 个文件严格两两零交集）Git 树哈希 `fa64e141cbaae3d710e84e6fe162b3b953520883`。涉及 `TOPIC-07`（60 文件）、`TOPIC-11`（19 文件）、`TOPIC-12`（7 文件）与 `TOPIC-13`（23 文件）。解决实机号池 3 号、4 号账号仍有 ~59%–68% 余额时仍出现“额度耗尽”提示或误切模型的四处错位：
+  1. **号池非空时全入口屏蔽残留全局锁与误报（`server/host/limit-takeover.ts`、`server/limit-resets.ts`、`server/quota-switch.ts`、`server/index.ts`）**：将 `poolHasReadyAlternative` / `poolReady` 接入 `LimitTakeover`（`holdOn`、`skipped`、`heldEngineSummaries`、`poolReady`）、`LimitResetClock`（`blockedUntil`、`report`）、`LimitFailovers` 与 `QuotaSwitch.turnFailed`；只要号池存在未冷却可用账号，1:1 对话、Room 对话、晨报/限额报告、失败回切与 `QuotaSwitch` 均不误判引擎耗尽，也不篡改会话模型。
+  2. **个人版共享 Gemini 配额桶对齐与消除 `carbon -> neon` 无效内跳（`server/account-pool-cooldown.ts`、`server/drivers/antigravity-pool.ts`、`server/host/limit-takeover.ts`）**：修复 `reconcileUsage` 将未耗尽 5h 窗口混入 `Math.min` 提前缩短 72h 周限冷却的缺陷，改为仅对已耗尽窗口（`>=99.5%`）取 `Math.max` 重置时间预冷/清理共享 `gemini` / `gemini-carbon` / `gemini-argon` 族；未观测到独立 Carbon/Argon 配额桶时不产生 `gemini-4-carbon -> gemini-4-neon` 同引擎无效降级，并在 `modelQuotaFromUsageRow` 回退共享 `fiveHour`/`weekly` 窗口以解锁残留模型锁。
+  3. **主号 macOS 默认钥匙串只读配额读取与号池 `plan-usage` 聚合校准（`server/drivers/antigravity-keychain.ts`、`server/drivers/antigravity.ts`、`server/drivers/antigravity-pool.ts`、`server/plan-usage.ts`）**：新增受 `process.platform === "darwin" && !sealedFixture()` 保护的 `readAntigravityDefaultKeychainRecord`（仅服务 `profileKey === "antigravity"` 主号，令牌仅驻留内存请求头、零日志泄露）；`readPoolPlanWindows` 聚合顺位首个未耗尽账号额度（存在未探测未冷却备号时不误报 100%，全满时取最早重置时间），服务启动后由 `limitClock` 自动清理残留 `limit-takeover-holds.json`。
+- **验证与门禁收验**：
+  - 合契独立契约与安全收验：**PASS**（assignment `0746f80d-7047-431d-9ff5-13123a118ae8`，`review075/heqi.log` 退出码 `0`，定向单测 + 预埋 `limit-takeover-holds.json` 双阶段端到端测试 `server/antigravity-midturn-quota.e2e.test.ts` 全绿，14 文件 311 项全量配额与号池回归全绿）；
+  - 净室构建全套门禁：`oxlint --deny-warnings`、`pnpm typecheck`、`pnpm i18n:check`、Vitest **106 组 1,220 项门禁测试**及 `smoke-packaged-server.mjs` 9 项打包冒烟全部通过。
+- **交付产物与回退锚点**：
+  - 纯轨道 1 免重签服务端热更包：`openmausbot-patches/updates/v0.1.181-hotupdate-075/`（`uiIndexSha256=d989ec4f8d139513e8b36706e2e30997c030e7bda7e9a660990dda2a82909f7d`，`serverEntrySha256=e5df366c2350c8680cba53938d24a368d2e7540cf06d796219b29d3639589b31`，不触碰 `/Applications/OpenMausBot.app` 签名与 macOS TCC 权限）；
+  - 已登记 `manifest.json`（`latestHotUpdate = v0.1.181-hotupdate-075`）与 `patch-intents.json`，交由 `com.openmausbot.local-auto-updater`（`auto-update-watcher.py`）在全线程空闲时自动执行不停窗原子排空热重载；回退使用包内 `回退上一更新.command`（备份 `openmausbot-sandbox/pre-075-backup`）。
+
+---
+
+### PATCH-076（2026-12-14 · 技能目录哈希、`.revisions` 版本校验与 Antigravity 暂存对 macOS AppleDouble (`._*`) 及 `.DS_Store` 元数据免疫补丁 · `v0.1.181-hotupdate-076`）
+
+- **需求背景与根因定位**：基于 `075`（`c457aba`）无冲突叠栈，沙盒提交 `78e4e5e`（`78e4e5e44ccdff713a0671a9c66790b0f01c3b6b`），纯净基线 `4556df2` 重放 13 份正交专题补丁（484 个文件严格两两零交集）Git 树哈希 `6fb3ad010815e0a857764d1a4e480867b143f319`。增量合入 `TOPIC-07`（65 文件，`SHA-256 = 4186327242ee...`）。根治跨机同步与 macOS 文件系统在 `~/.openmausbot/imported-skills/`、私有技能 `workspaces/*/skills/.revisions/<storageRevision>/`（含 `references/`）及引擎暂存目录写入 `._*`（AppleDouble 资源分叉）或 `.DS_Store` 后，宿主目录枚举与 `filesSha256` / `referencesSha256` 校验失配并在运行态静默丢弃已启用技能的故障：
+  1. **单一真源 macOS 元数据普通文件判定（`server/skill-storage.ts`）**：新增 `isMacOsMetadataFileName`（仅匹配 `._*` 与大小写无关 `.DS_Store`）与 `isIgnoredMacOsMetadataFile`（强制通过 `lstatSync` 不跟随符号链接验证 `isFile()` 普通文件形态，并对后台并发清理中的 `ENOENT` 幂等容错；符号链接、目录、FIFO 等伪装同名条目一律返回 `false` 保持 Fail-Closed）；接入 `readReferenceFiles` 与 `learnedSkillDirectoryMatches`，保护私有技能 `.revisions/<storageRevision>` 及满额 8 份 `references/*.md` 边界校验恒等不变。
+  2. **导入技能全树摘要恒等（`server/imported-skills.ts`）**：`folderDigest` 递归遍历时豁免普通文件形态（及并发清理 `ENOENT`）的 `._*` 与 `.DS_Store`，对同名符号链接或目录直接返回 `null` 拒止，使存在任意 `._*` / `.DS_Store` 时的目录摘要与洁净态 `filesSha256` 逐字节恒等，同时对 `.env` 等非元数据隐藏文件、新增未知文件与任意已审文件 1 字节篡改继续严格拦截。
+  3. **Antigravity 暂存复用、技能共享、技能库迁移与内置技能目录同步收口（`server/drivers/antigravity-skills.ts`、`server/skill-share.ts`、`server/skills-library-migration.ts`、`server/skill-library.ts`）**：`stageAntigravitySkills` 与 `stagedSkillMatches` 同步豁免源目录与 `omb-skills/<hash>/` 内的普通文件 `._*` / `.DS_Store` 并阻断同名符号链接/目录伪装；修复单文件私有技能旁存在 `._SKILL.md` / `.DS_Store` 时被 `shareLearnedSkill` 与 `migrateBotSkillsToLibrary` 误判为“存在附属文件”而拒止的问题；`loadBundledSkills` / `loadUserSkills` 跳过根目录元数据侧车文件。
+- **验证与门禁收验**：
+  - 合契独立契约与安全收验：**PASS**（正反例见证套件 `server/skill-macos-metadata.test.ts` 与全套技能回归独立复验通过，确认 `._*` / `.DS_Store` 恒等性及篡改/符号链接/目录伪装 Fail-Closed 拦截）；
+  - 净室构建全套门禁：`oxlint --deny-warnings`、`pnpm typecheck`、`pnpm i18n:check`、Vitest **107 组 1,224 项门禁测试**（含 12 组 252 项全量技能测试套件）及 `smoke-packaged-server.mjs` 打包冒烟全部通过。
+- **交付产物与回退锚点**：
+  - 纯轨道 1 免重签服务端热更包：`openmausbot-patches/updates/v0.1.181-hotupdate-076/`（`uiIndexSha256=d989ec4f8d139513e8b36706e2e30997c030e7bda7e9a660990dda2a82909f7d`，`serverEntrySha256=a7c74ecc2a211f4554452e50458b774f0d50f43b561e7ce6efbc2d2bc5944b8a`，不触碰 `/Applications/OpenMausBot.app` 签名与 macOS TCC 权限）；
+  - 已登记 `manifest.json`（`latestHotUpdate = v0.1.181-hotupdate-076`）与 `patch-intents.json`，交由 `com.openmausbot.local-auto-updater`（`auto-update-watcher.py`）在全线程空闲时自动执行不停窗原子排空热重载（不在当前运行会话中途强杀宿主进程）；回退使用包内 `回退上一更新.command`（备份 `openmausbot-sandbox/pre-076-backup`）。
+
+---
+
+### PATCH-077（2026-12-14 · `MODEL_PLACEHOLDER_*` 未知子模型键平滑回落、流式 `unexpected EOF` 尾回合容错与 `attach_file` 已授权工作区白名单安全放行 · `v0.1.181-hotupdate-077`）
+
+- **需求背景与根因定位**：基于 `076`（`78e4e5e`）无冲突叠栈，沙盒提交 `7381ffb`（`7381ffba2110a749da14a91cd3758bc4e35012a6`），纯净基线 `4556df2` 重放 13 份正交专题补丁（487 个文件严格两两零交集）Git 树哈希 `f43f7b0cb3ecf43ddc540154ca3821252e19aed0`。增量合入 `TOPIC-05`、`TOPIC-07`、`TOPIC-11`、`TOPIC-12`、`TOPIC-13`。定点根治 GEO 零污染重跑评估报告（`06` 卷 §3.4）暴露的两类宿主运行态摩擦：
+  1. **P0（摩擦 `F1`：`MODEL_PLACEHOLDER_*` 平滑回落与单步流式 `unexpected EOF` 尾回合容错）**：
+     - `server/drivers/retry.ts`：在 `TRANSIENT_PATTERNS` 补齐 `unexpected EOF`、`stream reading error` 与 `streamGenerateContent.*EOF` 瞬时连接断流识别（严守 `provider_safety`/`auth`/`quota`/`interrupted` 终态优先）；新增 `isPlaceholderModelId`、`extractPlaceholderModelKey`、`isPlaceholderModelError` 与 `isRecoverableMidTurnStreamOrPlaceholderError`。
+     - `server/drivers/antigravity.ts`：`normalizeAntigravityTurn` 对 `MODEL_PLACEHOLDER_*` 与误传字面量 `inherit` 哨兵平滑回落至父会话继承模型（`inherit`）并输出结构化 JSON 告警，同时保留普通未提供模型的显式拒绝契约。
+     - `server/drivers/antigravity-turn-outcome.ts`：`antigravityTurnFailure` 识别会话日志中的 `MODEL_PLACEHOLDER_*`（置 `acpSessionBroken=true` + 结构化 JSON 告警）与 `stream reading error: unexpected EOF`（归类 `server` 而非 `refused`）。
+     - `server/turn-outcome.ts` + `server/index.ts`：捕获非 `synthetic` 的 `⚠ agent executor error:` 并在 `maybeMidTurnRecoverableHandoff` 中对已产生实质进展的尾回合提供上限 `2` 次的有界幂等续跑保护（严格校验 `!stopped`/`!approvalAsk`/`!nothingRan`/`outwardActions.length === 0`/`resumableCards.length === 0`，回合成功后清零计数，并记录结构化 JSON 告警），避免偶发占位键/流式断流将已完成主产物的长任务直接误判 `failed`。
+     - 新增正反例见证测试：`server/drivers/model-placeholder-eof.test.ts`。
+  2. **P2（摩擦 `F3`：`attach_file` 已授权 `task-workspaces/` 白名单安全放行，`@枢接` 主责实现 + 拓维合拢接线）**：
+     - `server/message-file.ts` + `server/bot-attachment.ts` + `server/index.ts`（`saveTurnFile`）：新增 `authorizedSavedFileRoots`、`isSensitiveAttachmentFile` 与 `openFileSavedSince(..., { allowUnderRefused })`，仅对当前专员自身 `task-workspaces/<botId>`、`workspaces/<botId>`、关联 `inbox/` 及当前活跃派工发起方精确任务目录 `task-workspaces/<requesterBotId>/<requesterThreadId>` 豁免白名单根前缀中的隐藏目录（如 `.openmausbot`）与顶层 `DATA_DIR` 拦截。
+     - 四重 Fail-Closed 安全红线：相对白名单根下任何 `.` 隐藏段零放行；私钥/凭证/数据库/系统配置零放行；字面 `..` 穿越、软链逃逸与 post-open `realpath` TOCTOU 严防；他方未授权目录与 `DATA_DIR` 内部目录零放行。
+- **验证与门禁收验**：
+  - **合契独立契约与安全收验**：**PASS**（Node `v24.23.0` 下 7 组 169 项独立复验测试 + `antigravity.test.ts` 81 项全绿；F1/F3 安全边界审计通过；13 份正交补丁 `OVERLAPS=0`；`secret-scan.py --max-mb 25` 353 文件 `violations=0`；`update-manifest.json` 35 个服务端文件及 `ui/index.html` SHA-256 100% 匹配）；
+  - **净室构建全套门禁**：`oxlint --deny-warnings`（457 文件 0 警）、`pnpm typecheck`（0 错）、`pnpm i18n:check`、全量 Vitest 门禁及 `smoke-packaged-server.mjs` **9/9** 打包冒烟全过。
+- **交付产物与回退锚点**：
+  - 纯轨道 1 免重签服务端热更包：`openmausbot-patches/updates/v0.1.181-hotupdate-077/`（`uiIndexSha256=d989ec4f8d139513e8b36706e2e30997c030e7bda7e9a660990dda2a82909f7d`，`serverEntrySha256=a9b63178c9f0e4b3bd9a5b03d6c4ce08952b6e73a8d1747925c396efa751a433`，不触碰 `/Applications/OpenMausBot.app` 签名与 macOS TCC 权限）；
+  - 已登记 `manifest.json`（`latestHotUpdate = v0.1.181-hotupdate-077`）与 `patch-intents.json`，交由 `com.openmausbot.local-auto-updater`（`auto-update-watcher.py`）在全线程空闲时自动执行不停窗原子排空热重载（全程未中断当前并发运行的活跃主进程）；回退使用包内 `回退上一更新.command`（备份 `openmausbot-sandbox/pre-077-backup`）。
+
+---
+
+### PATCH-078（2026-12-16 · 前端回合中途消息与同僚调用实时渲染修复、服务端空 `activeThreadIds` 兜底及 Renderer/GPU 高 CPU 治理 · `v0.1.181-hotupdate-078`）
+
+- **需求背景与根因定位**：排查线上长会话回合进行中「一直停留在无回答页面、连带调用同僚不显示、很久后才突然一并刷出」及 Renderer（48%–67% CPU）/ GPU（35%–40% CPU）持续高占用问题，经前后端交叉定位并并行修复（前端 `@绘境`、后端 `@Koda`、收验 `@合契`），增量合入 `TOPIC-01`、`TOPIC-04`、`TOPIC-11`（13 份正交专题补丁共 491 文件，`OVERLAPS=0`，树哈希 `1b04cea694ef66ffda2cb4f9a7d22a2927d1dd18`）：
+  1. **分支叶子推进防锁死（`src/state/store.tsx`、`src/state/store.test.ts`）**：新增带环保护的 `isLinearDescendant`，`case "messageAdded"` 允许同一活跃线性分支延续推进 `activeLeafId`（严防跨分支历史编辑误覆盖）；抽取 `isThreadShownInWindow` 统一覆盖主栏与分屏；`case "thread"` 在 `shownInWindow` 且新叶子为旧叶子线性后代时放行前推，避免因 `staleThreads` 守卫锁死可见分支。
+  2. **SSE 视图范围同步退避自愈与服务端兜底（`src/lib/live-events.ts`、`src/lib/event-view-scope.test.ts`、`server/sse-view-scope.ts`、`server/sse-view-scope.test.ts`）**：前端 `POST /api/events/scope` 对非 2xx、网络异常及 `matched === 0` 增加有界 5 次指数退避重试（`100..5000ms`）；服务端 `shouldDeliverToViewScope` 在 `activeThreadIds.size === 0` 时对 `message`/`message.patch`/`thread`/`runtime` 默认放行，同时保持 `screen` 帧严格受 `watchingComputerBotIds` 约束。
+  3. **同僚调用长轮询自恢复与窗口尾部释放（`src/lib/use-bot-exchanges.ts`、`src/lib/use-bot-exchanges.test.ts`、`src/hooks/use-transcript-viewport.ts`、`src/hooks/use-transcript-viewport.test.ts`）**：`useBotExchanges` 连续失败耗尽快速重试后降级为 `15s` 保底轮询（仅在 `working || open` 时持续，abort 立即清理）并补齐长会话缺 `user` 消息时的 `undefined` 基准见证；`nextWindow` 严守自由滚动（无 sticky auto-follow），仅在用户自然滚回底部可见区且 `readingBottom()` 为真时释放 `end: null` 恢复尾部生长与流式渲染。
+  4. **Renderer / GPU 高 CPU 治理（`src/styles.css`、`src/lib/follow-bounds.ts`、`src/lib/glass-surface.test.ts`）**：将 `.animate-spin`、`.animate-pulse`、`.dot-bob` 纳入 `:root[data-window-active="false"]` 暂停规则并添加 `contain: layout paint`；将 `.glass-surface` 的 `backdrop-filter: blur(28px) saturate(170%)` 收敛至 `[data-glass-blur="on"]` 按需开启；收窄 `followBounds` 的 `MutationObserver` 至目标祖先链属性与父节点 `childList`。
+- **验证与门禁收验**：
+  - **合契独立契约与安全收验**：**PASS**（assignment `03d8fd59-be13-4a4b-bbbf-6bb17c529d0b`；全部 6 项核心契约与边界核验通过；0 元语义与 0 本机用户名硬编码；13 份正交补丁 `OVERLAPS=0`；`secret-scan.py --max-mb 25` 扫描 `patches/` 13 文件与 `updates/v0.1.181-hotupdate-078/` 353 文件均为 `violations=0`；`update-manifest.json` UI 与 35 个服务端文件 SHA-256 100% 匹配；关键 Vitest 套件独立复跑全绿）；
+  - **净室构建全套门禁**：`oxlint --deny-warnings`（461 文件 0 警 0 错）、`pnpm typecheck`（0 错）、`pnpm i18n:check`、全量 Vitest 门禁及 `smoke-packaged-server.mjs` **9/9** 打包冒烟全过。
+- **交付产物与回退锚点**：
+  - 免重签轨道 1 热更包：`openmausbot-patches/updates/v0.1.181-hotupdate-078/`（`uiIndexSha256=3671df32d937a828dec9a4cc100cbb3d31420377995a10710a9f751bbd60f2c6`，`serverEntrySha256=cf823043e481d5173853e4509fa3a1247865bb24343d7694346a7190ff11e98e`，不触碰 `/Applications/OpenMausBot.app` 签名与 macOS TCC 权限）；
+  - 已登记 `manifest.json`（`latestHotUpdate = v0.1.181-hotupdate-078`），由 `com.openmausbot.local-auto-updater`（`auto-update-watcher.py`）在全线程空闲时自动执行不停窗原子排空热重载；回退使用包内 `回退上一更新.command`（改前补丁与清单快照备份于 `openmausbot-sandbox/pre-078-backup/`）。
+
+---
+
+### PATCH-079（2026-12-16 · 宿主技能治理重基、循环守卫参数语义指纹化、跨账号稳定 `skills-mount` 与 `all_bots`/团队记忆治理闭环 · `isolated-verified`）
+
+- **需求背景与根因定位**：承接 2026-12-16 全栈技能运行态 70 小时巡检复盘与「高通量真正落地」Wave 1 宿主改造批准：原 12-13 `0068-host-skill-governance-and-error-closures.patch` 因 `TOPIC-13` 占用线性编号 `PATCH-068` 未折入 `TOPIC-05`/`07` 而滞留线下（致 12-15 新建研发专员 `演呈` 落入 `allow=[]` 零挂载）；同时高并发生产暴露循环守卫按展示名前缀误杀异参并发 100 次、宿主内置协同提示偏单兵保守、Antigravity 号池切账号改变 `providers/antigravity/<accountHash>/omb-skills` 路径触发同技能单线程重读 7 次与前缀失效、`skill_manage(update, all_bots=true, references=[])` 遗留 51 份孤儿参考文件、`staged` 审批私有技能写直目录未走 `.revisions/`，以及 `team-memory.json` 无分区软预算预警。基于现役 `v0.1.181-hotupdate-078`（基线提交 `fa7d3eee9cd1838c8fff19888934d2184e3f54e8`，`verifiedTreeSha: 1b04cea694ef66ffda2cb4f9a7d22a2927d1dd18`）在独立隔离仓重基并一次性闭合全部 7 大项（含原 `PATCH-068` 5 项）：
+  1. **原 `PATCH-068` 五项治理完整重基 + `演呈` 角色规则与存量未定制 `allow:[]` 自愈**：新增 `server/department-skill-templates.ts`（内置甄技 50 专员核定模板并增补研发部 `演呈|呈示编译|实验逼近` 5 技能规则、保留 `司巡`/`规整` `[]` 规则），支持 `skill-state/department-skill-templates.json` 覆盖、`choicesSchema.customized` 区分显式定制与历史未配置 `allow:[]` 自动继承、调岗和解 `reconcileBotDepartmentImportedSkills`、`.revisions/` 激活态清除旧直目录影子 `purgeLegacyDirectSkillShadow`、项目仓 `skills/` 同名权威优先去重、`SUBAGENT_SKILL_HANDOFF_PROMPT` 子代理免重读提示，以及四类确定性报错收口（`normalizeAgentsToolName` + `Did you mean:`、已完成派工拦纯寒暄放行新 `doneWhen`/`thread:"new"`、`TEAM_MEMORY_PROMPT <=600 chars`、`near-path-hint.ts` `allowedRoots` 内跨机与近邻路径提示）。
+  2. **循环守卫「参数语义指纹化」（`server/repeat-detector.ts`、`server/host/loop-guard.ts`）**：新增 `semanticToolCallKey(toolName, input)`（覆盖 `coordinate_bots`、`session_search`/`session_read`、`manage_task`、`assignment_status` 规范化参数子集 SHA-256 指纹）并忽略无参权限探针摘要 `BARE_TOOL_PERMISSION_SUMMARY`，实现单回合多路异参并发 0 误报、连续 5 次同参死循环精准拦截。
+  3. **宿主内置协同提示高通量对齐（`server/peer-roster.ts`、`server/chief-of-staff.ts`）**：移除抑制主动派工的单兵默认措辞，对齐为「单点轻量任务走快路径自闭环；跨专长或多独立工作面任务主动按清晰所有权与验收边界经 `coordinate_bots` 并行开启独立线程」（严格受 `canDelegate` 门控）。
+  4. **`omb-skills` 挂载路径与号池账号哈希解耦（`server/drivers/antigravity.ts`、`antigravity-acp.ts`、`antigravity-native-login.ts`、`perf/disk-categories.ts`）**：改为账号无关的真实稳定目录 `<DATA_DIR>/skills-mount/omb-skills/<sha>/SKILL.md` 并同步纳入沙箱只读白名单，号池任意切号后技能路径与系统提示词前缀逐字节恒定。
+  5. **`skill_manage(update, all_bots=true)` 孤儿 `references/` 物理清理 + `skills.json.files` 同步（`server/skills-for-all-bots-ops.ts`、`host/skills-for-all-bots-host.ts`、`drivers/agents-call.ts`、`server/index.ts`）**：全链路保留显式 `references: []`（`keepReferences: false`），并在 `storeLibraryFolder` 整目录干净替换与 `syncInScope` 孤儿扫描中物理删除 `skills-for-all-bots` 与全部工作区残留旧参考文件、同步刷新 `skills.json.files`。
+  6. **`staged` 审批私有技能统一走 `.revisions/<sha>/` 不可变存储（`server/skill-library.ts`）**：`applyStagedSkillWrite` 的 `create` 与 `update` 统一落盘 `skills/.revisions/<sha256(staged.id)>` + 软链并清理直目录影子。
+  7. **`propose_team_memory` 分区软预算预警（`server/team-memory.ts`、`team-memory-requests.ts`、`drivers/agents-call.ts`）**：目标分区现役条目 `>15` 或总字符 `>6,000` 时返回 `sectionBudget` 与 `budgetWarning` 并在工具回执文本提示优先采用 `supersedes` 合并替代。
+- **正交专题归属（`OVERLAPS = 0`，0 前端/Electron 文件改动）**：
+  - `TOPIC-05`（12 文件）、`TOPIC-07`（23 文件）、`TOPIC-10`（2 文件）、`TOPIC-11`（1 文件：`server/index.ts`），合计 38 文件（`+2,237 / -169`）。若并行前端修复线程先行激活热更包，本补丁因与前端 `TOPIC-01`/`03`/`04` 零文件交集，合入时直接无冲突刷新 `TOPIC-05`/`07`/`10`/`11` 并顺延 `releaseId`。
+- **隔离仓产物、指纹与门禁验证（状态：`isolated-verified`，零修改现役 `~/.openmausbot` 运行态与 `manifest.json`）**：
+  - 隔离开发仓：`/Users/wangyiliang/.openmausbot/task-workspaces/536d3607-1320-48ee-8b94-92bd0b69a61b/b6baca35-be0f-4997-af16-b8b54a754f7d/omb-host-src`（提交 `62c94278e129261a5b3d0224f5745e949f18a19d`，Git Tree `511a6819df47b90389021b863422e03ef900a64f`，干净基线 `git apply` 重放 Tree SHA 100% 匹配）；
+  - 独立补丁正本：`openmausbot-patches/records/0079-host-skill-governance-and-high-throughput/0079-host-skill-governance-and-high-throughput-alignment.patch`（同副本置于任务目录，SHA-256 `27b366b7a2434e109cb8dd6c7d94904ba556c086341dd815d4a776b7eab79674`）；
+  - 可挂载沙箱联跑 `dist-server`：`/Users/wangyiliang/.openmausbot/task-workspaces/536d3607-1320-48ee-8b94-92bd0b69a61b/b6baca35-be0f-4997-af16-b8b54a754f7d/omb-host-src/dist-server`（`index.js` SHA-256 `a2a3d719c9ef8b17eeb243928309079681f3f1377395ef8214a4f9ce09ac4e00`）；
+  - 质量门禁：`pnpm typecheck` 0 错、`oxlint --deny-warnings .`（8,194 文件 0 警 0 错）、`pnpm i18n:check` 16 语言通过、`pnpm build:server` + `smoke-packaged-server.mjs`（9/9）通过、`secret-scan.py` `violations=0`、元语义与本机用户名扫描 `0` 命中、Vitest **88 套 1,559/1,559 全绿**（含新增 `server/host-skill-governance.test.ts` 8/8 与 `server/high-throughput-host-alignment.test.ts` 6/6 共 14 项专项单测）；
+  - 构建验核报告：[/Users/wangyiliang/.openmausbot/task-workspaces/536d3607-1320-48ee-8b94-92bd0b69a61b/b6baca35-be0f-4997-af16-b8b54a754f7d/2026-12-16-PATCH-079-宿主技能治理与高通量对齐构建验核报告.md](file:///Users/wangyiliang/.openmausbot/task-workspaces/536d3607-1320-48ee-8b94-92bd0b69a61b/b6baca35-be0f-4997-af16-b8b54a754f7d/2026-12-16-PATCH-079-宿主技能治理与高通量对齐构建验核报告.md)；待 `@甄技` 四道沙箱门禁联跑与 `@合契` 独立终审后，随下一次 `offline-maintenance-v1` 停服维护窗口连同 `apply-team-memory-slimming.py` 原子合龙。
+
+
+---
+
+## PATCH-079 · 前端性能次重构（GPU 合成层切除、三态 SSE 作用域与节流、Store 分片隔离、自愈虚拟化与流式缓存纳管）
+
+- **发布版本**：`v0.1.181-hotupdate-079`（`patchLevel: 79`，登记时间 `2026-12-16T15:46:10.173069+00:00`）
+- **隔离构建提交**：`9450fec`（分支 `perf-refactor-079`）
+- **涉及正交专题补丁**：`TOPIC-01`、`TOPIC-02`、`TOPIC-03`、`TOPIC-04`、`TOPIC-11`（13 份全集 `OVERLAPS=0`，562 个文件全覆盖）
+- **核心改动**：
+  1. **GPU / 合成层与 DOM 探测切除**：移除 `.glass-scroller[data-top-fade]`/`[data-feed-fade]` 全视口 `mask-image`（改顶部轻量非 mask 渐变覆盖层）；切除双层 `.thinking-sheen` 改低频单层 `opacity` 呼吸；24 处未门控 `backdrop-blur-*` 清零（8 处常驻面直删、16 处 Modal 收归 `.glass-backdrop`）；后台侧栏去 60fps `animate-spin`；失焦暂停收归 1 条通配 CSS 规则；删除 `FadeLine.tsx`（消除每行独立 `ResizeObserver`）；以显式浮层注册表 `NativeOcclusionRegistry` 替换 `useNativeViewObscured` 全页 `MutationObserver` + `elementFromPoint` 扫描；切除 `followBounds` 全文档 5 秒盲跑循环。
+  2. **服务端三态 `ThreadScopeMode` 与 SSE 节流**：`server/sse-view-scope.ts` + `src/lib/live-events.ts` 落地 `"unscoped" | "none" | "subset"` 三态作用域（严防非聊天页洪泛）+ `X-OMB-Client-Id` 0-RTT 原地租约与 `sinceSeq` 扩容补齐；新增 24ms `RuntimeDeltaCoalescer`（边界帧严格因果 flush）；协商 `?frames=thread,delta` 启用 `bot.status`/`task.meta` 增量帧。
+  3. **Store 分片隔离、自愈虚拟化与有界历史**：`StoreProvider` 顶层去全量订阅（零重渲染静态壳 + 向后兼容桥接）；46 处纯 action `useStore()` 替换为 `useStoreDispatch`/`useStoreActions`；8 大高频热路径（`useFeature`/`Sidebar*`/`ChatView`/`Composer`/`ForkPanel`/`SplitTabWorkspace`/`GroupView`/`Inbox*`）迁入分片通道；`useTurnLive` 拆粗/细粒度下沉叶子；`useVirtualTranscript` 修复首屏 `clientHeight === 0` 永久失效、去除 commit 期同步 `getBoundingClientRect()` 并隔离流式尾行；`message-history` 强制无条件硬上限（活跃 ≤ 600、后台 ≤ 120）与独立 `pinnedMessageSnapshot` 解耦；补齐 3 处无依赖 `useLayoutEffect` 依赖数组。
+  4. **流式 Markdown 与缓存统一纳管**：修复 `markdown-stream-blocks` 对 CRLF 与货币 `$` 的整篇退化、`ChatMarkdown` `MessageScopeContext` `useMemo` + 增量宏扫描 + `markdownCache` 接入 `MemoryGovernor`；`CodeBlock` O(n) 无分配行计数；`live-reply` 帧内 `string[]` 缓冲合并 + 局部 CJK 窗口 + 失焦 800ms 降频 + `turn.completed` 清理 `redactPrefixCache`；`App.tsx` 增加前台 5 分钟空闲预算裁剪与模块级 Map 200 条 LRU 上限。
+- **验收与门禁证据**：
+  - **L0 改前/改后对比（精简）**：未门控 `backdrop-blur` `24 → 0`（-100%）、主聊天流全视口 `mask-image` 清零、`useStore()` `180 → 132`（-26.7%）、分片通道订阅 `25 → 56`（+124%）、实体订阅 `3 → 13`（+333%）。
+  - **净室构建门禁**：13 份补丁零冲突重放、`oxlint` 0 警告、`typecheck` / `i18n:check` / 全量 109 套 Vitest（1,252/1,252 用例）与 9/9 打包服务端冒烟全绿。
+  - **合契独立只读收验**：**PASS**（`OVERLAPS=0`、`secret-scan` 352 文件 0 违规、`ui/index.html` 与 35 个服务端文件 SHA-256 100% 匹配、代码本体 0 元语义违规）。
+- **回退锚点**：`v0.1.181-hotupdate-078` 与 `openmausbot-sandbox/pre-079-backup/`。
+
+
+---
+
+## PATCH-080 · 零体感折损图形合成管线优化（头像 GPU 合成层 `transform`、局部脏区隔离、`chrome-rail` 常态不透明底色）
+
+- **发布版本**：`v0.1.181-hotupdate-080`（`patchLevel: 80`，免重签热更新含第 1、3 项；第 4 项桌面壳改动已合入 `TOPIC-11` 正交补丁待下一次桌面 `.app` 候选包打包）
+- **隔离构建提交**：`f1dd785`（分支 `perf-gpu-pipeline-080`）
+- **涉及正交专题补丁**：`TOPIC-01`、`TOPIC-04`、`TOPIC-11`（13 份全集 `OVERLAPS=0`，567 个文件全覆盖）
+- **核心改动（100% 保留前台与可见态 60fps 丝滑互动，不加失焦停头像）**：
+  1. **头像动画 GPU 合成层 `transform` 重构（`TOPIC-01` / `TOPIC-04`）**：`mascot-clock.ts` 新增带 `WeakMap` diff 缓存的 `putStyle`；`mascot-motion.ts` 新增 `poseCssTransform`；`CursorAvatar.tsx` 与 `CarvedAvatar.tsx` 将刚体位移/旋转/缩放迁至外层 `<svg>` 的 CSS `transform`，仅在活跃动画期间按需开启 `willChange: "transform"`、静止时释放显存，恢复满血 60fps / 30fps 步调。
+  2. **局部合成脏区隔离（`TOPIC-01`）**：`src/styles.css` 为 `.glass-scroller`、`main.bg-app`、`[data-sidebar]`、`.thinking-sheen`、`.maus-motion` 及 `.animate-spin` / `.animate-pulse` / `.dot-bob` / `.animate-status-pulse` / `.animate-caret` / `.animate-computer-glow` / `.animate-link-flow` 补齐精确 `contain: layout paint`、`isolation: isolate` 与独立小图层提升，阻断局部小动效向 Retina 主视口冒泡重合成。
+  3. **`chrome-rail` 常态不透明主题底色与按需透明切层（`TOPIC-11`）**：`electron/chrome-rail.mjs` + `electron/main.mjs` 将窄条常态背景改为不透明 `windowBackground(nativeTheme.shouldUseDarkColors)` 并联动 `nativeTheme` `updated` 事件，仅在展开全窗 overlay sheet 期间切回 `#00000000` 透明叠层，消除常态下 macOS WindowServer 跨进程 Alpha 混合。
+- **验收与门禁证据**：
+  - **定向单测与类型/静态检查**：`node --test electron/chrome-rail.node-test.mjs electron/talk-main.node-test.mjs` **37/37 PASS**；10 套前端 Vitest（含 `CursorAvatar`、`CarvedAvatar`、`mascot-clock`、`mascot-motion`、`t1-compositor-perf` 等）**118/118 PASS**；`oxlint`（536 文件 0 警 0 错）、`typecheck`、`i18n:check`、`secret-scan`（13 补丁 0 违规）与 **9/9 打包服务端冒烟** 全绿。
+- **回退锚点**：`v0.1.181-hotupdate-079` 与 `openmausbot-sandbox/pre-080-backup/`。
+- **签名桌面候选 `.app`（含第 4 项 `electron/chrome-rail.mjs` 常态不透明底色 + 全量 `TOPIC-01`–`13`）**：`openmausbot-patches/releases/v0.1.181-patchset-080/OpenMausBot-candidate.app`（`CDHash=fef9f3d445a1c34d764f423379ee8b332a1a89c0`，已过深度验签 + 9/9 打包服务端冒烟 + 独立 HTTP/安全冒烟，已登记至 `manifest.json` `latestCandidate` 交由 `com.openmausbot.local-auto-updater` 闲时原子替换安装；Tier-1 回退：`releases/v0.1.181-patchset-080/回退上一版本.command`，Tier-2 官方版恢复：`releases/v0.1.181-patchset-080/恢复官方版并打开.command`）。
+
+---
+
+## PATCH-081 · 额度中断工作一键原生恢复引擎与双入口扁平交互（零伪造用户消息）
+
+- **发布版本**：`v0.1.181-hotupdate-081`（`patchLevel: 81`，登记时间 `2026-12-18T18:02:02.707148+00:00`）
+- **隔离构建提交**：`d0f5086`（净室重放 Tree SHA `32d4265a83258e98f1689d5a915c03698afcda22`）
+- **涉及正交专题补丁**：`TOPIC-03`、`TOPIC-04`、`TOPIC-05`、`TOPIC-11` 及新增 `TOPIC-14`（14 份全集 `OVERLAPS=0`，592 个文件全覆盖；独立增量归档 `openmausbot-patches/records/0081-native-quota-interrupted-work-recovery/0081-native-quota-interrupted-work-recovery.patch`）
+- **核心改动**：
+  1. **活跃叶节点扫描与实时号池/冷却锁就绪分级（`shared/quota-recovery.ts`、`server/quota-recovery.ts`、`server/routes/quota-recovery.ts`）**：统一扫描 1:1 单聊（`direct`）、跨机器人委派子任务（`assignment`）、群组房间回合（`room`）与定时例行任务（`routine`）四类额度耗尽中断项；沿 `store.activePath(threadId)` 容忍同回合末尾 `[digest]` / `quotaSwitch` 元记录，严格排除已有后续人类发言或 `turnSucceeded: true` 的历史旧错，以及鉴权登出、磁盘空间、`step cap` 等非额度错误；联动 `AntigravityPoolController.hasReadyAlternative`、`limitClock.blockedUntil`、`limitTakeover.modelHeld` 与备用模型接管实时判定 `ready` / `cooling`（支持 `forceReleaseHold` 手动解封重试）。
+  2. **零伪造消息原地续跑与父子委派树自底向上恢复（`server/runtime/runtime.ts`、`server/runtime-coordinator.ts`、`server/routines.ts`、`server/index.ts`）**：全链路零 `/messages` 发送、零伪造 `"继续"` 用户气泡、100% 保持原 `WorkOrigin` / `authority` 与审批级别；未产生工具副作用的直连回合原位复用原 `userMessage` 重启，半途中断回合自动通过 `writeTurnHandoff` 落盘已完成工具调用交接单并以内存态 `cardContinuation: true` 衔接续跑；`Runtime.reopenQuotaFailed` 采用自底向上拓扑策略，仅重开额度中断的叶子子任务并将已结算父节点原子回置 `waiting`（同步清理旧失败回执卡片与过期未投递 `inbox`），待子任务完成后经标准 `inbox` 唤醒父会话汇总；例行任务通过 `resumeQuotaFailedRun` 原位重排入队。
+  3. **全局扁平一键恢复条、收件箱摘要与单会话原地恢复（`src/lib/quota-recovery.ts`、`src/components/QuotaRecoveryStrip.tsx`、`src/App.tsx`、`src/components/inbox/InboxPanel.tsx`、`src/components/EngineUsage.tsx`、`src/components/ChatView.tsx`、`src/components/GroupView.tsx`、`src/locales/*.json`）**：无中断项时零占位，存在中断项时在应用顶栏 `strips` 与收件箱顶部展示 Cursor 扁平风格恢复条（支持一键恢复全部就绪项、查看就绪/冷却计数与最早重置时间、行内展开明细直跳会话不拆新分屏）；在单聊与房间的额度报错行及已过期的折叠提示内提供单点「恢复工作 / 立即尝试恢复」，触发后即刻激活运行态指示而不产生任何用户气泡；同步补齐 16 语言文案并通过全部词表守卫。
+- **验收与门禁证据**：
+  - **合契独立契约与安全终审**：**PASS**（assignment `80f98da9-2659-4572-986b-217d7dafdd9e`，六大安全/幂等不变量与正交专题边界核验全过，0 元语义与 0 本机用户名违规）。
+  - **净室构建全套门禁**：14 份正交补丁零冲突重放（Tree SHA 100% 匹配）、`oxlint --deny-warnings`（545 文件 0 警 0 错）、`pnpm typecheck`（0 错）、`pnpm i18n:check`（16 语言 12,132 词条通过）、111 套全量回归 Vitest + 专项单测（`server/quota-recovery.test.ts`、`src/components/QuotaRecoveryStrip.dom.test.ts` 及全部 16 语言词表守卫）全绿、`secret-scan.py` `violations=0`、`smoke-packaged-server.mjs` **9/9** 打包服务端冒烟全过。
+- **交付产物与回退锚点**：
+  - 免重签轨道 1 热更包：`openmausbot-patches/updates/v0.1.181-hotupdate-081/`（`uiIndexSha256=87a9cf2de587202c5e32581aba5c4bdae4df09a933a60f2c04348f5958c85154`，`serverEntrySha256=257c98bf5ea8cdc896c3175b54643a054b85633af24094a52b0da99db828c101`，不触碰 `/Applications/OpenMausBot.app` 签名与 macOS TCC 权限）；
+  - 已登记 `manifest.json`（`latestHotUpdate = v0.1.181-hotupdate-081`）与 `patch-intents.json`，交由 `com.openmausbot.local-auto-updater`（`auto-update-watcher.py`）在全线程空闲时自动执行原子排空热重载；回退锚点：`v0.1.181-hotupdate-080` 及 `updates/v0.1.181-hotupdate-081/回退上一更新.command`。
+
+---
+
+## PATCH-082 · 宿主机休眠假超时扣除、等待态失败卡片原因精准提取与模型档位后缀反向适配
+
+- **发布版本**：`v0.1.181-hotupdate-082`（`patchLevel: 82`，登记时间 `2026-12-19T04:59:55.603794+00:00`）
+- **隔离构建提交**：`7dc4ace`（净室重放 Tree SHA `ac330b69d2617767e579bb7814e2330fa5d15f7f`）
+- **涉及正交专题补丁**：`TOPIC-05`（82 文件）、`TOPIC-07`（65 文件）、`TOPIC-11`（25 文件），14 份全集 `OVERLAPS=0`，593 个文件全覆盖；独立增量归档 `openmausbot-patches/records/0082-host-sleep-stall-deduction-and-model-tier-match/0082-host-sleep-stall-deduction-and-model-tier-match.patch`（SHA-256 `29aa40f32a1933f1546d45dcdd7f5e0224769678311e8af6a31bbfb9ea074032`）
+- **核心改动**：
+  1. **宿主机休眠时长单调检测与超时扣除（`server/runtime/runtime.ts`、`server/runtime/runtime.test.ts`）**：新增 `observeClock`（监测挂钟与单调时钟差值偏斜 `skew > 5_000ms`，有界记录最近 `256` 段休眠区间）与 `awakeSince(anchor, now)` 精确扣除休眠交集时长，接入 `queued` 排队过期与根委派树 `stallMs`（`240m`）无进展判定，根治 Mac 合盖跨夜休眠唤醒瞬间误杀等待子任务的父子委派树（如 `Otto` 被误判 `no progress for 240m` 并连带中断 `矩尺`），同时保留真实唤醒态超时门禁不变。
+  2. **等待态父会话失败卡片原因精准提取（`server/index.ts`）**：将委派结算失败卡片原因从仅 `interrupted` 读取 `outcomeDetail` 修正为 `followupLine ?? (child.outcomeDetail || child.result)`，防止 `stalled`/`expired`/`budget`/`refused` 时把父会话首轮已完成正常正文塞入红色错误框。
+  3. **Antigravity 带档位后缀模型目录反向适配（`server/drivers/antigravity.ts`、`server/drivers/model-placeholder-eof.test.ts`）**：`normalizeAntigravityTurn` 在裸模型 ID 未直接命中 `offeredModels` 且无法拆分后缀时，支持按显式 `turn.variant` 拼接 `${rawModel}-${turn.variant}` 或按 `["high", "medium", "low", "extra-low"]` 顺位匹配可用档位后缀模型 ID，消除 `Unknown model ID` 报错。
+- **验收与门禁证据**：
+  - **合契独立契约与安全终审**：**PASS**（assignment `fdaf772b-d3b0-4328-9204-92c0a38f8d18`，定向 76/76 单测全绿，0 元语义违规，14 专题 `OVERLAPS=0`）。
+  - **净室构建全套门禁**：14 份正交补丁零冲突重放（Tree SHA 100% 匹配）、`oxlint --deny-warnings`（546 文件 0 警 0 错）、`pnpm typecheck`（0 错）、`pnpm i18n:check`（16 语言通过）、全套净室回归 Vitest 全绿、`secret-scan.py`（352 文件 `violations=0`）、`smoke-packaged-server.mjs` **9/9** 打包服务端冒烟全过。
+- **交付产物与回退锚点**：
+  - 免重签轨道 1 热更包：`openmausbot-patches/updates/v0.1.181-hotupdate-082/`（`uiIndexSha256=87a9cf2de587202c5e32581aba5c4bdae4df09a933a60f2c04348f5958c85154`，`serverEntrySha256=e2ebb9328c2c66646c080b5bfb2e7c9cd119687948f1bd17552a7cd56c0f2c93`，同步包含 `PATCH-081` 额度中断一键原生恢复全量能力，不触碰 `/Applications/OpenMausBot.app` 签名与 macOS TCC 权限）；
+  - 已登记 `manifest.json`（`latestHotUpdate = v0.1.181-hotupdate-082`）与 `patch-intents.json`，交由 `com.openmausbot.local-auto-updater`（`auto-update-watcher.py`）在全线程空闲时自动执行原子排空热重载；回退锚点：`v0.1.181-hotupdate-081` / `080` 及 `updates/v0.1.181-hotupdate-082/回退上一更新.command`（改前补丁备份 `openmausbot-sandbox/pre-082-backup/`）。
+
+---
+
+## PATCH-083 · 反重力子进程实时模型目录拉取断流（`loadCodeAssist: EOF`）空表淘汰与有界无感重连
+
+- **发布版本**：`v0.1.181-hotupdate-083`（`patchLevel: 83`，登记时间 `2026-12-19T06:00:28.850200+00:00`）
+- **隔离构建提交**：`52f4a45`（净室重放 Tree SHA `2d452c01cada13a620672f4a907967ee2df0bcc1`）
+- **涉及正交专题补丁**：`TOPIC-05`（82 文件）、`TOPIC-07`（67 文件），14 份全集 `OVERLAPS=0`，595 个文件全覆盖；独立增量归档 `openmausbot-patches/records/0083-catalog-eof-subprocess-eviction-and-respawn/0083-catalog-eof-subprocess-eviction-and-respawn.patch`（SHA-256 `fd69efaf46f8d389425ab553b05fc3d0fa59e848fbcd78ac69f4012404bf5d47`）
+- **核心改动**：
+  1. **已验证目录模型启动前空表拒绝自动淘汰与有界无感重连（`server/drivers/acp/startup-refresh.ts`、`server/drivers/acp/core.ts`、`server/drivers/acp/startup-refresh.test.ts`）**：针对 `agy acp` 在 `session/new` 与 `session/set_config_option` 请求 `daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist` 遭遇瞬时 HTTPS `EOF` 导致子进程内存模型表为空并伪装返回 `Unknown model ID: gemini-4-carbon (session/set_config_option)` 的故障，新增 `catalogModelUnloaded` 判定；当请求模型属于实例已验证目录 `catalog.models` 且处于 `!state.promptSent && noTurnOutput` 零副作用起点时，立即销毁并驱逐污染子进程（`stale-models`）、过滤未生效新会话游标缓冲，并按 `[350ms, 1000ms]` 最多自动换新子进程无感重连 2 次（支持 Stop 即时取消）；对不在 `catalog.models` 中的模型严格保持 0 次重试 Fail-Closed，并补齐异常落底前 `acknowledge()` 事件因果序。
+  2. **显式档位后缀反向适配边界校准（`server/drivers/antigravity.ts`、`server/drivers/model-placeholder-eof.test.ts`）**：校准 `normalizeAntigravityTurn` 仅在显式携带 `turn.variant` 且 `${rawModel}-${turn.variant}` 命中 `offeredModels` 时反向拼接，移除无 `variant` 时的默认档位猜测，确保 `antigravity.test.ts` 81/81 全量契约测试 100% 通过。
+- **验收与门禁证据**：
+  - **合契独立契约与安全终审**：**PASS**（assignment `d317da61-c6c9-41ff-b7c4-af838bfa614a`，独立复跑 `antigravity.test.ts` 81/81、`startup-refresh.test.ts` 5/5、`model-placeholder-eof.test.ts` 8/8 共 94/94 全绿，0 元语义违规，14 专题 `OVERLAPS=0`）。
+  - **净室构建全套门禁**：14 份正交补丁零冲突重放（Tree SHA 100% 匹配）、`oxlint --deny-warnings` 0 警 0 错、`pnpm typecheck` 0 错、`pnpm i18n:check` 16 语言通过、全套净室回归 Vitest 全绿、`secret-scan.py`（352 文件 `violations=0`）、`smoke-packaged-server.mjs` **9/9** 打包服务端冒烟全过。
+- **交付产物与回退锚点**：
+  - 免重签轨道 1 热更包：`openmausbot-patches/updates/v0.1.181-hotupdate-083/`（`uiIndexSha256=87a9cf2de587202c5e32581aba5c4bdae4df09a933a60f2c04348f5958c85154`，`serverEntrySha256=8a4775164653a8f89a887a39fa876a0935d9c9d05efd9b9e049a4d52aae0fa33`，不触碰 `/Applications/OpenMausBot.app` 签名与 macOS TCC 权限）；
+  - 已登记 `manifest.json`（`latestHotUpdate = v0.1.181-hotupdate-083`）与 `patch-intents.json`，交由 `com.openmausbot.local-auto-updater`（`auto-update-watcher.py`）在全线程空闲时自动执行原子排空热重载；回退锚点：`v0.1.181-hotupdate-082` 及 `updates/v0.1.181-hotupdate-083/回退上一更新.command`（改前补丁备份 `openmausbot-sandbox/pre-083-backup/`）。
+
+---
+
+## PATCH-084 · 人工发言接管及被分叉源会话离开页面后常驻显示与分叉双页签保持
+
+- **发布版本**：`v0.1.181-hotupdate-084`（`patchLevel: 84`，登记时间 `2026-12-19T08:01:48.591840+00:00`）
+- **隔离构建提交**：`00f3d2d`（净室重放 Tree SHA `5b6880cf37b6627a1636c4fba426ebf7914294b0`）
+- **涉及正交专题补丁**：`TOPIC-03`（105 文件）、`TOPIC-04`（159 文件）、`TOPIC-05`（83 文件），14 份全集 `OVERLAPS=0`，602 个文件全覆盖；独立增量归档 `openmausbot-patches/records/0084-person-adopted-and-forked-thread-visibility/0084-person-adopted-and-forked-thread-visibility.patch`
+- **核心改动**：
+  1. **隐私守恒的已发言派生投影与接管判定（`packages/phone-protocol/src/wire.ts`、`server/store.ts`、`server/wire.test.ts`）**：`toWireTask` 在严格剥离服务端私有时间戳 `askedAt` 的同时派生 `personAsked?: true`（保持 `TaskWireProjectionIsExact` 编译期精确匹配），并导出 `forkSourceThreadIds` 与 `isPersonAdoptedThread` 统一识别用户直接发过言或被分叉过的机器人开启会话。
+  2. **全视图会话常驻与辅助会话边界守恒（`src/components/SidebarThreadRow.tsx`、`src/components/sidebar-thread-labels.ts`、`src/components/thread-tabs.ts`、`src/state/store.tsx`、`src/state/store-slices.ts`）**：高级模式侧边栏、简单模式侧边栏、标准页签、键盘页签循环与 `nextOpenThread` 在离开当前页面后均保留人工接管及被分叉源会话常驻可见（纯后台未接管辅助会话仍自动折叠进 `HelperThreadGroup`）；`sameSidebarTask` 同步覆盖 `personAsked` 与 `origin` 相等性校验。
+  3. **分叉双页签保持与纯库分层解耦（`src/lib/session-tab-strip.ts`、`src/components/thread-tab-groups.ts`、`src/components/HeaderThreadTabs.tsx`、`src/state/fork-panel.ts`）**：将会话页签 `sessionStorage` 存储层下沉至零组件依赖的 `src/lib/session-tab-strip.ts`，在分叉成功跳转前同步登记原会话与新分叉会话双页签并自动展开折叠分组。
+- **验收与门禁证据**：
+  - **绘境前端交互边界复核**：**通过**（assignment `3f7072f6-2ce5-420c-9157-36188389be3b`，7 套前端测试 111/111 全绿 + 全仓 `typecheck` 通过）。
+  - **合契协议契约与正交补丁终审**：**PASS**（assignment `1e25fa5f-afd0-422e-aa49-2d109b04072b`，6 套核心测试 265/265 全绿，`OVERLAPS=0` 与零元语义规范核验通过）。
+  - **净室构建全套门禁**：14 份正交补丁零冲突重放（Tree SHA 100% 匹配）、`oxlint --deny-warnings` 555 文件 0 警 0 错、`pnpm typecheck` 0 错、`pnpm i18n:check` 16 语言通过、111/111 套净室回归 Vitest 全绿、9/9 独立打包运行冒烟全绿、`secret-scan.py`（补丁集 14 文件 + 热更包 352 文件 `violations=0`）。
+- **交付产物与回退锚点**：
+  - 免重签轨道 1 热更包：`openmausbot-patches/updates/v0.1.181-hotupdate-084/`（`uiIndexSha256=982f84e3bc357490f824f05b25039b7805f27146aa7177bc98e17da7dd4d6a4c`，`serverEntrySha256=d40b576a496c0e63538bbed339376786225acf075f9799b3aab297fc69850011`）
+  - 已登记 `manifest.json`（`latestHotUpdate = v0.1.181-hotupdate-084`）与 `patch-intents.json`，交由 `com.openmausbot.local-auto-updater`（`auto-update-watcher.py`）在全线程空闲时自动执行原子排空热重载；回退锚点：`v0.1.181-hotupdate-083` 与 `openmausbot-sandbox/pre-084-backup/`。
+
+---
+
+## PATCH-085 · 修复 Antigravity 额度查询超时孤儿 Promise 拒绝泄漏引发 crash-guard 连续重启
+
+- **发布版本**：`v0.1.181-hotupdate-085`（`patchLevel: 85`）
+- **基线提交**：`4556df2`
+- **涉及正交专题补丁**：`TOPIC-13`（24 文件），14 份全集 `OVERLAPS=0`，603 个文件全覆盖；独立增量归档 `openmausbot-patches/records/0085-antigravity-quota-timeout-unhandled-rejection-fix/0085-antigravity-quota-timeout-unhandled-rejection-fix.patch`
+- **核心改动**：
+  1. **消除 `untilAborted` 在信号已中止时的孤儿 Promise 拒绝泄漏（`server/drivers/antigravity-usage-limits.ts`）**：`untilAborted(work, signal)` 在 `signal.aborted === true` 提前返回 `deadline` 拒绝前先执行 `void work.catch(() => {})`，并在 `postJson` 与 `antigravityQuotaWindows` 的 `fetchAvailableModels` fallback 入口提前短路已中止信号，杜绝网络/系统代理超时场景下多账号池并发泄漏未捕获 `TimeoutError` 超过 `STORM_LIMIT = 10` 触发 `crash-guard` `exit(70)` 重启打断对话。
+  2. **真实信号感知超时回归单测（`server/drivers/antigravity-usage-limits.test.ts`）**：新增感知 `AbortSignal` 超时与预中止信号的并发 `antigravityPlanUsage` / `readAntigravityUsageWindows` 测试，验证 `unhandledRejection` 零泄漏且超时后不再发起 `fetchAvailableModels` fallback 请求。
+- **交付产物与回退锚点**：
+  - 免重签轨道 1 热更包：`openmausbot-patches/updates/v0.1.181-hotupdate-085/`（`uiIndexSha256=982f84e3bc357490f824f05b25039b7805f27146aa7177bc98e17da7dd4d6a4c`，`serverEntrySha256=b9e20c6d4c1fe7e23130a19cef2ef9ee18ad72ee164bae6c7707020ca6515ae2`）
+  - 回退锚点：`v0.1.181-hotupdate-084` 及 `openmausbot-sandbox/pre-085-backup/`。
+
+---
+
+## PATCH-086 · Antigravity 号池分模型（Claude / Gemini）独立限额识别、无感换号与防对账误清修复
+
+- **发布版本**：`v0.1.181-hotupdate-086`（`patchLevel: 86`，登记时间 `2026-12-21T11:43:36.403944+00:00`）
+- **基线提交**：`4556df2`（净室重放 Tree SHA `301b8dcd19f340894593b3863629ff92b7b4078f`）
+- **涉及正交专题补丁**：`TOPIC-07`（67 文件）、`TOPIC-12`（7 文件）、`TOPIC-13`（24 文件），14 份全集 `OVERLAPS=0`，603 个文件全覆盖；独立增量归档 `openmausbot-patches/records/0086-antigravity-per-model-claude-quota-rotation/0086-antigravity-per-model-claude-quota-rotation.patch`
+- **核心改动**：
+  1. **原生 CLI 第三方模型限额横幅识别与 JSON 精确重置时间解析（`server/drivers/acp/core.ts`、`server/drivers/antigravity-turn-outcome.ts`）**：`ANTIGRAVITY_QUOTA_BANNER` 扩展支持 `Third-party quota reached. Please switch to Gemini models or upgrade your subscription...` 等模型级限额警告横幅，修复此前仅匹配 `Individual quota reached` 导致 Claude 起点拒绝被误判为正常回复、提前 `acknowledge()` 阻断 `TurnUsageLimitRefusedError` 同轮顺位换号并向会话泄漏警告文本的问题；`RESET_TIMESTAMP` 同步支持原生 CLI JSON `"quotaResetTimeStamp": "..."` 毫秒级提取。
+  2. **Token 加权额度桶（如 `3p-weekly` 未达 99.5% 已拒单）防实时对账误清与跨重载冷却持久化（`server/account-pool-cooldown.ts`、`server/drivers/antigravity.ts`、`server/host/limit-takeover.ts`）**：区分实时探针预冷（`source: "meter"`）与真实请求拒单冷却（`source: "refusal"`），当上游已明确返回 `QUOTA_EXHAUSTED` 且实时额度窗口仍处于同一未重置 `resetsAt` 周期（`|w.resetsAt - existing.resetsAt| <= 5m` 且 `usedPercent > 0`）时，禁止因摘要 `usedPercent < 99.5%`（如账号 `#2` 在 `86.97%` 处因 Claude Opus 单次预算不足被拒）在 60 秒轮询中误删冷却锁导致下一轮反复打回坏号；并将配额冷却独立落盘至 `account-pool-cooldowns.json`（不污染静态 `account-pools.json`）。
+  3. **分模型族独立调度、池级额度按族聚合与首轮空历史换号兜底（`server/drivers/antigravity-pool.ts`）**：保持 `gemini` / `gemini-carbon` / `gemini-argon` 与 `shared`（Claude & GPT）冷却严格正交（如 `#1` 的 Claude 满额仅冷却 `shared` 而不影响其 Gemini 正常接单，Claude 请求直达有额度的 `#3`）；`readPoolPlanWindows` 按归一化模型族分别选取首个就绪账号窗口聚合展示；全模型族拒绝时后台单次预热同池各号额度并支持 `transcript: []` 首轮会话安全跨号重建。
+- **验收与门禁证据**：
+  - `oxlint --deny-warnings`（556 文件 0 警 0 错）、`pnpm typecheck`、`pnpm i18n:check`、`account-pool.test.ts` + `realtime-cooldown-sync.test.ts` + `antigravity-turn-outcome.test.ts` + `antigravity-usage-limits.test.ts` **67/67 PASS**、`acp.test.ts` 跨账号限额轮换 **14/14 PASS**、`secret-scan.py` 0 违规、`smoke-packaged-server.mjs` **9/9 PASS**。
+- **交付产物与回退锚点**：
+  - 免重签轨道 1 热更包：`openmausbot-patches/updates/v0.1.181-hotupdate-086/`（`uiIndexSha256=982f84e3bc357490f824f05b25039b7805f27146aa7177bc98e17da7dd4d6a4c`，`serverEntrySha256=eb8a3640ce5830ef7483edf6d6641b2782da3009973ee11a10f9abea81c2ea04`）
+  - 回退锚点：`v0.1.181-hotupdate-085` 及 `openmausbot-sandbox/pre-086-backup/`。
+
+---
+
+## PATCH-087 · 实时订阅视图范围单调串行化、可见话题滞后自愈补拉与切回/聚焦清未读
+
+- **发布版本**：`v0.1.181-hotupdate-087`（`patchLevel: 87`，登记时间 `2026-12-23T03:50:00+08:00`）
+- **隔离构建提交**：`ef1b534`（基线 `4556df2`，净室重放 Tree SHA `f736d37acae23b81eee9c47d9977ea0c1e4381b5`）
+- **涉及正交专题补丁**：`TOPIC-04`（160 文件，`sha256=1869542786b1193e...`）、`TOPIC-11`（25 文件，`sha256=84742397ac865b44...`），14 份全集 `OVERLAPS=0`，604 个文件全覆盖；独立增量归档 `openmausbot-patches/records/0087-sse-scope-serialization-and-visible-lag-selfheal/0087-sse-scope-serialization-and-visible-lag-selfheal.patch`（SHA-256 `1fff29083d0d66794d76e4828cb1cf1c9221eda773d64d7b27ffad29467cb5f5`）
+- **核心改动**：
+  1. **SSE 视图范围单飞串行化与服务端单调序号门禁（`src/lib/live-events.ts`、`server/sse-view-scope.ts`、`server/index.ts`、`src/state/store.tsx`）**：为每个 SSE 连接引入严格单调递增的 `scopeSeq` 与单飞互斥（`inFlightViewScope`），彻底消除从房间主页（`threadMode: "none"`）切入话题（`threadMode: "subset"`）或 A→B→A 快速往返时并发请求乱序覆盖导致服务端静默丢弃实时消息的竞态；服务端 `shouldApplyScopeSeq` 对 `scopeSeq <= client.lastScopeSeq` 的迟到旧请求静默忽略且保持未传 `scopeSeq` 旧客户端 100% 向后兼容；`syncScope` 同步监听 `SIDEBAR_INLINE` 视口断点切换避免 `App.tsx` 与视图范围口径漂移。
+  2. **可见话题滞后自愈看门狗（`src/state/held-tails.ts`）**：新增 `visibleThreadSummaryLag` 与 `1500ms` 宽限期自愈定时器——当可见真实话题（严格排除 Room Home、空白新对话、切换中与未就绪分屏）的服务端摘要 `lastThreadOrderAt` 领先本地最新消息时间（`max(at, turnCompletedAt)`）且宽限期满仍未收到实时消息追平时，按 `expectedAt` 去重单次触发 `refreshStaleThread` 自动补齐末尾消息；正常实时送达路径 0 多余 HTTP 请求，切离、重连与卸载时完整清理定时器。
+  3. **显式切回房间话题与窗口重获焦点自动清未读（`src/state/read-visible.ts`、`src/state/store.tsx`）**：修正 `select` 显式携带 `roomView: "thread"` 时因 `roomFeedShows` 为真而跳过 `/api/groups/:id/read` 的缺陷，并新增 `reconcileVisibleReadOnFocus` 在窗口恢复可见且聚焦时复用既有 `markVisibleBotThreadsRead` / `markVisibleGroupThreadsRead` 规则自动清未读，严守手动「标为未读」（`markedUnread` / `heldUnread`）与 Room Home 隔离边界。
+- **验收与门禁证据**：
+  - **绘境前端交互边界复核**：**通过**（assignment `9fa8aead-88e9-4b9e-9e6f-89df50b5c4c6`，3 套前端专项测试 43/43 全绿 + `tsc --noEmit` 通过 + 0 元语义违规）。
+  - **合契协议契约与正交补丁终审**：**PASS**（assignment `f979f1ae-d6d5-4d9c-a9f4-77fd752c3e3b`，4 套测试 53/53 全绿，`oxlint` 0 警 0 错，`pnpm typecheck` 通过，`OVERLAPS=0`）。
+  - **净室构建全套门禁**：14 份正交补丁零冲突重放（Tree SHA `f736d37acae23b81eee9c47d9977ea0c1e4381b5` 100% 匹配）、`oxlint --deny-warnings` 557 文件 0 警 0 错、`pnpm typecheck` 0 错、`pnpm i18n:check` 16 语言通过、**111/111 套净室回归 Vitest（1266/1266 用例）全绿**、9/9 独立打包服务端冒烟全绿、`secret-scan.py`（补丁集 14 文件 + 热更包 352 文件 `violations=0`）。
+- **交付产物与回退锚点**：
+  - 免重签轨道 1 热更包：`openmausbot-patches/updates/v0.1.181-hotupdate-087/`（`uiIndexSha256=b68ae620ab3152d2ccef77b61852078d8e11e8cdf856f3558e5049d08f626eb7`，`serverEntrySha256=23410b729da64e723c36f93a041d22dbb0aafeed1492b7bf3d650654670fecb5`）
+  - 已登记 `manifest.json`（`latestHotUpdate = v0.1.181-hotupdate-087`）与 `patch-intents.json`，交由 `com.openmausbot.local-auto-updater`（`auto-update-watcher.py`）在全线程空闲时自动原子排空热重载；回退锚点：`v0.1.181-hotupdate-086`、`updates/v0.1.181-hotupdate-087/回退上一更新.command` 与 `openmausbot-sandbox/pre-087-backup/`。
+
+---
+
+## PATCH-088 · 双机分叉补丁无损合流（房间话题视图保持与聚焦未读同步、单专员多派工自动并行、外发分类器 ACP 标题去误判、IDE Markdown 全屏阅览与零重渲染 CSS `zoom` 缩放）
+
+- **发布版本**：`v0.1.181-hotupdate-088`（`patchLevel: 88`，登记时间 `2026-12-23T18:31:00+08:00`）
+- **隔离构建提交**：`58dda4c`（基线 `4556df2`，净室 14 专题重放 Tree SHA `1c6b3783e1712704f6dd5523bdff7dd5b6da50ab`）
+- **涉及正交专题补丁**：`TOPIC-01`（35 文件，`sha256=d706807565b5fd34...`）、`TOPIC-02`（49 文件，`sha256=e1898439f570ff95...`）、`TOPIC-03`（108 文件，`sha256=31aff430c7703d00...`）、`TOPIC-04`（160 文件，`sha256=ccdd854184dbe9ee...`）、`TOPIC-05`（86 文件，`sha256=1df5ad5ca610d381...`）、`TOPIC-07`（67 文件，`sha256=ddef586f9c0b233a...`）、`TOPIC-11`（25 文件，`sha256=8b4866f892a9901b...`）、`TOPIC-13`（27 文件，`sha256=4b481675b3363078...`），14 份全集 **`OVERLAPS=0`**，614 个文件全覆盖；独立增量归档 `openmausbot-patches/records/0088-dual-machine-divergence-convergence/0088-dual-machine-divergence-convergence.patch`（SHA-256 `ad5f23bfdccb343ba02d0833258fdbc59972fbfd5076e2053d89e46d2631ff8d`）
+- **双机 5 项分叉提交合流与语义去重摘要**（共同祖先 `PATCH-077` `7381ffb`；本机 `PATCH-078`~`087` 基线无损融合 Mac mini `91967f0` / `dcfefaa` / `b300bf7` / `f4d1021` / `facf4d3`）：
+  1. **Mac mini `91967f0`（mini `PATCH-079`）↔ 本机 `PATCH-084` / `PATCH-087` 语义去重与预快照修复（`TOPIC-03`、`TOPIC-04`）**：
+     - 合入 `SidebarGroupThreadList.tsx`、`focus-message.ts`、`use-read-shown-chat.ts`（及 `.dom.test.ts`）、`shown-chat-unread.ts`（及 `.test.ts`）与 `room-decoupled-tabs-ide.dom.test.ts`；
+     - 与本机 `PATCH-087` 在 `src/state/store.tsx` 与 `src/state/read-visible.ts` 语义融合：统一 `homeCapable = roomFeedShows || roomHomeAvailable` 判据，`reduceApp` `case "select"` 在省略 `action.roomView` 时保留 `state.roomViewByGroup[room.id]` 既有 `"thread"` 视图而不误跳回 Room Home；同时修复 `StoreProvider` 中 `rawDispatch` 同步更新 `stateRef.current` 导致乐观清未读后漏发 `POST /api/{bots,groups}/:id/read` 的顺序缺陷（改为读取 `stateBeforeAction` 预动作快照），与 `reconcileVisibleReadOnFocus` 互补覆盖主栏与右侧分屏且零重复请求。
+  2. **Mac mini `dcfefaa`（mini `PATCH-080`：单专员多派工自动并行与显式串行保留，`TOPIC-05`、`TOPIC-07`、`TOPIC-11`）**：
+     - 全量无损合入 `server/coordinator.ts`、`server/index.ts`（`threadExplicit` 区分省略 `thread` 自动并行与显式 `thread: "standing"` 串行）、`server/host/room-jobs.ts`（同回合多任务自动分叉并行 `roomLane`）、`server/runtime-coordinator.ts`（`thread: "new"` 免受同专员 `ALREADY_COMPLETED` 误拦）、`server/drivers/agents-catalog.ts` 及 4 份目录契约快照（+27 B，55 KB 会话预算与 `turn-prompt-budget` 均严格达标）；`server/runtime-coordinator.test.ts` 同步适配房间并行车道基线（135/135 全绿），与本机 `PATCH-081` 额度原地恢复及 `PATCH-082` 休眠扣除完全正交协同。
+  3. **Mac mini `b300bf7`（mini `PATCH-081`：外发工具分类器 ACP 路径/命令标题去误判，`TOPIC-13`）**：
+     - 全量无损合入 `packages/phone-protocol/src/outbound.ts`（`TOOL_IDENTIFIER = /^[A-Za-z0-9_.:-]+$/` 门禁）与 `server/turn-outcome.ts`（`outboundToolCandidate` 解包 `MCP Tool <id>` / `Run <id>` 展示前缀），消除含 `.local/share/` 的文件路径或 Shell 命令展示标题被误判为 `SHARE` 外发动作而阻断 Antigravity 中途切号/瞬时故障续跑的问题，同时对真实包装外发工具保持精确拦截；回归单测（`shared/outbound.test.ts`、`server/turn-outcome.test.ts`）已完成路径与专名通用化脱敏。
+  4. **Mac mini `f4d1021` + `facf4d3`（mini `PATCH-082` + `PATCH-083`：IDE Markdown 全屏阅读器与单挂载节点零重渲染原生 CSS `zoom` 视图缩放，`TOPIC-01`、`TOPIC-02`）**：
+     - 叠合两项提交净终态至 `EditorTabsPane.tsx`、`MarkdownPreviewPane.tsx`、`shared.tsx`、`src/styles.css` 与 `MarkdownPreviewPane.fullscreen.test.ts`：采用唯一持久离屏节点 `docMountNode` + `IsolatedMarkdownBody` 实现进出全屏与 `50%–250%` 原生 CSS `zoom` 缩放全程 `ChatMarkdown` 0 次重渲染；
+     - 对齐本机 `PATCH-078`~`080` 合成层与全局门禁规范：全屏阅读层改由 `<Layer modal>` + `data-native-view-overlay=""` 挂载以同步注册 `NativeOcclusionRegistry`（遮挡原生视图并接入 `useIsTopLayer()` 栈序键盘守卫），移除全屏顶栏未门控 `backdrop-blur-sm` 保持全仓 0 默认背景模糊，补齐桌面壳 `windowChrome` / `--rail-beside` 安全内边距，并统一整像素字号与 `copyText` 剪贴板辅助函数。
+- **验收与门禁证据**：
+  - **绘境前端交互与合成层边界复核**：**PASS**（assignment `c29dc949-98fc-4746-becb-56d8a5aaf341`，`tsc --noEmit` 0 错 + 6 套前端专项测试 52/52 全绿）。
+  - **合契协议契约、正交补丁与包体完整性终审**：**PASS**（assignment `da54a476-4ca2-45c3-b44b-fd1ee0f83be1`，14 专题 `OVERLAPS=0` + 清单与 35 份服务端文件 SHA-256 100% 匹配 + 9 套涉及单测 252/252 全绿 + 0 个人路径/专名/元语义违规）。
+  - **净室构建全套门禁**：纯净 `4556df2` 基线 14 份正交补丁零冲突重放（614 文件 `OVERLAPS=0`，Tree SHA `1c6b3783e1712704f6dd5523bdff7dd5b6da50ab` 100% 匹配）、`oxlint --deny-warnings` 566 文件 0 警 0 错、`pnpm typecheck` 0 错、`pnpm i18n:check` 16 语言（12,132 词条）通过、**111/111 套净室回归 Vitest（1,267/1,267 用例）全绿**、定向补充套件（`runtime-coordinator.test.ts` 135/135、`direct-coordination.e2e.test.ts` 并行/串行端到端、`turn-outcome.test.ts`、`outbound.test.ts`、`shown-chat-unread.test.ts`、`use-read-shown-chat.dom.test.ts`、`data-sheets.test.ts`、`agents-bridge-wire.test.ts` 45/45）全绿、`smoke-packaged-server.mjs` **9/9** 独立打包服务端冒烟全绿、`secret-scan.py`（补丁集 14 文件 + 归档 1 文件 + 热更包 351 文件 `violations=0`）、代码增量 0 个人路径 / 0 项目专名 / 0 元语义违规。
+- **交付产物与回退锚点**：
+  - 免重签轨道 1 热更包：`openmausbot-patches/updates/v0.1.181-hotupdate-088/`（`uiIndexSha256=c31ac65cfd463fff7e385a9e75f75e4618cb34a4896b074abe3e1ec4282424f5`，`serverEntrySha256=458b89d1074b93698deac706190f8e584362b5da94e7352610fa498496f70322`）
+  - 已登记 `manifest.json`（`latestHotUpdate = v0.1.181-hotupdate-088`）与 `patch-intents.json`，并同步预装至 `~/.openmausbot/local-updates/bundles/v0.1.181-hotupdate-088/`（不中断在途回合，由 `com.openmausbot.local-auto-updater` 在全线程空闲时自动原子排空热重载生效）；回退锚点：`v0.1.181-hotupdate-087`、`updates/v0.1.181-hotupdate-088/回退上一更新.command` 与 `openmausbot-sandbox/pre-088-backup/`。
+
+---
+
+## PATCH-089 · 定向回移 `/swarm` 多路并发工作流、`/burst` 静默兼容别名与运行中命令独立排队机制（`TOPIC-15`，`@合契` 复验 PASS · 已晋升 `updates/`）
+
+- **发布版本**：`v0.1.181-hotupdate-089`（`patchLevel: 89`，登记时间 `2026-12-27T06:15:51.710700+00:00`；**状态：`@合契` 终审 PASS，已随轨道 1 合拢晋升 `updates/v0.1.181-hotupdate-089/`**）
+- **隔离构建提交**：`0400287`（净室 15 专题重放 Tree SHA `1431e444d0bd30f411f4e538c8b6ed5c01e9c3e8`）
+- **涉及正交专题补丁**：新增 `TOPIC-15`（`patches/0015-swarm-workflow.patch`，SHA-256 `cf14f963ef334e2b0f0b3c8037f8d987ae52c70fcea59051c5c6bfe0ae388ff5`），连同原位刷新的既有专题共覆盖 `TOPIC-04`（160 文件）、`TOPIC-05`（86 文件）、`TOPIC-07`（67 文件）、`TOPIC-11`（25 文件）、`TOPIC-14`（25 文件）、`TOPIC-15`（34 文件）；**15 份专题全集 `OVERLAPS=0`，共 `648` 个唯一文件全覆盖**；独立增量归档 `openmausbot-patches/records/0089-swarm-workflow/0089-swarm-workflow.patch`（SHA-256 `0e89b32d07cdab3d78195a887fb80c831b3294af8140fbeeef59436323a2b501`）
+- **核心改动**：
+  1. **`/swarm` 命令与 `swarm` 工具回移及 `/burst` 静默兼容（上游 `#9893` / `5d6ddd106`）**：输入栏斜杠菜单与命令解析升级为 `/swarm`（保持 `v0.1.181` 既有 `/goal`、`/learn`、`/setup`、`/swarm`、`/fork` 命令集），旧输入 `/burst` 作为静默别名继续生效但不再出现于补全菜单；Agent MCP 工具面将 `burst` 升级为 `swarm`，并在 `server/drivers/agents-proxy.ts` 通过 `RENAMED_AGENTS_TOOLS = { burst: "swarm" }` 保持存量会话/提示词零中断兼容；同步重录 5 份 `agents-catalog-goldens/*.json` 契约快照（Antigravity CLI 55 KB 工具预算严格达标），并原地更新 `de`、`en`、`it`、`pt-br`、`zh-tw`、`zh` 存量词条与 `source-hashes.json` 48 项哈希。
+  2. **会话运行中斜杠命令独立排队与回复前缀展开（上游 `#10572` / `2bac78506`）**：新增 `server/turn-commands.ts`（完整保留 `v0.1.181` `/learn` 技能提炼分支 `parseLearnCommand`），统一收口 `isTurnCommand` 与 `expandTurnCommand`；`server/turn-admission.ts` 与 `server/index.ts` 对回合级命令标记 `ownTurn` 与 `coalesceIdentity`，确保用户在会话工作中发送 `/swarm`、`/goal`、`/learn` 时进入下一独立排队回合而非误注入在途回合 `steer`，并支持回复引用（`[Replying to ...]`）前缀下的斜杠命令展开（`server/commands-while-working.e2e.test.ts` 7/7 端到端实测通过）。
+  3. **Swarm 分片小模型 403 权限拒绝自动回退会话主模型（上游 `bb0d8cf3b`）**：`server/burst/runner.ts` 与 `server/index.ts` 在分片轻量模型遭遇 403 模型使用权拒绝时，通过 `quickFallback`（复用 `v0.1.181` `routeDirectTurn` 与 `store.switchTaskModel`）自动回退至当前对话主模型重跑分片（`server/burst/burst-refused-model.e2e.test.ts` 端到端实测通过）。
+  4. **`burst.maxParallel` 配置持久化补齐（上游 `#10103` / `14f109010`）**：修复 `server/config.ts` `saveConfig()` 漏写 `burst` 配置节的问题，补齐 `v0.1.181` 全量 50 项 `CONFIG_PATCH_FIELDS` 往返持久化单测。
+- **验收与门禁证据**：
+  - **Step 0 基线对齐**：`v0.1.181-hotupdate-088`（14 专题 614 文件，`OVERLAPS=0`）已完整同步对齐至 `~/.openmausbot/remote-sync/openmausbot-plugin-system/patchset/`。
+  - **沙箱与净室全套门禁（全部退出码 0）**：纯净 `4556df2` 基线 15 份正交补丁零冲突重放（`648` 文件 `OVERLAPS=0`，Tree SHA `1431e444d0bd30f411f4e538c8b6ed5c01e9c3e8` 100% 匹配）、代码本体纯净扫描（0 元语义 / 0 个人路径）、`pnpm typecheck` 0 错、`pnpm i18n:check` 16 语种（12,132 词条）通过、`oxlint --deny-warnings` 0 警 0 错、定向 `/swarm` + `/burst` + 运行中命令排队单测/DOM/E2E 与净室全量回归 Vitest 全部通过、`smoke-packaged-server.mjs` **9/9** 独立打包服务端冒烟通过、`secret-scan.py`（远端同步仓与候选包双端 `violations=0`）。
+- **候选产物与回退锚点**：
+  - 免重签轨道 1 热更包：`openmausbot-patches/updates/v0.1.181-hotupdate-089/`（`uiIndexSha256=8a691ff374e29d3190406639bd8639e2f38e887fe91cd9f0b8f07947c669dae7`，`serverEntrySha256=0428c74f63e24a3a03fe8a5dc59b21f45ac1b8aaa36dd12cf0f891097b7728f8`）；`TOPIC-15` 后续随 `PATCH-091` 刷新至 `b11407b3c7aa5628465aa57e1786104409729926683645139c86816c05f7f2f5`；
+  - 回退锚点：线上保持 `v0.1.181-hotupdate-088` 不变，沙箱与补丁集改前完整快照存于 `openmausbot-sandbox/pre-089-backup/`（含 git 备份分支 `backup/pre-089-sandbox-live`）。
+
+---
+
+## PATCH-090 · 定向回移并安全加固 Script Skill Burgers 受限脚本工作流与轨道 1 内置技能叠加验签（`TOPIC-16`，`@合契` 复验 PASS · 已晋升 `updates/`）
+
+- **发布版本**：`v0.1.181-hotupdate-090`（`patchLevel: 90`，登记时间 `2026-12-27T06:54:27.472321+00:00`；**状态：`@甄技` 路由门禁与 `@合契` 终审 PASS，已正式晋升 `updates/v0.1.181-hotupdate-090/`**）
+- **隔离构建提交**：`fdc8b24`（净室 16 专题重放 Tree SHA `bbe9f5c282e7ab873b0008b4daa5d50239a8fcd7`）
+- **涉及正交专题补丁**：新增 `TOPIC-16`（`patches/0016-script-skill-burgers.patch`，21 独占文件，SHA-256 `ff659bc86de310d6bdadc397b3f6980769d92ac86b2129684d4fe771d175dede`），原位刷新 `TOPIC-07`（67 文件，SHA-256 `13076fcb9ecba3b3ab7cc53f1965ebbf9303b97d1353b81b92383d28082670c4`）与 `TOPIC-11`（25 文件）；**16 份专题全集 `OVERLAPS=0`，共 `669` 个唯一文件**；独立增量归档 `openmausbot-patches/records/0090-script-skill-burgers/0090-script-skill-burgers.patch`（27 文件，SHA-256 `cdc9dfd0afb5276fa19057a4c4d0082ac38a4c5b46793d9c12bb36bebb997323`）。
+- **核心改动**：
+  1. **受限脚本工作流引擎（上游 `#8736` + `psychoscript@0.12.0`）**：支持在私有审阅技能的 `references/script.md` 中编写受限 JS 程序并通过 `run_workflow` 执行；`step.app/shell/browser/file` 非幂等单次执行，`ask.ai/decide` 触发 HMAC-SHA256 封印快照暂停、跨进程单次恢复（`take-once`，24h TTL）与跨版本 `journal` 确定性回放；联合工具目录金标重算后全档位均严格满足 `ANTIGRAVITY_CLI_TOOL_BUDGET = 55,000 B`。
+  2. **R1~R6 安全治理与 `@甄技` 路由门禁修订**：强制仅启用私有技能可运行脚本、核验 `context_scope` 拉回守卫、非 Full Access 模式 Fail-Closed 阻断 `step.shell` / `step.file` / 写操作 `step.app`、自动技能复盘保留名禁写 `references/script.md`、`step.shell.cwd` `realpathSync` 防符号链接逃逸与 `ask.*` 脱敏截断；吸纳 `@甄技` 12 词 `skills/script-burgers/manifest.json`（正例召回 100%、9,118 历史负例 0% 误注）与 `SKILL.md`（`2,471 B <= 2,500 B`）两处行为措辞微调。
+  3. **D3 轨道 1 免重签 `skills/` 叠加与四脚本闭环**：升级 `build-local-update.sh`、`apply-local-update.py`、`publish-remote.sh`、`pull-and-apply.sh` 与 `server/skill-library.ts`，实现热更包 `skills/` 全量 SHA-256 Fail-Closed 验签、远端 tarball 随包同步，并将 `skills/` 规范摘要绑定进 `server/index.js`（保持纯 UI 热更零重启快路径的同时，确保纯 `skills/` 改动自动推进 `serverEntrySha256` 触发空闲重载）。
+- **验收与候选产物**：纯净 `4556df2` 16 专题重放、`oxlint --deny-warnings`（600 文件 0 警告）、`pnpm typecheck`、`pnpm i18n:check`、净室 Vitest **117/117 套（1,305/1,305 用例）**、`smoke-packaged-server.mjs` **9/9** 与 `secret-scan.py` 全部退出码 `0`；正式归档包位于 `openmausbot-patches/updates/v0.1.181-hotupdate-090/`（`uiIndexSha256=8a691ff374e29d3190406639bd8639e2f38e887fe91cd9f0b8f07947c669dae7`，`serverEntrySha256=9484dd6974796f75e66428bece5b31d13d50f8429131104a476a61d20d051540`）。
+
+---
+
+## PATCH-091 · 定向回移 Brave 独立浏览器自动发现、专属配置隔离与切换优雅退场（`TOPIC-17`，`@合契` 复验 PASS · 已正式发布并排空激活）
+
+- **发布版本**：`v0.1.181-hotupdate-091`（`patchLevel: 91`，正式晋升时间 `2026-12-27T07:05:29.997455+00:00`；**状态：`@合契` 终审 PASS，已晋升 `updates/v0.1.181-hotupdate-091/`、发布远端 GitHub Release 并通过 `apply-local-update.py --drain-reload` 安全排空激活**）
+- **隔离构建提交**：`aa41eaf`（净室 17 专题重放 Tree SHA `a824b351e10cc6dc55439f881a44d785690f42e6`）
+- **涉及正交专题补丁**：新增 `TOPIC-17`（`patches/0017-brave-independent-browser.patch`，29 独占文件，SHA-256 `f08c94f5f89f410fafce473ba813bba8c755539fccc873000e05f3228cf64a7e`），连同原位刷新 `TOPIC-05`（86 文件，SHA-256 `949ab2d1b440815f7ee7a9dbe58242bfd6483ac8ddcc7b38f28a8f017fb4a2a7`）、`TOPIC-11`（25 文件，SHA-256 `cc7dc0bc75456aefa238a723ca7b0db2bf7346080e5d15cf054b201b0c149c70`）、`TOPIC-14`（25 文件，SHA-256 `8840440d47bf0a8b87dfec55c8886820c1333a44a80da9495a63ce0b5769edb1`）、`TOPIC-15`（34 文件，SHA-256 `b11407b3c7aa5628465aa57e1786104409729926683645139c86816c05f7f2f5`）；**17 份专题全集 `OVERLAPS=0`，共 `698` 个唯一文件（`669 + 29`）**；独立增量归档 `openmausbot-patches/records/0091-brave-independent-browser/0091-brave-independent-browser.patch`（48 文件，SHA-256 `1da6511c3713727cbaf9888d9389dc83929bcbb8cebb67c77591710cb0128f12`）。
+- **核心改动**：
+  1. **跨平台 Brave 发现与 macOS 单次探测缓存（上游 `#10856` `dcae0c03b` + `98a34e7cd` + `6162db6df`）**：支持 macOS / Linux / Windows 已安装 Brave 发现，macOS LaunchServices 仅首次读取缓存不作周期轮询；当环境显式指定 `OMB_CHROME_PATH` 或 `AGENT_BROWSER_EXECUTABLE_PATH` 时自动退让算子配置。
+  2. **双引擎独立配置目录隔离与 `browserRetirement` 退场协调器**：在 `ChromeEngine`（`@brave` 后缀）与 `agent-browser`（`-brave` 目录后缀）中将 Brave 与 Chrome 用户数据目录物理隔离（桌面内嵌 Pane 共享应用自带 Chromium 分区并在双端均停止后单次清理）；新增 `server/host/browser-retirement.ts` 确保引擎/浏览器切换与登出期间旧浏览器彻底退出后再放行后续会话请求，登出时同步清除未选中浏览器的镜像登录目录。
+  3. **设置页 `BotBrowserRow` 16 语种接入**：在 `PlacePages.tsx`（`DesktopsPage`）与 `BrowserSettingsRows.tsx` 挂载 `BotBrowserRow`，补齐 16 语种 `settings.browser.*` 词条与 `source-hashes.json` 校验哈希。
+- **验收与候选产物**：纯净 `4556df2` 17 专题重放、`oxlint --deny-warnings`（628 文件 0 警告）、`pnpm typecheck`、`pnpm i18n:check`（16 语种 12,136 词条）、净室 Vitest **128/128 套通过（1,614/1,614 用例，另 1 套真实 Brave 进程 E2E 按环境变量门控跳过）**、`smoke-packaged-server.mjs` **9/9** 与 `secret-scan.py` 全部退出码 `0`；正式热更包位于 `openmausbot-patches/updates/v0.1.181-hotupdate-091/`（`uiIndexSha256=6c77488be38db887f7599fd64244b995eb4a64ec3800918ff4fa1c0013795a75`，`serverEntrySha256=eca41e8fe230efa9f8e41bdd53ddb97b6c560ba3918cd0a7020c4f66b86b4304`）；改前完整回退备份位于 `openmausbot-sandbox/pre-090-backup/`（及沙箱分支 `backup/pre-090-sandbox-live`、`backup/pre-091-sandbox-live`）。

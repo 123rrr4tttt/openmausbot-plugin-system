@@ -1,0 +1,220 @@
+{
+  "version": 1,
+  "departments": {
+    "": {
+      "default": [],
+      "roleRules": [
+        {
+          "pattern": "疾行|通用快跑",
+          "flags": "i",
+          "skills": [
+            "refactor-roadmap"
+          ]
+        },
+        {
+          "pattern": "刊印|PDF|讲义|排版|LaTeX|文献翻译",
+          "flags": "i",
+          "skills": [
+            "latex-math-paper-workbench",
+            "pdf-layout-translation"
+          ]
+        },
+        {
+          "pattern": "汇同|融合|版本同步",
+          "flags": "i",
+          "skills": [
+            "refactor-roadmap",
+            "research-decision-log-writer"
+          ]
+        },
+        {
+          "pattern": "MausBot|主线路由",
+          "flags": "i",
+          "skills": [
+            "architecture-review",
+            "repo-analyzer",
+            "research-program-router"
+          ]
+        },
+        {
+          "pattern": "续衡|可用性|线程恢复",
+          "flags": "i",
+          "skills": [
+            "ci-failure-triage",
+            "cross-service-debugger"
+          ]
+        }
+      ]
+    },
+    "设计与娱乐部": {
+      "default": [
+        "architecture-review",
+        "compositional-api-design"
+      ],
+      "roleRules": [
+        {
+          "pattern": "试玩|验收|测试",
+          "flags": "i",
+          "skills": [
+            "algebraic-property-testing",
+            "pr-reviewer"
+          ]
+        },
+        {
+          "pattern": "游铸|开发工程师|程序",
+          "flags": "i",
+          "skills": [
+            "compositional-api-design",
+            "effect-interpreter-development",
+            "refactor-roadmap"
+          ]
+        },
+        {
+          "pattern": "算衡|构律|数值|物理|世界设定",
+          "flags": "i",
+          "skills": [
+            "algebraic-property-testing",
+            "symmetric-field-architecture-method"
+          ]
+        },
+        {
+          "pattern": "造趣|首席|统筹",
+          "flags": "i",
+          "skills": [
+            "architecture-review",
+            "compositional-api-design",
+            "research-decision-log-writer"
+          ]
+        }
+      ]
+    },
+    "项目开发": {
+      "default": [
+        "architecture-review",
+        "compositional-api-design",
+        "refactor-roadmap"
+      ],
+      "roleRules": [
+        {
+          "pattern": "试筹|实验管线|验收|验成",
+          "flags": "i",
+          "skills": [
+            "algebraic-property-testing",
+            "ci-failure-triage",
+            "pr-reviewer"
+          ]
+        },
+        {
+          "pattern": "快码|筑核|编码|核心系统",
+          "flags": "i",
+          "skills": [
+            "compositional-api-design",
+            "effect-interpreter-development",
+            "refactor-roadmap"
+          ]
+        },
+        {
+          "pattern": "接榫|集成|接合",
+          "flags": "i",
+          "skills": [
+            "compositional-api-design",
+            "cross-service-debugger",
+            "shared-implementation-context"
+          ]
+        }
+      ]
+    },
+    "概念/形式/数学/哲学研发": {
+      "default": [
+        "definition-chain-workbench",
+        "math-paper-deep-reading",
+        "proof-checker"
+      ],
+      "roleRules": [
+        {
+          "pattern": "明径|数学背景导师|导读",
+          "flags": "i",
+          "skills": [
+            "concept-analogy-explainer",
+            "definition-chain-workbench",
+            "math-paper-deep-reading"
+          ]
+        },
+        {
+          "pattern": "格物|社会环节物理|对称场",
+          "flags": "i",
+          "skills": [
+            "definition-chain-workbench",
+            "math-paper-deep-reading",
+            "symmetric-field-architecture-method"
+          ]
+        },
+        {
+          "pattern": "演呈|呈示编译|实验逼近",
+          "flags": "i",
+          "skills": [
+            "algebraic-property-testing",
+            "definition-chain-workbench",
+            "functorial-programming-foundations",
+            "math-paper-deep-reading",
+            "proof-checker"
+          ]
+        },
+        {
+          "pattern": "验契|矩尺|Otto|代码形式化|数学形式化|首席数学家|Lean",
+          "flags": "i",
+          "skills": [
+            "descent-obstruction-harness",
+            "proof-checker",
+            "site-sheaf-construction-lab"
+          ]
+        }
+      ]
+    },
+    "科学布尔什维理论": {
+      "default": [
+        "concept-genealogy-mapper",
+        "dialectical-tension-finder",
+        "theory-bridge-auditor"
+      ]
+    },
+    "后勤": {
+      "default": [
+        "architecture-review",
+        "refactor-roadmap"
+      ],
+      "roleRules": [
+        {
+          "pattern": "司巡|规整|日常巡检|构建与环境治理",
+          "flags": "i",
+          "skills": []
+        },
+        {
+          "pattern": "合契|插件契约|补丁收验",
+          "flags": "i",
+          "skills": [
+            "algebraic-property-testing",
+            "pr-reviewer",
+            "security-best-practices"
+          ]
+        },
+        {
+          "pattern": "Koda|守护|后端维护",
+          "flags": "i",
+          "skills": [
+            "ci-failure-triage",
+            "cross-service-debugger",
+            "security-best-practices"
+          ]
+        }
+      ]
+    },
+    "工具开发": {
+      "default": [
+        "compositional-api-design",
+        "effect-interpreter-development",
+        "functorial-programming-foundations"
+      ]
+    }
+  }
+}

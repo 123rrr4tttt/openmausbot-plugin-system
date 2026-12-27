@@ -1,0 +1,3063 @@
+diff --git a/server/chat-notices.ts b/server/chat-notices.ts
+index ea7ed5a..ff7fdb1 100644
+--- a/server/chat-notices.ts
++++ b/server/chat-notices.ts
+@@ -9,6 +9,7 @@ export const CHAT_NOTICE = {
+   "chat.notice.restartInterrupted": "turn interrupted — OpenMausBot restarted",
+   "chat.notice.savedToThread": "Saved to this thread",
+   "chat.notice.resumingAfterRestart": "Resuming after a restart",
++  "chat.notice.resumingAfterLimit": "Resuming work interrupted by usage limit",
+   "chat.notice.cutOffByRestart": "{name} was cut off by a restart; resuming",
+   "chat.notice.stalled": "no activity for {minutes} minutes — the turn was stopped",
+   "chat.notice.stalledCommand": "the command `{command}` ran for {minutes} minutes without finishing and looks stuck — the turn was stopped",
+diff --git a/server/coordinator.ts b/server/coordinator.ts
+index 1c88862..c528b8c 100644
+--- a/server/coordinator.ts
++++ b/server/coordinator.ts
+@@ -249,6 +249,11 @@ export interface Coordinator {
+   /** True when a parked assignment took the text as its answer: the host must not start an ordinary turn. */
+   answer(threadId: string, text: string): boolean;
+   awaitingAnswer(threadId: string): boolean;
++  /** Reopens a quota-interrupted assignment in-place while keeping any parent assignments waiting on its completion. */
++  reopenForQuotaRecovery(
++    id: string,
++    continuation: { note: string; handoffPath?: string },
++  ): { ok: true; reopened: HandoffView; waitingAncestors: HandoffView[] } | { ok: false; reason: string };
+ }
+ 
+ /** A plan's limit on handing out work. */
+diff --git a/server/index.ts b/server/index.ts
+index 58ec2a0..d687828 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -466,7 +466,7 @@ import { screenFrameHash, screenSurfaceForTool, screenTouchingTool, settledFrame
+ import { asSchedule, RoutineRequestService } from "./routine-requests.ts"; import { ownerSpokeOnly } from "./cloud-routine-level.ts"; import { routineRunCard, routineRunFallbackText } from "./routine-run-card.ts";
+ import { activeRoutinesContext } from "./active-routines-context.ts";
+ import { createRefusedHandoffs } from "./host/refused-handoffs.ts"; import { createRefusedLending } from "./host/refused-lending.ts"; import { automationContextText, createAutomationReports, newestAutomationLines, routineRunNeedsReview } from "./automation-reports.ts"; import { createAutomationDestinations } from "./automation-destinations.ts"; import { createTeamRoutines } from "./host/team-routines.ts"; import { botOwner } from "../shared/bot-owner.ts"; import { forgetMember } from "./bot-owners.ts"; import { createProactive } from "./host/proactive.ts"; import { createFirstHourHooks, startFirstHour, welcomeDonePatch } from "./host/first-hour-host.ts"; import { greetingMessage } from "./host/first-hour.ts"; import { READ_AND_DRAFT_PARTS, READ_AND_DRAFT_REFUSAL, READ_AND_DRAFT_TOOLS, recordsAnswer } from "./read-and-draft.ts"; import { createPresenceRoutes } from "./routes/presence.ts"; import { needsYouNow } from "./today.ts"; import { createTeamPresenceHost } from "./host/team-presence-host.ts";
+-import { engineLabel, LimitResetClock, nearLimitNote } from "./limit-resets.ts"; import { loadPlanUsage, planAccountsFromInstances } from "./plan-usage.ts"; import { LimitFailovers, limitBackupAllowed } from "./limit-failover.ts"; import { createLimitResetRoutes } from "./routes/limit-resets.ts";
++import { engineLabel, LimitResetClock, nearLimitNote } from "./limit-resets.ts"; import { loadPlanUsage, planAccountsFromInstances } from "./plan-usage.ts"; import { LimitFailovers, limitBackupAllowed } from "./limit-failover.ts"; import { createLimitResetRoutes } from "./routes/limit-resets.ts"; import { createQuotaRecoveryService } from "./quota-recovery.ts"; import { createQuotaRecoveryRoutes } from "./routes/quota-recovery.ts";
+ import { parseTriggerRequest, triggerTarget } from "./trigger-tools.ts"; import { WebhookRequestError, WebhookRequestService } from "./webhook-requests.ts"; import { createAppTriggerHost } from "./app-trigger-host.ts";
+ import { appliesNow, directApply, UNDO_STALE, type DirectApply } from "./direct-apply.ts";
+ import { createTeamMemoryRequests } from "./team-memory-requests.ts";
+@@ -4005,7 +4005,11 @@ const titleHandedThread = createHandedThreadTitle({ store, gate: threadTitleGate
+       const group = parent.groupId ? store.group(parent.groupId) : undefined;
+       if (parent.groupId ? !group || !store.groupTaskByThread(group.id, parent.threadId) : !store.taskByThread(parent.botId, parent.threadId)) return;
+       const bot = store.bot(child.botId);
+-      if (store.messagesFor(parent.threadId).some(m => m.roomRequest?.id === child.id && m.roomRequest.phase === "result")) return;
++      const priorResult = store.messagesFor(parent.threadId).findLast(m => m.roomRequest?.id === child.id && m.roomRequest.phase === "result");
++      if (priorResult) {
++        if (priorResult.tool?.ok !== false || child.status !== "completed") return;
++        store.patchMessage(parent.threadId, priorResult.id, { roomRequest: undefined });
++      }
+       const problem = roomHandoffProblem(child, parent);
+       store.appendMessage(parent.threadId, {
+         role: "bot", kind: "activity",
+@@ -9922,6 +9926,90 @@ ROUTES.push(createPerfDiagnosticsRoutes({ text: perf.text, bots: perf.bots, stor
+   threadTitle: (botId, threadId) => store.bot(botId) && !store.bot(botId)!.hidden ? store.taskByThread(botId, threadId)?.title ?? null : null,
+   onRelease: (engine, model) => { limitTakeover.release(engine, model); limitFailovers.release(engine, model); },
+   created: (id, auth) => cloudRoutineAuthors?.wrote(id, auth.kind === "session" ? actorKey(auth) : CLOUD_NOBODY_KEY) }));
++const quotaRecoveryService = createQuotaRecoveryService({
++  store,
++  coordinator,
++  routines: () => routines,
++  visibleFor: (auth) => visibleTo(viewerFor(auth)),
++  turnSelection: (botId, threadId) => turnSelection(botId, threadId),
++  engineName,
++  alignLimits: async (force) => {
++    if (force) await limitClock.refresh(true);
++    else await limitClock.alignNow({ swrBudgetMs: 50 });
++  },
++  engineBlockedUntil: (instanceId, model) => limitClock.blockedUntil(instanceId, model),
++  modelHeld: (selection) => limitTakeover.modelHeld(selection),
++  poolHasReadyAlternative: (instanceId, model) => Boolean(getAccountPoolController(instanceId)?.hasReadyAlternative(model)),
++  hasReadyBackup: (bot, threadId, selection) => {
++    const threadBot = store.projectBotForTask(bot.id, threadId) ?? bot;
++    return quotaSwitchEnabled()
++      ? limitTakeover.backups(bot.id, selection, "engine", approvalModeFor(threadBot)).length > 0
++      : startupBackups(threadBot, cfg.automaticRecovery).length > 0;
++  },
++  releaseHold: (instanceId, model) => {
++    if (!model) limitClock.release(instanceId);
++    limitTakeover.release(instanceId, model);
++    limitFailovers.release(instanceId, model);
++  },
++  threadBusy,
++  threadSettling: (threadId) => settlingTurns.has(threadId),
++  threadQueued: (botId, threadId) => queuedThreadPosition(botId, threadId) !== null,
++  groupThreadIsWorking,
++  roomThreadIds,
++  originForUserMessage: (line) =>
++    line ? requestWorkOrigin({ guest: false, line }) : undefined,
++  resumeDirectTurn: async ({ bot, threadId, userMessage, continuationText, origin }) => {
++    if (continuationText !== undefined) {
++      await startTurn(bot.id, continuationText, {
++        threadId,
++        cardContinuation: true,
++        continuesRun: true,
++        ...(userMessage ? { requestMessageId: userMessage.id } : {}),
++        ...(origin ? { origin } : {}),
++        unattended: isUnattended(bot.id, threadId),
++      });
++      return;
++    }
++    if (!userMessage) throw new Error("No original request message found to resume");
++    await startTurn(bot.id, userMessage.text ?? "", {
++      threadId,
++      userMessage,
++      unattended: isUnattended(bot.id, threadId),
++    });
++  },
++  resumeRoomTurn: async ({ group, bot, threadId, continuationText }) => {
++    const operation = Object.assign(beginGroupTurnOperation(group.id, threadId, [bot.id]), {
++      speaking: false,
++      personStarted: true,
++      continuesRun: true,
++    });
++    const run = (groupQueues.get(threadId) ?? Promise.resolve()).catch(() => {}).then(async () => {
++      if (operation.cancelled) return;
++      const available = await waitForChatRoomMember(operation, threadId, bot);
++      if (available !== "run") return;
++      operation.speaking = true;
++      await runGroupMemberTurn(
++        group.id,
++        threadId,
++        bot.id,
++        0,
++        new Set(),
++        continuationText,
++        undefined,
++        () => operation.cancelled,
++        () => groupProviderHandshakeStarted(operation),
++        () => groupProviderHandshakeSettled(operation),
++        undefined,
++        undefined,
++        operation,
++      );
++    }).finally(() => {
++      finishGroupTurnOperation(group.id, operation);
++    });
++    groupQueues.set(threadId, run.catch(() => {}));
++  },
++});
++ROUTES.push(createQuotaRecoveryRoutes(quotaRecoveryService));
+ 
+ let webhookIngress: WebhookIngress | null = null;
+ let webhookIngressError: string | null = null;
+diff --git a/server/quota-recovery.test.ts b/server/quota-recovery.test.ts
+new file mode 100644
+index 0000000..fa9b337
+--- /dev/null
++++ b/server/quota-recovery.test.ts
+@@ -0,0 +1,324 @@
++import { readFileSync, rmSync } from "node:fs";
++import { afterEach, describe, expect, it, vi } from "vitest";
++
++import { failedTurnTool } from "../shared/failed-turn.ts";
++import { DATA_DIR } from "./config.ts";
++import type { ModelSelection } from "./contracts.ts";
++import { createCoordinator, type ComposedTurn, type HandoffView, type HostTurnResult } from "./coordinator.ts";
++import { closeMessageDb } from "./message-db.ts";
++import { createQuotaRecoveryService, inspectThreadQuotaLeaf, isQuotaFailureTool } from "./quota-recovery.ts";
++import type { RequestAuth } from "./request-auth.ts";
++import { Store } from "./store.ts";
++
++const LOOPBACK_AUTH: RequestAuth = { kind: "loopback", scopes: ["admin", "client"] };
++const defaultSelection = (): ModelSelection => ({ instanceId: "antigravity", model: "gemini-4-carbon" });
++
++describe("quota-recovery service", () => {
++  afterEach(() => {
++    closeMessageDb();
++    rmSync(DATA_DIR, { recursive: true, force: true });
++  });
++
++  it("classifies quota failures accurately while rejecting auth, setup, and non-quota tool errors", () => {
++    expect(
++      isQuotaFailureTool(
++        failedTurnTool(
++          "This Google Gemini (Antigravity) account has reached its usage limit, which resets Dec 22, 9:14 PM (Asia/Shanghai).",
++          { limitResetsAt: 1_800_000_000_000 },
++        ),
++      ),
++    ).toMatchObject({ resetsAt: 1_800_000_000_000 });
++
++    expect(
++      isQuotaFailureTool({
++        name: "error: Antigravity needs a Google account — choose Sign in with Google in engine setup",
++        ok: false,
++        setup: true,
++      }),
++    ).toBeNull();
++
++    expect(
++      isQuotaFailureTool({
++        name: "error: ENOSPC: no space left on device, disk quota exceeded",
++        ok: false,
++      }),
++    ).toBeNull();
++  });
++
++  it("detects active-leaf quota interruption even with a trailing digest row, and ignores threads superseded by newer user/bot turns", () => {
++    const store = new Store(defaultSelection);
++    const bot = store.patchBot(store.createBot().id, { name: "Architect", modelSelection: defaultSelection() })!;
++    const threadId = bot.threadId;
++
++    const u1 = store.appendMessage(threadId, { role: "user", kind: "text", text: "Build the compiler pass" });
++    store.appendMessage(threadId, {
++      role: "bot",
++      kind: "activity",
++      turnId: "turn-1",
++      tool: { name: "cargo check", itemId: "tool-1", ok: true, output: "Finished dev" },
++    });
++    store.appendMessage(threadId, {
++      role: "bot",
++      kind: "activity",
++      turnId: "turn-1",
++      turnSucceeded: false,
++      tool: failedTurnTool("This Claude account has reached its usage limit.", { limitResetsAt: 1_900_000_000_000 }),
++    });
++    store.appendMessage(threadId, {
++      role: "bot",
++      kind: "digest",
++      turnId: "turn-1",
++      text: "[digest] · tools: shell ×1",
++    });
++
++    const leaf = inspectThreadQuotaLeaf(store.activePath(threadId));
++    expect(leaf).not.toBeNull();
++    expect(leaf?.userMessage?.id).toBe(u1.id);
++    expect(leaf?.hasPartialWork).toBe(true);
++    expect(leaf?.toolCount).toBe(1);
++
++    // Once a user sends a follow-up or a later turn succeeds, it is no longer a pending quota interruption.
++    store.appendMessage(threadId, { role: "user", kind: "text", text: "Never mind, switch approach" });
++    expect(inspectThreadQuotaLeaf(store.activePath(threadId))).toBeNull();
++  });
++
++  it("resumes 0-tool direct turns in-place reusing userMessage and mid-turn direct turns via handoff continuation without appending synthetic user messages", async () => {
++    const store = new Store(defaultSelection);
++    const bot = store.patchBot(store.createBot().id, { name: "Builder", modelSelection: defaultSelection() })!;
++    const directZeroThread = bot.threadId;
++    const midTurnTask = store.createTask(bot.id, "Mid-turn task")!;
++    const midTurnThread = midTurnTask.threadId;
++
++    const uZero = store.appendMessage(directZeroThread, { role: "user", kind: "text", text: "Draft architecture note" });
++    store.appendMessage(directZeroThread, {
++      role: "bot",
++      kind: "activity",
++      turnSucceeded: false,
++      tool: failedTurnTool("Quota exceeded for metric: generate_content, please retry later."),
++    });
++
++    const uMid = store.appendMessage(midTurnThread, { role: "user", kind: "text", text: "Run multi-step refactor" });
++    store.appendMessage(midTurnThread, {
++      role: "bot",
++      kind: "activity",
++      turnId: "t-mid",
++      tool: { name: "rg -n foo src", itemId: "call-1", ok: true, input: '{"q":"foo"}', output: "src/a.ts:1" },
++    });
++    store.appendMessage(midTurnThread, {
++      role: "bot",
++      kind: "activity",
++      turnId: "t-mid",
++      turnSucceeded: false,
++      tool: failedTurnTool("This account has reached its usage limit."),
++    });
++
++    const coordinator = createCoordinator({
++      dataDir: ":memory:",
++      wrote: () => queueMicrotask(() => coordinator.tick()),
++      host: {
++        validate: () => undefined,
++        busy: () => false,
++        run: async () => ({ ok: true, text: "done" }),
++        report: () => {},
++        changed: () => {},
++        names: () => ({ requester: "User", assignee: bot.name }),
++        park: () => {},
++        levelOf: () => ({ level: "full" }),
++        chiefOf: () => false,
++      },
++    });
++
++    const resumedCalls: Array<{ threadId: string; userMessageId?: string; continuationText?: string }> = [];
++    const service = createQuotaRecoveryService({
++      store,
++      coordinator,
++      routines: () => undefined,
++      now: () => 1_700_000_000_000,
++      visibleFor: () => ({ bot: () => true, thread: () => true }),
++      turnSelection: () => bot.modelSelection,
++      engineName: () => "Antigravity",
++      alignLimits: async () => {},
++      engineBlockedUntil: () => null,
++      modelHeld: () => null,
++      poolHasReadyAlternative: () => true,
++      hasReadyBackup: () => false,
++      releaseHold: () => {},
++      threadBusy: () => false,
++      threadSettling: () => false,
++      threadQueued: () => false,
++      groupThreadIsWorking: () => false,
++      roomThreadIds: (g) => [g.threadId],
++      originForUserMessage: () => ({ kind: "user", request: "Run multi-step refactor" }),
++      resumeDirectTurn: async ({ threadId, userMessage, continuationText }) => {
++        resumedCalls.push({ threadId, userMessageId: userMessage?.id, continuationText });
++      },
++      resumeRoomTurn: async () => {},
++    });
++
++    const report = await service.scan(LOOPBACK_AUTH);
++    expect(report.summary).toMatchObject({ total: 2, readyCount: 2, coolingCount: 0 });
++
++    const exec = await service.execute(LOOPBACK_AUTH, { mode: "ready" });
++    expect(exec.started).toHaveLength(2);
++    expect(resumedCalls).toHaveLength(2);
++
++    const zeroCall = resumedCalls.find((c) => c.threadId === directZeroThread)!;
++    expect(zeroCall.userMessageId).toBe(uZero.id);
++    expect(zeroCall.continuationText).toBeUndefined();
++    // Zero synthetic user messages added!
++    expect(store.activePath(directZeroThread).filter((m) => m.role === "user")).toHaveLength(1);
++
++    const midCall = resumedCalls.find((c) => c.threadId === midTurnThread)!;
++    expect(midCall.userMessageId).toBe(uMid.id);
++    expect(midCall.continuationText).toContain("Every step recorded before the interruption is listed in ");
++    const handoffMatch = /listed in (\/[^\s]+); read it/.exec(midCall.continuationText!);
++    expect(handoffMatch).not.toBeNull();
++    const handoffContent = readFileSync(handoffMatch![1]!, "utf8");
++    expect(handoffContent).toContain("rg -n foo src");
++    // Zero synthetic user messages added!
++    expect(store.activePath(midTurnThread).filter((m) => m.role === "user")).toHaveLength(1);
++
++    coordinator.close();
++  });
++
++  it("recovers parent-child delegation trees bottom-up: resumes quota-failed leaf children first while holding parent waiting until children settle", async () => {
++    const store = new Store(defaultSelection);
++    const parentBot = store.patchBot(store.createBot().id, { name: "Coordinator", modelSelection: defaultSelection() })!;
++    const workerBot = store.patchBot(store.createBot().id, { name: "Worker", modelSelection: defaultSelection() })!;
++    const workerTask = store.createTask(workerBot.id, "Worker slice")!;
++
++    store.appendMessage(parentBot.threadId, { role: "user", kind: "text", text: "Coordinate parallel analysis" });
++
++    let workerShouldFailQuota = true;
++    const runOrder: Array<{ botId: string; resumed: boolean; turn: ComposedTurn["turn"]; text: string }> = [];
++
++    const coordinator = createCoordinator({
++      dataDir: ":memory:",
++      wrote: () => queueMicrotask(() => coordinator.tick()),
++      host: {
++        validate: () => undefined,
++        busy: () => false,
++        run: async (node: HandoffView, resumed: boolean, _signal: AbortSignal, composed: ComposedTurn): Promise<HostTurnResult> => {
++          runOrder.push({ botId: node.botId, resumed, turn: composed.turn, text: composed.text });
++          if (node.botId === workerBot.id && workerShouldFailQuota) {
++            return {
++              ok: false,
++              text: "This Antigravity account has reached its usage limit.",
++              failure: { text: "This Antigravity account has reached its usage limit." },
++            };
++          }
++          return { ok: true, text: node.botId === workerBot.id ? "Worker slice completed" : "Parent synthesized final answer" };
++        },
++        report: () => {},
++        changed: () => {},
++        names: (node) => ({ requester: parentBot.name, assignee: node.botId === workerBot.id ? workerBot.name : parentBot.name }),
++        park: () => {},
++        levelOf: () => ({ level: "full" }),
++        chiefOf: () => false,
++      },
++    });
++
++    // Start parent root turn and enqueue child assignment to workerBot
++    coordinator.beginTurn({
++      id: "root-1",
++      address: { botId: parentBot.id, threadId: parentBot.threadId },
++      brief: "Coordinate parallel analysis",
++      level: "full",
++      origin: { kind: "user", request: "Coordinate parallel analysis" },
++    });
++    const { node: childNode } = coordinator.enqueue(
++      { botId: parentBot.id, threadId: parentBot.threadId },
++      "root-1",
++      undefined,
++      { botId: workerBot.id, threadId: workerTask.threadId },
++      "Analyze module A",
++      { reply: "resume" },
++    );
++    coordinator.endTurn("root-1", { ok: true, text: "Dispatched worker" });
++
++    // Drive coordinator so child runs and fails on quota, then parent wakes and also fails on quota
++    coordinator.tick();
++    await vi.waitFor(() => {
++      expect(coordinator.node(childNode.id)?.status).toBe("failed");
++    });
++    store.appendMessage(workerTask.threadId, {
++      role: "bot",
++      kind: "activity",
++      turnSucceeded: false,
++      tool: failedTurnTool("This Antigravity account has reached its usage limit."),
++    });
++
++    // Simulate parent also hitting quota or settling after child failure
++    coordinator.tick();
++    await vi.waitFor(() => {
++      expect(["completed", "failed"]).toContain(coordinator.node("root-1")?.status);
++    });
++
++    let blockedUntil: number | null = 1_800_000_000_000;
++    const service = createQuotaRecoveryService({
++      store,
++      coordinator,
++      routines: () => undefined,
++      now: () => 1_700_000_000_000,
++      visibleFor: () => ({ bot: () => true, thread: () => true }),
++      turnSelection: () => parentBot.modelSelection,
++      engineName: () => "Antigravity",
++      alignLimits: async () => {},
++      engineBlockedUntil: () => blockedUntil,
++      modelHeld: () => null,
++      poolHasReadyAlternative: () => false,
++      hasReadyBackup: () => false,
++      releaseHold: () => {
++        blockedUntil = null;
++      },
++      threadBusy: () => false,
++      threadSettling: () => false,
++      threadQueued: () => false,
++      groupThreadIsWorking: () => false,
++      roomThreadIds: (g) => [g.threadId],
++      originForUserMessage: () => undefined,
++      resumeDirectTurn: async () => {
++        throw new Error("Should not call direct turn on parent while child assignment is pending recovery");
++      },
++      resumeRoomTurn: async () => {},
++    });
++
++    // 1. While still cooling, scan reports ONLY the leaf child assignment (parent is suppressed/waiting!) as cooling
++    const coolingReport = await service.scan(LOOPBACK_AUTH);
++    expect(coolingReport.items).toHaveLength(1);
++    expect(coolingReport.items[0]).toMatchObject({
++      id: `assignment:${childNode.id}`,
++      kind: "assignment",
++      botId: workerBot.id,
++      readiness: "cooling",
++      parentWaiting: true,
++    });
++
++    // Ready-only execute skips cooling item without hitting the provider
++    const skipped = await service.execute(LOOPBACK_AUTH, { mode: "ready" });
++    expect(skipped.started).toHaveLength(0);
++    expect(skipped.skippedCooling).toEqual([`assignment:${childNode.id}`]);
++
++    // 2. Quota becomes available; execute one-click recovery!
++    blockedUntil = null;
++    workerShouldFailQuota = false;
++    runOrder.length = 0;
++
++    const recovered = await service.execute(LOOPBACK_AUTH, { mode: "ready" });
++    expect(recovered.started).toEqual([`assignment:${childNode.id}`]);
++
++    // Verify bottom-up execution order: Worker runs FIRST (continued), then Parent automatically resumes AFTER Worker finishes!
++    await vi.waitFor(() => {
++      expect(coordinator.node(childNode.id)?.status).toBe("completed");
++      expect(coordinator.node("root-1")?.status).toBe("completed");
++    });
++    expect(runOrder.map((r) => `${r.botId}:${r.resumed}`)).toEqual([
++      `${workerBot.id}:false`,
++      `${parentBot.id}:true`,
++    ]);
++    expect(runOrder[0]!.text).toContain("stopped when its AI reached a usage limit");
++    expect(runOrder[1]!.text).toContain("Worker slice completed");
++
++    coordinator.close();
++  });
++});
+diff --git a/server/quota-recovery.ts b/server/quota-recovery.ts
+new file mode 100644
+index 0000000..a4c40b7
+--- /dev/null
++++ b/server/quota-recovery.ts
+@@ -0,0 +1,816 @@
++import { failedTurnCause } from "../shared/failed-turn.ts";
++import {
++  looksLikeQuotaLimitText,
++  type QuotaInterruptedItem,
++  type QuotaReadiness,
++  type QuotaRecoveryExecuteRequest,
++  type QuotaRecoveryExecuteResult,
++  type QuotaRecoveryReport,
++} from "../shared/quota-recovery.ts";
++import { trialCreditKind } from "../shared/trial-credit.ts";
++import { noticeTool } from "./chat-notices.ts";
++import type { ModelSelection } from "./contracts.ts";
++import type { Coordinator, HandoffView } from "./coordinator.ts";
++import { classifyError } from "./drivers/retry.ts";
++import { hostFaultOf } from "./host-fault.ts";
++import { signedOutStop, type ModelHold } from "./host/limit-takeover.ts";
++import type { WorkOrigin } from "./peer-provenance.ts";
++import type { RequestAuth } from "./request-auth.ts";
++import type { RoutineManager, RoutineRun } from "./routines.ts";
++import type { BotRecord, GroupRecord, Message, Store } from "./store.ts";
++import { writeTurnHandoff } from "./turn-continuation.ts";
++
++export const QUOTA_RECOVERY_NOTE =
++  "Your previous turn here stopped when its AI reached a usage limit; this turn continues that same request from where it stopped. First check what was already done (files, edits, commands, messages) so nothing is done twice, then finish the remaining work.";
++
++export interface QuotaRecoveryVisibility {
++  bot(botId: string): boolean;
++  thread(threadId: string): boolean;
++}
++
++export interface QuotaRecoveryServiceDeps {
++  store: Store;
++  coordinator: Coordinator;
++  routines: () => RoutineManager | undefined;
++  now?: () => number;
++  visibleFor(auth: RequestAuth): QuotaRecoveryVisibility;
++  turnSelection(botId: string, threadId: string): ModelSelection | undefined;
++  engineName(instanceId: string): string;
++  alignLimits(force?: boolean): Promise<void>;
++  engineBlockedUntil(instanceId: string, model?: string): number | null;
++  modelHeld(selection: ModelSelection): ModelHold | null;
++  poolHasReadyAlternative(instanceId: string, model?: string): boolean;
++  hasReadyBackup(bot: BotRecord, threadId: string, selection: ModelSelection): boolean;
++  releaseHold(instanceId: string, model?: string): void;
++  threadBusy(botId: string, threadId: string): boolean;
++  threadSettling(threadId: string): boolean;
++  threadQueued(botId: string, threadId: string): boolean;
++  groupThreadIsWorking(groupId: string, threadId: string): boolean;
++  roomThreadIds(group: GroupRecord): string[];
++  originForUserMessage(message: Message | undefined): WorkOrigin | undefined;
++  resumeDirectTurn(input: {
++    bot: BotRecord;
++    threadId: string;
++    userMessage: Message | undefined;
++    continuationText?: string;
++    origin?: WorkOrigin;
++  }): Promise<void>;
++  resumeRoomTurn(input: {
++    group: GroupRecord;
++    bot: BotRecord;
++    threadId: string;
++    continuationText: string;
++  }): Promise<void>;
++  onChanged?(): void;
++}
++
++interface LeafQuotaInspection {
++  errorMessage: Message;
++  errorIndex: number;
++  cause: string;
++  resetsAt: number | null;
++  userMessage: Message | undefined;
++  hasPartialWork: boolean;
++  toolCount: number;
++  handoffMessages: Array<{
++    role: string;
++    content?: unknown;
++    tool_calls?: Array<{ function?: { name?: string; arguments?: string } }>;
++  }>;
++}
++
++export function isQuotaErrorText(raw: string | null | undefined): boolean {
++  if (!raw) return false;
++  const text = raw.trim();
++  if (!text) return false;
++  if (hostFaultOf(text) !== null || trialCreditKind(text) !== null || signedOutStop(undefined, text)) return false;
++  if (
++    /\b(?:disk quota exceeded|EDQUOT|ENOSPC|no space left on device|turn limit|step cap|request budget exhausted|signed out|sign in again|needs a google account)\b/i.test(
++      text,
++    )
++  ) {
++    return false;
++  }
++  return classifyError({ text }).reason === "quota" || looksLikeQuotaLimitText(text);
++}
++
++export function isQuotaFailureTool(tool: Message["tool"] | undefined): { cause: string; resetsAt: number | null } | null {
++  if (!tool || tool.ok !== false || tool.setup || tool.place || tool.claudeUpdate) return null;
++  const cause = failedTurnCause(tool.name);
++  if (cause === null) return null;
++  if (trialCreditKind(cause) !== null || signedOutStop(undefined, cause)) return null;
++  const resetsAt = typeof tool.limitResetsAt === "number" && Number.isFinite(tool.limitResetsAt) ? tool.limitResetsAt : null;
++  const code = tool.nameCode ?? "";
++  const matched =
++    resetsAt !== null ||
++    code.startsWith("chat.notice.usageLimit") ||
++    code.startsWith("chat.notice.claudeLimit") ||
++    code === "chat.notice.claudeExtraUsage" ||
++    code === "chat.notice.acpQuietUsageLimit" ||
++    isQuotaErrorText(cause);
++  return matched ? { cause, resetsAt } : null;
++}
++
++function isBenignPostErrorRow(row: Message, failedTurnId: string | undefined): boolean {
++  if (row.role === "user" || row.turnSucceeded === true) return false;
++  if (row.kind === "digest" || row.kind === "compaction") return true;
++  if (row.kind === "options") return Boolean(row.card?.quotaSwitch);
++  if (row.kind === "activity") {
++    if (row.tool?.itemId) return false;
++    if (row.tool && failedTurnCause(row.tool.name) !== null) return false;
++    if (row.tool?.nameCode === "chat.notice.resumingAfterLimit" || row.tool?.nameCode === "chat.notice.resumingAfterRestart") {
++      return false;
++    }
++    return !row.turnId || !failedTurnId || row.turnId === failedTurnId;
++  }
++  if (row.kind === "text") {
++    return Boolean(failedTurnId && row.turnId === failedTurnId);
++  }
++  return false;
++}
++
++export function inspectThreadQuotaLeaf(path: readonly Message[], botId?: string): LeafQuotaInspection | null {
++  if (path.length === 0) return null;
++  let errorIndex = -1;
++  let parsed: { cause: string; resetsAt: number | null } | null = null;
++  for (let i = path.length - 1; i >= 0; i -= 1) {
++    const row = path[i]!;
++    if (row.role === "user" || row.turnSucceeded === true) return null;
++    if (row.role === "bot" && row.kind === "activity" && row.tool) {
++      if (botId && row.from?.botId && row.from.botId !== botId) {
++        continue;
++      }
++      const match = isQuotaFailureTool(row.tool);
++      if (match) {
++        errorIndex = i;
++        parsed = match;
++        break;
++      }
++      if (failedTurnCause(row.tool.name) !== null || row.tool.itemId) {
++        if (!botId || !row.from?.botId || row.from.botId === botId) return null;
++      }
++    }
++    if (row.role === "bot" && row.kind === "text" && row.text?.trim()) {
++      if (!botId || !row.from?.botId || row.from.botId === botId) {
++        // Keep scanning backwards in case the error activity row was recorded before a same-turn summary;
++        // post-error validation below rejects if this text came from a newer turn after the error.
++      }
++    }
++  }
++  if (errorIndex < 0 || !parsed) return null;
++  const errorMessage = path[errorIndex]!;
++  for (let j = errorIndex + 1; j < path.length; j += 1) {
++    const after = path[j]!;
++    if (botId && after.from?.botId && after.from.botId !== botId) continue;
++    if (!isBenignPostErrorRow(after, errorMessage.turnId)) return null;
++  }
++
++  let userIndex = -1;
++  for (let i = errorIndex - 1; i >= 0; i -= 1) {
++    const row = path[i]!;
++    if (row.role === "user" && row.kind === "text" && row.text?.trim()) {
++      userIndex = i;
++      break;
++    }
++  }
++  const userMessage = userIndex >= 0 ? path[userIndex] : undefined;
++  const sliceStart = userIndex >= 0 ? userIndex + 1 : 0;
++  const handoffMessages: LeafQuotaInspection["handoffMessages"] = [];
++  let toolCount = 0;
++  let textCount = 0;
++  for (let i = sliceStart; i < errorIndex; i += 1) {
++    const row = path[i]!;
++    if (botId && row.from?.botId && row.from.botId !== botId) continue;
++    if (errorMessage.turnId && row.turnId && row.turnId !== errorMessage.turnId) continue;
++    if (row.role === "bot" && row.kind === "activity" && row.tool?.itemId) {
++      toolCount += 1;
++      handoffMessages.push({
++        role: "assistant",
++        tool_calls: [{ function: { name: row.tool.name, arguments: row.tool.input ?? row.tool.summary ?? "" } }],
++      });
++      handoffMessages.push({
++        role: "tool",
++        content: JSON.stringify({ ok: row.tool.ok !== false, output: (row.tool.output ?? "").slice(0, 220) }),
++      });
++    } else if (row.role === "bot" && row.kind === "text" && row.text?.trim()) {
++      textCount += 1;
++      handoffMessages.push({ role: "assistant", content: row.text });
++    }
++  }
++
++  return {
++    errorMessage,
++    errorIndex,
++    cause: parsed.cause,
++    resetsAt: parsed.resetsAt,
++    userMessage,
++    hasPartialWork: toolCount > 0 || textCount > 0,
++    toolCount,
++    handoffMessages,
++  };
++}
++
++const ENDED_STATUS: ReadonlySet<HandoffView["status"]> = new Set(["completed", "failed", "cancelled"]);
++
++interface InternalCandidate {
++  item: QuotaInterruptedItem;
++  leaf?: LeafQuotaInspection;
++  assignment?: HandoffView;
++  routineRun?: RoutineRun;
++}
++
++function summarizeError(cause: string): string {
++  const firstLine = cause.split("\n", 1)[0]?.trim() ?? cause.trim();
++  return firstLine.length > 220 ? `${firstLine.slice(0, 219).trimEnd()}…` : firstLine;
++}
++
++function hasNewerProgressAfter(path: readonly Message[], timestamp: number): boolean {
++  for (let i = path.length - 1; i >= 0; i -= 1) {
++    const row = path[i]!;
++    if (row.at <= timestamp + 1_000) break;
++    if (row.role === "user" || row.turnSucceeded === true) return true;
++    if (row.role === "bot" && row.kind === "activity" && row.tool?.itemId) return true;
++  }
++  return false;
++}
++
++export function composeDirectQuotaContinuation(taskText: string, handoffPath: string | null): string {
++  const base = taskText.trim()
++    ? `${QUOTA_RECOVERY_NOTE}\n\nOriginal request:\n${taskText.trim().slice(0, 6_000)}`
++    : QUOTA_RECOVERY_NOTE;
++  return handoffPath
++    ? `${base}\n\nEvery step recorded before the interruption is listed in ${handoffPath}; read it before acting.`
++    : base;
++}
++
++export function createQuotaRecoveryService(deps: QuotaRecoveryServiceDeps) {
++  const now = deps.now ?? Date.now;
++  const inFlight = new Set<string>();
++
++  const isDirectThreadBusy = (botId: string, threadId: string): boolean =>
++    deps.threadBusy(botId, threadId) || deps.threadSettling(threadId) || deps.threadQueued(botId, threadId);
++
++  const dismissOpenQuotaCards = (threadId: string): void => {
++    for (const msg of deps.store.messagesFor(threadId)) {
++      if (msg.card?.quotaSwitch && !msg.card.answered && !msg.card.dismissed) {
++        deps.store.patchMessage(threadId, msg.id, {
++          card: { ...msg.card, answered: "unavailable", dismissed: true },
++        });
++      }
++    }
++  };
++
++  const clearSupersededChildFailureCards = (child: HandoffView, ancestors: readonly HandoffView[]): void => {
++    const parent = ancestors[0];
++    if (!parent) return;
++    for (const msg of deps.store.messagesFor(parent.threadId)) {
++      if (msg.roomRequest?.id === child.id && msg.roomRequest.phase === "result" && msg.tool?.ok === false) {
++        deps.store.patchMessage(parent.threadId, msg.id, { roomRequest: undefined });
++      }
++    }
++  };
++
++  const evaluateReadiness = (
++    bot: BotRecord,
++    threadId: string,
++    leafResetsAt: number | null,
++    currentNow: number,
++  ): { selection: ModelSelection; aiName: string; readiness: QuotaReadiness; resetsAt: number | null } => {
++    const selection = deps.turnSelection(bot.id, threadId) ?? bot.modelSelection;
++    const { instanceId, model } = selection;
++    const aiName = deps.engineName(instanceId);
++    const poolReady = deps.poolHasReadyAlternative(instanceId, model);
++    const backupReady = !poolReady && deps.hasReadyBackup(bot, threadId, selection);
++    const engineUntil = deps.engineBlockedUntil(instanceId, model);
++    const heldModel = deps.modelHeld(selection);
++    const modelUntil = heldModel && heldModel.until > currentNow ? (heldModel.resetsAt ?? heldModel.until) : null;
++    const activeBlocks = [engineUntil, modelUntil].filter(
++      (value): value is number => typeof value === "number" && Number.isFinite(value) && value > currentNow,
++    );
++    if (poolReady || backupReady || activeBlocks.length === 0) {
++      return {
++        selection,
++        aiName,
++        readiness: "ready",
++        resetsAt: leafResetsAt && leafResetsAt > currentNow ? leafResetsAt : null,
++      };
++    }
++    const maxBlock = Math.max(
++      ...activeBlocks,
++      ...(leafResetsAt && leafResetsAt > currentNow ? [leafResetsAt] : []),
++    );
++    return {
++      selection,
++      aiName,
++      readiness: "cooling",
++      resetsAt: Number.isFinite(maxBlock) ? maxBlock : null,
++    };
++  };
++
++  const buildHandoffForLeaf = (
++    threadId: string,
++    model: string,
++    taskText: string,
++    leaf: LeafQuotaInspection | undefined,
++  ): string | null => {
++    if (!leaf || !leaf.hasPartialWork) return null;
++    return writeTurnHandoff({
++      threadId,
++      turnId: leaf.errorMessage.turnId ?? leaf.errorMessage.id,
++      model,
++      failure: leaf.cause,
++      toolCalls: leaf.toolCount,
++      task: taskText,
++      messages: leaf.handoffMessages,
++    });
++  };
++
++  const collectCandidates = (auth: RequestAuth): InternalCandidate[] => {
++    const visible = deps.visibleFor(auth);
++    const currentNow = now();
++    const candidates: InternalCandidate[] = [];
++    const routineThreads = new Set<string>();
++    const suppressedParentThreads = new Set<string>();
++    const coveredThreadBots = new Set<string>();
++
++    const routineMgr = deps.routines();
++    if (routineMgr) {
++      for (const run of routineMgr.listRuns()) {
++        if (run.threadId) routineThreads.add(run.threadId);
++      }
++      for (const run of routineMgr.listQuotaFailedRuns(isQuotaErrorText)) {
++        const bot = deps.store.bot(run.botId);
++        if (!bot || bot.hidden || !visible.bot(bot.id)) continue;
++        const threadId = run.threadId ?? run.resultsThreadId ?? run.sourceThreadId ?? bot.threadId;
++        if (!threadId || !visible.thread(threadId)) continue;
++        if (inFlight.has(`routine:${run.id}`) || isDirectThreadBusy(bot.id, threadId)) continue;
++        const endedAt = run.finishedAt ?? run.createdAt;
++        if (run.threadId && hasNewerProgressAfter(deps.store.activePath(run.threadId), endedAt)) continue;
++        const leaf = run.threadId ? inspectThreadQuotaLeaf(deps.store.activePath(run.threadId)) : null;
++        const status = evaluateReadiness(bot, threadId, leaf?.resetsAt ?? null, currentNow);
++        const id = `routine:${run.id}`;
++        coveredThreadBots.add(`${bot.id}:${threadId}`);
++        candidates.push({
++          routineRun: run,
++          ...(leaf ? { leaf } : {}),
++          item: {
++            id,
++            kind: "routine",
++            botId: bot.id,
++            botName: bot.name,
++            threadId,
++            routineRunId: run.id,
++            title: run.routineName,
++            instanceId: status.selection.instanceId,
++            aiName: status.aiName,
++            model: status.selection.model,
++            interruptedAt: endedAt,
++            resetsAt: status.resetsAt,
++            readiness: status.readiness,
++            hasPartialWork: Boolean(run.partial || leaf?.hasPartialWork),
++            errorSummary: summarizeError(run.error ?? leaf?.cause ?? "Usage limit reached"),
++          },
++        });
++      }
++    }
++
++    const allNodes = deps.coordinator.all();
++    const byRoot = new Map<string, HandoffView[]>();
++    const childrenByParent = new Map<string, HandoffView[]>();
++    for (const node of allNodes) {
++      const list = byRoot.get(node.rootId) ?? [];
++      list.push(node);
++      byRoot.set(node.rootId, list);
++      if (node.parentId) {
++        const kids = childrenByParent.get(node.parentId) ?? [];
++        kids.push(node);
++        childrenByParent.set(node.parentId, kids);
++      }
++    }
++
++    const descendantsOf = (id: string): HandoffView[] => {
++      const out: HandoffView[] = [];
++      const queue = [...(childrenByParent.get(id) ?? [])];
++      while (queue.length > 0) {
++        const cur = queue.shift()!;
++        out.push(cur);
++        const kids = childrenByParent.get(cur.id);
++        if (kids) queue.push(...kids);
++      }
++      return out;
++    };
++
++    const isQuotaFailedNode = (node: HandoffView, leaf: LeafQuotaInspection | null): boolean => {
++      if (node.status !== "failed") return false;
++      if (node.outcome && node.outcome !== "provider_error" && node.outcome !== "budget") return false;
++      return isQuotaErrorText(node.result) || isQuotaErrorText(node.outcomeDetail) || leaf !== null;
++    };
++
++    for (const nodes of byRoot.values()) {
++      const root = nodes.find((n) => !n.parentId);
++      if (!root || root.goalRunId) continue;
++      if (
++        nodes.every((n) => ENDED_STATUS.has(n.status)) &&
++        hasNewerProgressAfter(deps.store.activePath(root.threadId), root.lastProgressAt ?? root.createdAt)
++      ) {
++        continue;
++      }
++
++      const recoverableChildren: Array<{ node: HandoffView; bot: BotRecord; leaf: LeafQuotaInspection | null }> = [];
++      for (const node of nodes) {
++        if (!node.parentId || node.mode === "notify") continue;
++        const desc = descendantsOf(node.id);
++        if (desc.some((d) => !ENDED_STATUS.has(d.status))) continue;
++        const path = deps.store.activePath(node.threadId);
++        const leaf = inspectThreadQuotaLeaf(path, node.groupId ? node.botId : undefined);
++        if (desc.some((d) => isQuotaFailedNode(d, null))) continue;
++        if (!isQuotaFailedNode(node, leaf)) continue;
++        if (!leaf && hasNewerProgressAfter(path, node.lastProgressAt ?? node.createdAt)) continue;
++        const bot = deps.store.bot(node.botId);
++        if (!bot || bot.hidden || !visible.bot(bot.id) || !visible.thread(node.threadId)) continue;
++        const busy = node.groupId
++          ? deps.groupThreadIsWorking(node.groupId, node.threadId)
++          : isDirectThreadBusy(bot.id, node.threadId);
++        if (busy || inFlight.has(`assignment:${node.id}`)) continue;
++        recoverableChildren.push({ node, bot, leaf });
++      }
++
++      if (recoverableChildren.length > 0) {
++        const byId = new Map(nodes.map((n) => [n.id, n]));
++        for (const { node, bot, leaf } of recoverableChildren) {
++          let parentId = node.parentId;
++          while (parentId) {
++            const anc = byId.get(parentId);
++            if (!anc) break;
++            suppressedParentThreads.add(anc.threadId);
++            coveredThreadBots.add(`${anc.botId}:${anc.threadId}`);
++            parentId = anc.parentId;
++          }
++          coveredThreadBots.add(`${bot.id}:${node.threadId}`);
++          const status = evaluateReadiness(bot, node.threadId, leaf?.resetsAt ?? null, currentNow);
++          const taskTitle = node.groupId
++            ? deps.store.groupTaskByThread(node.groupId, node.threadId)?.title ?? deps.store.group(node.groupId)?.name
++            : deps.store.taskByThread(bot.id, node.threadId)?.title;
++          const id = `assignment:${node.id}`;
++          candidates.push({
++            assignment: node,
++            ...(leaf ? { leaf } : {}),
++            item: {
++              id,
++              kind: "assignment",
++              botId: bot.id,
++              botName: bot.name,
++              threadId: node.threadId,
++              ...(node.groupId ? { groupId: node.groupId } : {}),
++              assignmentId: node.id,
++              title: taskTitle || bot.name,
++              instanceId: status.selection.instanceId,
++              aiName: status.aiName,
++              model: status.selection.model,
++              interruptedAt: leaf?.errorMessage.at ?? node.lastProgressAt ?? node.createdAt,
++              resetsAt: status.resetsAt,
++              readiness: status.readiness,
++              hasPartialWork: Boolean(leaf?.hasPartialWork || node.executions > 1),
++              parentWaiting: true,
++              errorSummary: summarizeError(leaf?.cause ?? (node.result || "Usage limit reached")),
++            },
++          });
++        }
++        continue;
++      }
++
++      const rootKids = childrenByParent.get(root.id) ?? [];
++      if (
++        rootKids.length > 0 &&
++        rootKids.every((c) => ENDED_STATUS.has(c.status)) &&
++        !routineThreads.has(root.threadId)
++      ) {
++        const bot = deps.store.bot(root.botId);
++        if (!bot || bot.hidden || !visible.bot(bot.id) || !visible.thread(root.threadId)) continue;
++        const busy = root.groupId
++          ? deps.groupThreadIsWorking(root.groupId, root.threadId)
++          : isDirectThreadBusy(bot.id, root.threadId);
++        if (busy) continue;
++        const leaf = inspectThreadQuotaLeaf(deps.store.activePath(root.threadId), root.groupId ? bot.id : undefined);
++        if (!leaf || !isQuotaFailedNode(root, leaf)) continue;
++        const id = root.groupId
++          ? `room:${root.groupId}:${root.threadId}:${bot.id}`
++          : `direct:${bot.id}:${root.threadId}`;
++        if (inFlight.has(id)) continue;
++        coveredThreadBots.add(`${bot.id}:${root.threadId}`);
++        const status = evaluateReadiness(bot, root.threadId, leaf.resetsAt, currentNow);
++        const title = root.groupId
++          ? deps.store.groupTaskByThread(root.groupId, root.threadId)?.title ?? deps.store.group(root.groupId)?.name
++          : deps.store.taskByThread(bot.id, root.threadId)?.title;
++        candidates.push({
++          assignment: root,
++          leaf,
++          item: {
++            id,
++            kind: root.groupId ? "room" : "direct",
++            botId: bot.id,
++            botName: bot.name,
++            threadId: root.threadId,
++            ...(root.groupId ? { groupId: root.groupId } : {}),
++            assignmentId: root.id,
++            title: title || bot.name,
++            instanceId: status.selection.instanceId,
++            aiName: status.aiName,
++            model: status.selection.model,
++            interruptedAt: leaf.errorMessage.at,
++            resetsAt: status.resetsAt,
++            readiness: status.readiness,
++            hasPartialWork: true,
++            errorSummary: summarizeError(leaf.cause),
++          },
++        });
++      }
++    }
++
++    for (const bot of deps.store.bots) {
++      if (bot.hidden || !visible.bot(bot.id)) continue;
++      for (const task of deps.store.tasks(bot.id)) {
++        if (task.archivedAt || task.routineRunId) continue;
++        const { threadId } = task;
++        if (
++          routineThreads.has(threadId) ||
++          suppressedParentThreads.has(threadId) ||
++          coveredThreadBots.has(`${bot.id}:${threadId}`) ||
++          !visible.thread(threadId)
++        ) {
++          continue;
++        }
++        const id = `direct:${bot.id}:${threadId}`;
++        if (inFlight.has(id) || isDirectThreadBusy(bot.id, threadId)) continue;
++        if (deps.coordinator.inThread(threadId, { open: true }).length > 0) continue;
++        const path = deps.store.activePath(threadId);
++        const leaf = inspectThreadQuotaLeaf(path);
++        if (!leaf || !leaf.userMessage) continue;
++        const status = evaluateReadiness(bot, threadId, leaf.resetsAt, currentNow);
++        coveredThreadBots.add(`${bot.id}:${threadId}`);
++        candidates.push({
++          leaf,
++          item: {
++            id,
++            kind: "direct",
++            botId: bot.id,
++            botName: bot.name,
++            threadId,
++            title: task.title || bot.name,
++            instanceId: status.selection.instanceId,
++            aiName: status.aiName,
++            model: status.selection.model,
++            interruptedAt: leaf.errorMessage.at,
++            resetsAt: status.resetsAt,
++            readiness: status.readiness,
++            hasPartialWork: leaf.hasPartialWork,
++            errorSummary: summarizeError(leaf.cause),
++          },
++        });
++      }
++    }
++
++    for (const group of deps.store.groups) {
++      for (const threadId of deps.roomThreadIds(group)) {
++        if (!visible.thread(threadId) || suppressedParentThreads.has(threadId)) continue;
++        if (deps.groupThreadIsWorking(group.id, threadId)) continue;
++        if (deps.coordinator.inThread(threadId, { open: true }).length > 0) continue;
++        const path = deps.store.activePath(threadId);
++        if (path.length === 0) continue;
++        for (const memberId of group.memberIds) {
++          if (coveredThreadBots.has(`${memberId}:${threadId}`)) continue;
++          const bot = deps.store.bot(memberId);
++          if (!bot || bot.hidden || !visible.bot(bot.id)) continue;
++          const id = `room:${group.id}:${threadId}:${bot.id}`;
++          if (inFlight.has(id)) continue;
++          const leaf = inspectThreadQuotaLeaf(path, bot.id);
++          if (!leaf) continue;
++          const roomRoots = deps.coordinator
++            .inThread(threadId)
++            .filter((n) => !n.parentId && n.botId === bot.id && n.status === "failed");
++          const roomRoot = roomRoots.at(-1);
++          if (!leaf.userMessage && !roomRoot) continue;
++          const status = evaluateReadiness(bot, threadId, leaf.resetsAt, currentNow);
++          const title = deps.store.groupTaskByThread(group.id, threadId)?.title ?? group.name;
++          coveredThreadBots.add(`${bot.id}:${threadId}`);
++          candidates.push({
++            leaf,
++            ...(roomRoot ? { assignment: roomRoot } : {}),
++            item: {
++              id,
++              kind: "room",
++              botId: bot.id,
++              botName: bot.name,
++              threadId,
++              groupId: group.id,
++              ...(roomRoot ? { assignmentId: roomRoot.id } : {}),
++              title: title || group.name,
++              instanceId: status.selection.instanceId,
++              aiName: status.aiName,
++              model: status.selection.model,
++              interruptedAt: leaf.errorMessage.at,
++              resetsAt: status.resetsAt,
++              readiness: status.readiness,
++              hasPartialWork: leaf.hasPartialWork,
++              errorSummary: summarizeError(leaf.cause),
++            },
++          });
++        }
++      }
++    }
++
++    candidates.sort((a, b) => b.item.interruptedAt - a.item.interruptedAt);
++    return candidates;
++  };
++
++  const toReport = (candidates: readonly InternalCandidate[]): QuotaRecoveryReport => {
++    const items = candidates.map((c) => c.item);
++    let readyCount = 0;
++    let coolingCount = 0;
++    let earliestResetAt: number | null = null;
++    for (const item of items) {
++      if (item.readiness === "ready") {
++        readyCount += 1;
++      } else {
++        coolingCount += 1;
++        if (item.resetsAt !== null && (earliestResetAt === null || item.resetsAt < earliestResetAt)) {
++          earliestResetAt = item.resetsAt;
++        }
++      }
++    }
++    return {
++      checkedAt: now(),
++      items,
++      summary: {
++        total: items.length,
++        readyCount,
++        coolingCount,
++        earliestResetAt,
++      },
++    };
++  };
++
++  const scan = async (auth: RequestAuth, refresh = false): Promise<QuotaRecoveryReport> => {
++    await deps.alignLimits(refresh);
++    return toReport(collectCandidates(auth));
++  };
++
++  const executeCandidate = async (candidate: InternalCandidate): Promise<{ ok: true } | { ok: false; reason: string; active?: true }> => {
++    const { item, leaf, assignment, routineRun } = candidate;
++    if (inFlight.has(item.id)) return { ok: false, reason: "Already resuming", active: true };
++    const bot = deps.store.bot(item.botId);
++    if (!bot || bot.hidden) return { ok: false, reason: "Bot is unavailable" };
++    if (item.groupId) {
++      if (deps.groupThreadIsWorking(item.groupId, item.threadId)) {
++        return { ok: false, reason: "Conversation is already working", active: true };
++      }
++    } else if (isDirectThreadBusy(bot.id, item.threadId)) {
++      return { ok: false, reason: "Conversation is already working", active: true };
++    }
++
++    inFlight.add(item.id);
++    try {
++      if (routineRun && item.kind === "routine") {
++        const mgr = deps.routines();
++        const resumed = mgr?.resumeQuotaFailedRun(routineRun.id) ?? null;
++        if (!resumed) return { ok: false, reason: "Routine run could not be re-queued" };
++        return { ok: true };
++      }
++
++      dismissOpenQuotaCards(item.threadId);
++
++      if (assignment) {
++        const handoffPath = buildHandoffForLeaf(item.threadId, item.model, assignment.text, leaf);
++        const reopened = deps.coordinator.reopenForQuotaRecovery(assignment.id, {
++          note: QUOTA_RECOVERY_NOTE,
++          ...(handoffPath ? { handoffPath } : {}),
++        });
++        if (!reopened.ok) return { ok: false, reason: reopened.reason };
++        clearSupersededChildFailureCards(reopened.reopened, reopened.waitingAncestors);
++        const room = item.groupId ? deps.store.group(item.groupId) : undefined;
++        deps.store.appendMessage(item.threadId, {
++          role: "bot",
++          kind: "activity",
++          ...(room ? { from: { botId: bot.id, name: bot.name, color: bot.color } } : {}),
++          tool: noticeTool("chat.notice.resumingAfterLimit", undefined, { ok: true }),
++        });
++        deps.coordinator.tick();
++        return { ok: true };
++      }
++
++      if (item.kind === "room" && item.groupId) {
++        const group = deps.store.group(item.groupId);
++        if (!group) return { ok: false, reason: "Room no longer exists" };
++        const taskText = leaf?.userMessage?.text ?? "";
++        const handoffPath = buildHandoffForLeaf(item.threadId, item.model, taskText, leaf);
++        deps.store.appendMessage(item.threadId, {
++          role: "bot",
++          kind: "activity",
++          from: { botId: bot.id, name: bot.name, color: bot.color },
++          tool: noticeTool("chat.notice.resumingAfterLimit", undefined, { ok: true }),
++        });
++        await deps.resumeRoomTurn({
++          group,
++          bot,
++          threadId: item.threadId,
++          continuationText: composeDirectQuotaContinuation(taskText, handoffPath),
++        });
++        return { ok: true };
++      }
++
++      const userMessage = leaf?.userMessage;
++      const taskText = userMessage?.text ?? "";
++      const handoffPath = buildHandoffForLeaf(item.threadId, item.model, taskText, leaf);
++      deps.store.appendMessage(item.threadId, {
++        role: "bot",
++        kind: "activity",
++        tool: noticeTool("chat.notice.resumingAfterLimit", undefined, { ok: true }),
++      });
++      if (!leaf?.hasPartialWork && userMessage) {
++        await deps.resumeDirectTurn({
++          bot,
++          threadId: item.threadId,
++          userMessage,
++        });
++      } else {
++        await deps.resumeDirectTurn({
++          bot,
++          threadId: item.threadId,
++          userMessage,
++          continuationText: composeDirectQuotaContinuation(taskText, handoffPath),
++          origin: deps.originForUserMessage(userMessage),
++        });
++      }
++      return { ok: true };
++    } catch (error) {
++      return { ok: false, reason: error instanceof Error ? error.message : String(error) };
++    } finally {
++      inFlight.delete(item.id);
++    }
++  };
++
++  const execute = async (
++    auth: RequestAuth,
++    request: QuotaRecoveryExecuteRequest,
++  ): Promise<QuotaRecoveryExecuteResult> => {
++    await deps.alignLimits(true);
++    let candidates = collectCandidates(auth);
++
++    const matchesTarget = (c: InternalCandidate): boolean => {
++      if (request.ids && request.ids.length > 0) return request.ids.includes(c.item.id);
++      if (request.threadId) {
++        if (c.item.threadId !== request.threadId) return false;
++        if (request.botId && c.item.botId !== request.botId) return false;
++        if (request.groupId && c.item.groupId !== request.groupId) return false;
++        return true;
++      }
++      return true;
++    };
++
++    if (request.forceReleaseHold) {
++      const targeted = candidates.filter(matchesTarget);
++      const released = new Set<string>();
++      for (const entry of targeted) {
++        const key = `${entry.item.instanceId}\u0000${entry.item.model}`;
++        if (!released.has(key)) {
++          released.add(key);
++          deps.releaseHold(entry.item.instanceId);
++          deps.releaseHold(entry.item.instanceId, entry.item.model);
++        }
++      }
++      candidates = collectCandidates(auth);
++    }
++
++    const selected = candidates.filter(matchesTarget);
++    const started: string[] = [];
++    const skippedCooling: string[] = [];
++    const alreadyActive: string[] = [];
++    const failed: Array<{ id: string; reason: string }> = [];
++
++    for (const candidate of selected) {
++      if (candidate.item.readiness === "cooling" && !request.forceReleaseHold) {
++        skippedCooling.push(candidate.item.id);
++        continue;
++      }
++      const outcome = await executeCandidate(candidate);
++      if (outcome.ok) {
++        started.push(candidate.item.id);
++      } else if (outcome.active) {
++        alreadyActive.push(candidate.item.id);
++      } else {
++        failed.push({ id: candidate.item.id, reason: outcome.reason });
++      }
++    }
++
++    if (started.length > 0) deps.onChanged?.();
++    return {
++      started,
++      skippedCooling,
++      alreadyActive,
++      failed,
++      report: toReport(collectCandidates(auth)),
++    };
++  };
++
++  return { scan, execute };
++}
+diff --git a/server/routes/quota-recovery.ts b/server/routes/quota-recovery.ts
+new file mode 100644
+index 0000000..10fa76e
+--- /dev/null
++++ b/server/routes/quota-recovery.ts
+@@ -0,0 +1,69 @@
++import type {
++  QuotaRecoveryExecuteRequest,
++  QuotaRecoveryExecuteResult,
++  QuotaRecoveryReport,
++} from "../../shared/quota-recovery.ts";
++import type { RequestAuth } from "../request-auth.ts";
++import { PASS, type RouteHandler } from "./table.ts";
++
++export interface QuotaRecoveryRouteDeps {
++  scan(auth: RequestAuth, refresh?: boolean): Promise<QuotaRecoveryReport>;
++  execute(auth: RequestAuth, request: QuotaRecoveryExecuteRequest): Promise<QuotaRecoveryExecuteResult>;
++}
++
++const exactId = (value: unknown): string | undefined =>
++  typeof value === "string" && value.length > 0 && value.length <= 200 && value === value.trim() ? value : undefined;
++
++const idList = (value: unknown): string[] | undefined => {
++  if (!Array.isArray(value)) return undefined;
++  const out: string[] = [];
++  for (const item of value) {
++    const parsed = exactId(item);
++    if (!parsed) return undefined;
++    out.push(parsed);
++    if (out.length > 200) break;
++  }
++  return out;
++};
++
++export function createQuotaRecoveryRoutes(deps: QuotaRecoveryRouteDeps): RouteHandler {
++  return async ({ req, res, url, path, method, auth, json, readBody }) => {
++    if (path === "/api/quota-recovery" && method === "GET") {
++      res.setHeader("cache-control", "no-store");
++      const refresh = url.searchParams.get("refresh") === "1";
++      const report = await deps.scan(auth, refresh);
++      return json(res, 200, report);
++    }
++    if (path === "/api/quota-recovery/resume" && method === "POST") {
++      const body = (await readBody(req, 16_384)) as Record<string, unknown> | null;
++      const modeRaw = body?.mode;
++      if (modeRaw !== undefined && modeRaw !== "ready" && modeRaw !== "selected") {
++        return json(res, 400, { error: "mode must be ready or selected" });
++      }
++      const ids = body?.ids === undefined ? undefined : idList(body.ids);
++      if (body?.ids !== undefined && !ids) {
++        return json(res, 400, { error: "ids must be an array of valid item identifiers" });
++      }
++      const botId = body?.botId === undefined ? undefined : exactId(body.botId);
++      const threadId = body?.threadId === undefined ? undefined : exactId(body.threadId);
++      const groupId = body?.groupId === undefined ? undefined : exactId(body.groupId);
++      if (
++        (body?.botId !== undefined && !botId) ||
++        (body?.threadId !== undefined && !threadId) ||
++        (body?.groupId !== undefined && !groupId)
++      ) {
++        return json(res, 400, { error: "invalid target identifier" });
++      }
++      const result = await deps.execute(auth, {
++        mode: modeRaw,
++        ...(ids ? { ids } : {}),
++        ...(botId ? { botId } : {}),
++        ...(threadId ? { threadId } : {}),
++        ...(groupId ? { groupId } : {}),
++        ...(body?.forceReleaseHold === true ? { forceReleaseHold: true } : {}),
++      });
++      return json(res, 200, result);
++    }
++    return PASS;
++  };
++}
+diff --git a/server/routines.ts b/server/routines.ts
+index ff79ddc..73ddb93 100644
+--- a/server/routines.ts
++++ b/server/routines.ts
+@@ -735,6 +735,54 @@ export class RoutineManager {
+     if (changed) this.saveLater();
+   }
+ 
++  /** Lists the latest run of each existing routine that failed on a usage limit and has not been superseded by a newer run. */
++  listQuotaFailedRuns(isQuotaError: (error: string | undefined) => boolean): RoutineRun[] {
++    const existingIds = new Set(this.routines.map((routine) => routine.id));
++    const latestByRoutine = new Map<string, RoutineRun>();
++    for (const run of this.runs) {
++      if (!existingIds.has(run.routineId)) continue;
++      const prev = latestByRoutine.get(run.routineId);
++      if (!prev || run.createdAt >= prev.createdAt) latestByRoutine.set(run.routineId, run);
++    }
++    const out: RoutineRun[] = [];
++    for (const run of latestByRoutine.values()) {
++      if (run.status !== "failed") continue;
++      if (run.ownerCause === "usage_limit" || isQuotaError(run.error)) out.push(cloneRun(run));
++    }
++    return out;
++  }
++
++  /** Re-queues a quota-failed run in-place without fabricating user chat messages, preserving routine authority and thread continuity. */
++  resumeQuotaFailedRun(runId: string): RoutineRun | null {
++    if (this.closing) return null;
++    this.assertWritable();
++    const run = this.runs.find((candidate) => candidate.id === runId && candidate.status === "failed");
++    if (!run) return null;
++    const routine = this.routines.find((candidate) => candidate.id === run.routineId);
++    if (!routine) return null;
++    if (this.runs.some((other) => other.routineId === run.routineId && ["queued", "running", "waiting"].includes(other.status))) {
++      return null;
++    }
++    const now = this.now();
++    this.commitMutation(() => {
++      run.status = "queued";
++      run.scheduledFor = now;
++      delete run.retryAt;
++      run.retried = "usage_limit";
++      delete run.finishedAt;
++      delete run.error;
++      delete run.errorCode;
++      delete run.errorParams;
++      delete run.ownerCause;
++      delete run.attention;
++      delete run.attentionCode;
++      delete run.attentionParams;
++    });
++    this.emitRun(run);
++    queueMicrotask(() => this.tickInBackground());
++    return cloneRun(run);
++  }
++
+   runNow(id: string, request?: RoutineRequestCommitFor<"run_now">): RoutineRun | null {
+     if (this.closing) return null;
+     if (request) {
+diff --git a/server/runtime-coordinator.ts b/server/runtime-coordinator.ts
+index cdf9313..1dceece 100644
+--- a/server/runtime-coordinator.ts
++++ b/server/runtime-coordinator.ts
+@@ -442,6 +442,20 @@ export class RuntimeCoordinator implements Coordinator {
+     return this.runtime.prune(before);
+   }
+ 
++  reopenForQuotaRecovery(
++    id: string,
++    continuation: { note: string; handoffPath?: string },
++  ): { ok: true; reopened: HandoffView; waitingAncestors: HandoffView[] } | { ok: false; reason: string } {
++    this.ready();
++    const res = this.runtime.reopenQuotaFailed(id, continuation);
++    if (!res.ok) return res;
++    return {
++      ok: true,
++      reopened: this.project(res.reopened),
++      waitingAncestors: res.waitingAncestors.map(anc => this.project(anc)),
++    };
++  }
++
+   sharedRequest(node: HandoffView): { id: string; botIds: string[] } {
+     this.ready();
+     const batch = node.groupId && node.requestBatchKey && node.parentId
+@@ -684,11 +698,14 @@ export class RuntimeCoordinator implements Coordinator {
+     const settled = input.settled ?? [];
+     const asked = input.asked ?? [];
+     const root = a.parentId === undefined;
+-    const body = resumed
++    const resumeText = resumed
+       ? composeResume(a, this.host.names(node, parent && this.project(parent)),
+         settled.map(child => composeReport(this.readable(child, a, node), this.host.names(view(child, a), node))),
+         asked.map(child => composeQuestion(this.readable(child, a, node), this.host.names(view(child, a), node))),
+         settled.flatMap(child => child.status === "failed" && child.fault ? [{ fault: child.fault, who: this.host.names(view(child, a), node).assignee }] : []))
++      : "";
++    const body = resumed
++      ? (input.continuation ? `${continuationLine(input.continuation)}\n\n${resumeText}` : resumeText)
+       : root
+         ? composeRootTurn(a, { turn: input.turn === "resume" ? "first" : input.turn, restartNote: "", ...(input.answer !== undefined ? { answer: input.answer } : {}),
+           ...(input.continuation ? { continuation: input.continuation } : {}) })
+diff --git a/server/runtime/runtime.ts b/server/runtime/runtime.ts
+index 7729a84..0aa6f4c 100644
+--- a/server/runtime/runtime.ts
++++ b/server/runtime/runtime.ts
+@@ -212,6 +212,76 @@ export class Runtime {
+     return this.store.prune(before);
+   }
+ 
++  /** Reopens a failed assignment in-place after its AI quota becomes available again, placing any settled ancestors back
++   * into `waiting` so leaf assignments finish first and wake their parents through the normal inbox lane. */
++  reopenQuotaFailed(
++    id: string,
++    continuation: { note: string; handoffPath?: string },
++  ): { ok: true; reopened: Assignment; waitingAncestors: Assignment[] } | { ok: false; reason: string } {
++    const n = this.store.get(id);
++    if (!n) return { ok: false, reason: "Assignment no longer exists" };
++    if (n.status !== "failed") return { ok: false, reason: `Assignment is ${n.status}, not failed` };
++    const kids = awaited(this.store.children(n.id));
++    if (kids.some(c => !isTerminal(c))) {
++      return { ok: false, reason: "Awaited child assignment is still running" };
++    }
++    const now = this.clock.now();
++    const nextStatus: Assignment["status"] = kids.length > 0 ? "resume" : "queued";
++    const waitingAncestors: Assignment[] = [];
++    this.withBatch(() => {
++      this.store.transaction(() => {
++        const staleOwner = wakeOwner(n);
++        if (staleOwner.botId !== undefined || staleOwner.threadId !== undefined || staleOwner.runId !== undefined) {
++          const staleInbox = this.store.inbox(staleOwner, true).filter(item => item.assignmentId === n.id);
++          if (staleInbox.length) this.store.markDelivered(staleInbox.map(item => item.id), now);
++        }
++        n.status = nextStatus;
++        n.lastActivityAt = now;
++        delete n.outcome;
++        delete n.outcomeDetail;
++        delete n.finishedAt;
++        delete n.reportedAt;
++        delete n.fault;
++        delete n.guard;
++        delete n.restart;
++        n.continuation = {
++          note: continuation.note,
++          ...(continuation.handoffPath ? { handoffPath: continuation.handoffPath } : {}),
++          count: continuations(this.store, n.id) + 1,
++        };
++        if (!n.parentId) this.renew(n, now);
++        this.store.update(n, { kind: "continued", at: now, detail: `${nextStatus}: resumed after usage limit` });
++
++        let parentId = n.parentId;
++        while (parentId) {
++          const anc = this.store.get(parentId);
++          if (!anc) break;
++          const ancOwner = wakeOwner(anc);
++          if (ancOwner.botId !== undefined || ancOwner.threadId !== undefined || ancOwner.runId !== undefined) {
++            const ancInbox = this.store.inbox(ancOwner, true).filter(item => item.assignmentId === anc.id);
++            if (ancInbox.length) this.store.markDelivered(ancInbox.map(item => item.id), now);
++          }
++          anc.status = "waiting";
++          anc.lastActivityAt = now;
++          delete anc.outcome;
++          delete anc.outcomeDetail;
++          delete anc.finishedAt;
++          delete anc.reportedAt;
++          delete anc.fault;
++          delete anc.guard;
++          delete anc.restart;
++          if (!anc.parentId) this.renew(anc, now);
++          this.store.update(anc, { kind: "waiting", at: now, detail: "waiting: child resumed after usage limit" });
++          waitingAncestors.push(anc);
++          parentId = anc.parentId;
++        }
++      });
++      this.heldFor.delete(n.id);
++      this.touch(n, ...waitingAncestors);
++    });
++    return { ok: true, reopened: n, waitingAncestors };
++  }
++
+   /** Hand work to a teammate from a running node. Never throws. */
+   enqueue(req: EnqueueRequest): EnqueueResult {
+     try {
+diff --git a/shared/quota-recovery.ts b/shared/quota-recovery.ts
+new file mode 100644
+index 0000000..c817b79
+--- /dev/null
++++ b/shared/quota-recovery.ts
+@@ -0,0 +1,72 @@
++export type QuotaInterruptedKind = "direct" | "assignment" | "room" | "routine";
++
++export type QuotaReadiness = "ready" | "cooling";
++
++export interface QuotaInterruptedItem {
++  id: string;
++  kind: QuotaInterruptedKind;
++  botId: string;
++  botName: string;
++  threadId: string;
++  groupId?: string;
++  assignmentId?: string;
++  routineRunId?: string;
++  title: string;
++  instanceId: string;
++  aiName: string;
++  model: string;
++  interruptedAt: number;
++  resetsAt: number | null;
++  readiness: QuotaReadiness;
++  hasPartialWork: boolean;
++  parentWaiting?: boolean;
++  errorSummary: string;
++}
++
++export interface QuotaRecoverySummary {
++  total: number;
++  readyCount: number;
++  coolingCount: number;
++  earliestResetAt: number | null;
++}
++
++export interface QuotaRecoveryReport {
++  checkedAt: number;
++  items: QuotaInterruptedItem[];
++  summary: QuotaRecoverySummary;
++}
++
++export interface QuotaRecoveryExecuteRequest {
++  mode?: "ready" | "selected";
++  ids?: string[];
++  botId?: string;
++  threadId?: string;
++  groupId?: string;
++  forceReleaseHold?: boolean;
++}
++
++export interface QuotaRecoveryFailure {
++  id: string;
++  reason: string;
++}
++
++export interface QuotaRecoveryExecuteResult {
++  started: string[];
++  skippedCooling: string[];
++  alreadyActive: string[];
++  failed: QuotaRecoveryFailure[];
++  report: QuotaRecoveryReport;
++}
++
++const QUOTA_PROSE =
++  /\b(?:usage limit|quota exceeded|out of (?:quota|usage credits)|insufficient[_\s-]quota|rate[_\s-]limit(?:[_\s-]exceeded)?|resource[_\s-]exhausted|reached its (?:[\w-]+\s+)?limit|credit(?:s)? (?:are |is )?(?:used up|exhausted)|\[1308\]|too many requests|http 429)\b/i;
++
++const NON_QUOTA_PROSE =
++  /\b(?:disk quota exceeded|EDQUOT|ENOSPC|no space left on device|turn limit|step cap|request budget exhausted|signed out|sign in again|needs a google account)\b/i;
++
++export function looksLikeQuotaLimitText(text: string | null | undefined): boolean {
++  if (!text) return false;
++  const trimmed = text.trim();
++  if (!trimmed || NON_QUOTA_PROSE.test(trimmed)) return false;
++  return QUOTA_PROSE.test(trimmed);
++}
+diff --git a/src/App.tsx b/src/App.tsx
+index 15ab36b..f4973ad 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -63,6 +63,7 @@ import { AppGrantNotice } from "@/components/AppGrantPrompt";
+ import { BotLimitPopup } from "@/components/BotLimitPopup";
+ import { CloudAsleepStrip } from "@/components/CloudAsleepStrip";
+ import { LiveConnectionStrip } from "@/components/LiveConnectionStrip";
++import { QuotaRecoveryStrip } from "@/components/QuotaRecoveryStrip";
+ import { CloudSendStrip } from "@/components/CloudSendStrip";
+ import { HomeLine } from "@/components/HomeLine";
+ import { useTeamChats } from "@/state/team-chats";
+@@ -602,6 +603,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+     <LocalUpdateBanner />
+     <CloudAsleepStrip />
+     <LiveConnectionStrip connected={state.connected} hydrated={state.hydrated === true} />
++    <QuotaRecoveryStrip />
+     <CloudSendStrip cloudHome={state.config?.cloudHome === true} />
+     <HomeLine />
+     <AppNotices quiet={paletteOpen || drawerOpen || Boolean(localVmWorkspaceBotId)} viewer={viewer} />
+diff --git a/src/components/ChatView.tsx b/src/components/ChatView.tsx
+index c73bab8..978d7d9 100644
+--- a/src/components/ChatView.tsx
++++ b/src/components/ChatView.tsx
+@@ -74,7 +74,7 @@ import { MessageBoundary } from "./MessageBoundary";
+ import { RichMessageRow, UserLineNote, richRowKind } from "./RichMessageRow"; import { SetupOffer } from "./SetupOffer"; import { SavedStepsChip } from "./SavedStepsChip";
+ import { Composer } from "./Composer";
+ import { ThreadContextWarning } from "./ContextWarning";
+-import { UsageAlert, useLimitResetContinue, usePastLimitNotice } from "./EngineUsage";
++import { UsageAlert, useLimitResetContinue, usePastLimitNotice, useQuotaInlineResume } from "./EngineUsage";
+ import { ReplyQuote } from "./ReplyQuote";
+ import { ConnectorCard } from "./ConnectorCard";
+ import { SecretRequestCard } from "./SecretRequestCard";
+@@ -242,22 +242,41 @@ function TrialCreditFailedRow({ kind, onRetry }: { kind: TrialCreditRefusal; onR
+   return <ErrorRow message={t(TRIAL_CREDIT_LINE[kind])} action={{ label: t("chat.error.connectOwnAi"), onClick: () => dispatch({ type: "toggleAppSettings", open: true, section: "engines" }) }} />;
+ }
+ 
+-export function FailedTurnRow({ tool, engine, onRetry, botId, threadId, messageAt }: { tool: NonNullable<Message["tool"]>; engine: InstanceInfo | undefined; onRetry?: () => void; botId?: string; threadId?: string; messageAt?: number }) {
+-  const resume = useLimitResetContinue(botId, threadId, tool.limitResetsAt), fix = useFailedTurnFix(tool, botId, threadId);
+-  const past = usePastLimitNotice(tool, messageAt);
++export function FailedTurnRow({ tool, engine, onRetry, botId, threadId, groupId, canResumeQuota = true, messageAt }: { tool: NonNullable<Message["tool"]>; engine: InstanceInfo | undefined; onRetry?: () => void; botId?: string; threadId?: string; groupId?: string; canResumeQuota?: boolean; messageAt?: number }) {
++  const resumeAtReset = useLimitResetContinue(botId, threadId, tool.limitResetsAt);
++  const quotaResume = useQuotaInlineResume(tool, botId, threadId, groupId, canResumeQuota);
++  const fix = useFailedTurnFix(tool, botId, threadId);
++  const past = usePastLimitNotice(tool, messageAt, quotaResume ? { label: quotaResume.label, onClick: quotaResume.onClick } : undefined);
+   if (tool.place && botId) return <PlaceFailedRow place={tool.place} botId={botId} threadId={threadId} onRetry={onRetry} />;
+   const credit = trialCreditKind(failedTurnCause(tool.name) ?? "");
+   if (credit) return <TrialCreditFailedRow kind={credit} onRetry={onRetry} />;
+   const { cause, notice } = failedTurnNotice(tool);
+-  if (tool.partial) return <PartlyDoneRow cause={notice ?? cause} onRetry={onRetry} />;
++  if (tool.partial) return <PartlyDoneRow cause={notice ?? cause} onRetry={quotaResume ? quotaResume.onClick : onRetry} />;
+   if (past) return past;
+   const signedOut = signedOutEngine(tool, engine);
++  const primaryAction = quotaResume && !quotaResume.cooling
++    ? { label: quotaResume.label, onClick: quotaResume.onClick }
++    : resumeAtReset ?? (quotaResume ? { label: quotaResume.label, onClick: quotaResume.onClick } : fix.action);
++  const tryNowControl = quotaResume && quotaResume.cooling && resumeAtReset ? (
++    <div className="mt-1.5 flex flex-wrap items-center gap-2">
++      <button
++        type="button"
++        data-quota-try-inline
++        disabled={quotaResume.working}
++        onClick={quotaResume.onClick}
++        className="ui-button ui-button-sm rounded-full border-danger/30 bg-transparent text-danger hover:bg-danger/15"
++      >
++        {quotaResume.label}
++      </button>
++    </div>
++  ) : null;
++  const combinedControl = tryNowControl || fix.control ? <>{tryNowControl}{fix.control}</> : undefined;
+   return (
+     <ErrorRow
+       message={notice ?? cause}
+       headline={signedOut ? t("chat.error.signedOut", { name: signedOut.displayName }) : notice ?? plainErrorLine(cause)}
+-      onRetry={onRetry}
+-      action={resume ?? fix.action} control={fix.control}
++      onRetry={quotaResume ? quotaResume.onClick : onRetry}
++      action={primaryAction} control={combinedControl}
+       setupInstance={tool.setup ? engine : undefined}
+       claudeUpdateInstance={tool.claudeUpdate ? claudeUpdateTarget(engine) : undefined}
+     />
+@@ -764,6 +783,7 @@ const MessagesList = memo(function MessagesList({
+                     engine={engine}
+                     botId={botId}
+                     threadId={threadId}
++                    canResumeQuota={m.id === lookups.retryableId && !busy}
+                     onRetry={m.id === lookups.retryableId && canRetryLast ? onRegenerate : undefined}
+                   />
+                 );
+diff --git a/src/components/EngineUsage.tsx b/src/components/EngineUsage.tsx
+index 77c27c8..cff64d4 100644
+--- a/src/components/EngineUsage.tsx
++++ b/src/components/EngineUsage.tsx
+@@ -11,6 +11,7 @@ import {
+ import type { Routine } from "@/lib/routines";
+ import { api, type Message } from "@/state/store";
+ import { failedTurnNotice } from "@/lib/failed-turn";
++import { executeQuotaRecovery, isQuotaFailureToolClient } from "@/lib/quota-recovery";
+ import { codexUsageLimitReached } from "../../shared/codex-usage-limit";
+ import { openBotSettings } from "./bot-panel/panel-link";
+ import { threadUpdatedLabel } from "./SidebarThreadRow";
+@@ -39,9 +40,59 @@ export function useLimitResetContinue(botId: string | undefined, threadId: strin
+   };
+ }
+ 
++export function useQuotaInlineResume(
++  tool: NonNullable<Message["tool"]>,
++  botId: string | undefined,
++  threadId: string | undefined,
++  groupId?: string,
++  enabled = true,
++) {
++  const dispatch = useStoreDispatch();
++  const [working, setWorking] = useState(false);
++  if (!enabled || !botId || !threadId || !isQuotaFailureToolClient(tool)) return undefined;
++  const cooling = typeof tool.limitResetsAt === "number" && Number.isFinite(tool.limitResetsAt) && tool.limitResetsAt > Date.now();
++  return {
++    cooling,
++    working,
++    label: working
++      ? t("quotaRecovery.action.resuming")
++      : cooling
++        ? t("quotaRecovery.action.tryNow")
++        : t("quotaRecovery.action.resumeNow"),
++    onClick: () => {
++      if (working) return;
++      setWorking(true);
++      void executeQuotaRecovery(
++        {
++          botId,
++          threadId,
++          ...(groupId ? { groupId } : {}),
++          ...(cooling ? { forceReleaseHold: true } : {}),
++        },
++        [threadId],
++        `${groupId ?? "direct"}:${botId}:${threadId}`,
++      )
++        .then((res) => {
++          setWorking(false);
++          if (res.failed.length > 0) {
++            dispatch({ type: "error", message: res.failed[0]!.reason });
++          }
++        })
++        .catch((cause) => {
++          setWorking(false);
++          dispatch({ type: "error", message: cause instanceof Error ? cause.message : String(cause) });
++        });
++    },
++  };
++}
++
+ /** A usage-limit refusal whose reset time has passed stays in the transcript as evidence, collapsed, not as a current
+  * blocker: the reset passing does not prove today's quota is available again. Null while the refusal is still current. */
+-export function usePastLimitNotice(tool: NonNullable<Message["tool"]>, messageAt: number | undefined) {
++export function usePastLimitNotice(
++  tool: NonNullable<Message["tool"]>,
++  messageAt: number | undefined,
++  inlineResume?: { label: string; onClick: () => void },
++) {
+   const at = tool.limitResetsAt;
+   const [clock, setClock] = useState(Date.now);
+   useEffect(() => {
+@@ -65,6 +116,15 @@ export function usePastLimitNotice(tool: NonNullable<Message["tool"]>, messageAt
+     <details className="my-1 w-fit max-w-[min(var(--chat-bubble-max),var(--chat-bubble-pct))] rounded-lg border border-hairline/40 bg-raised px-3 py-2 text-[12px] text-ink-secondary">
+       <summary className="cursor-pointer">{t("chat.error.pastUsageLimit")}</summary>
+       <p className="mt-2 break-words">{notice ?? cause}</p>
++      {inlineResume && (
++        <button
++          type="button"
++          onClick={inlineResume.onClick}
++          className="ui-button ui-button-sm mt-2 border-hairline/60 bg-transparent text-ink hover:bg-panel"
++        >
++          {inlineResume.label}
++        </button>
++      )}
+     </details>
+   );
+ }
+diff --git a/src/components/GroupView.tsx b/src/components/GroupView.tsx
+index 9ae31ec..2ee25ee 100644
+--- a/src/components/GroupView.tsx
++++ b/src/components/GroupView.tsx
+@@ -135,7 +135,7 @@ export const RoomToolChip = memo(function RoomToolChip({ message, roomId, thread
+   if (!tool) return null;
+   if (message.threadRef) return <ThreadChip message={message} threadId={threadId} />; if (message.relay) return <TeammateChip message={message} />;
+   if (failedCause !== null) {
+-    return <FailedTurnRow tool={tool} engine={botEngine(targetBot, instances)} botId={message.from?.botId} messageAt={message.at} />;
++    return <FailedTurnRow tool={tool} engine={botEngine(targetBot, instances)} botId={message.from?.botId} threadId={threadId} groupId={roomId} messageAt={message.at} />;
+   }
+   const comm = message.comm;
+   if (comm && comm.groupId !== roomId) {
+diff --git a/src/components/QuotaRecoveryStrip.dom.test.ts b/src/components/QuotaRecoveryStrip.dom.test.ts
+new file mode 100644
+index 0000000..24d1c95
+--- /dev/null
++++ b/src/components/QuotaRecoveryStrip.dom.test.ts
+@@ -0,0 +1,157 @@
++// @vitest-environment happy-dom
++import { act, createElement } from "react";
++import { createRoot, type Root } from "react-dom/client";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++
++const dispatch = vi.hoisted(() => vi.fn());
++const apiMock = vi.hoisted(() => vi.fn());
++const storeState = vi.hoisted(() => ({
++  activeView: "chat" as const,
++  bots: [{ id: "bot-1", name: "Otto", threadId: "thread-1" }],
++  groups: [{ id: "group-1", name: "Core Lab", threadId: "room-main" }],
++}));
++
++vi.mock("@/state/store-select", () => ({
++  useStoreDispatch: () => dispatch,
++}));
++
++vi.mock("@/state/store-ref", () => ({
++  useStoreRef: () => ({ state: () => storeState, dispatch }),
++}));
++
++vi.mock("@/state/store", () => ({
++  api: (...args: unknown[]) => apiMock(...args),
++}));
++
++import { rememberQuotaRecovery } from "@/lib/quota-recovery";
++import { QuotaRecoveryStrip } from "./QuotaRecoveryStrip";
++
++describe("QuotaRecoveryStrip", () => {
++  let container: HTMLDivElement;
++  let root: Root;
++
++  beforeEach(() => {
++    dispatch.mockReset();
++    apiMock.mockReset();
++    container = document.createElement("div");
++    document.body.appendChild(container);
++    root = createRoot(container);
++    rememberQuotaRecovery({ checkedAt: Date.now(), items: [] });
++  });
++
++  afterEach(async () => {
++    await act(async () => {
++      root.unmount();
++    });
++    container.remove();
++  });
++
++  it("renders nothing when no quota-interrupted work exists", async () => {
++    apiMock.mockResolvedValue({ checkedAt: Date.now(), items: [], summary: { total: 0, readyCount: 0, coolingCount: 0, earliestResetAt: null } });
++    await act(async () => {
++      root.render(createElement(QuotaRecoveryStrip));
++    });
++    expect(container.querySelector("[data-quota-recovery]")).toBeNull();
++  });
++
++  it("shows ready and cooling counts, expands details to jump without split panes, and resumes natively via /api/quota-recovery/resume without sending chat messages", async () => {
++    const futureReset = Date.now() + 3_600_000;
++    const initialItems = [
++      {
++        id: "direct:bot-1:thread-1",
++        kind: "direct" as const,
++        botId: "bot-1",
++        botName: "Otto",
++        threadId: "thread-1",
++        title: "Manifold derivation",
++        instanceId: "antigravity",
++        aiName: "Antigravity",
++        model: "gemini-4-carbon",
++        interruptedAt: Date.now() - 10_000,
++        resetsAt: null,
++        readiness: "ready" as const,
++        hasPartialWork: true,
++        errorSummary: "Usage limit reached",
++      },
++      {
++        id: "assignment:assign-2",
++        kind: "assignment" as const,
++        botId: "bot-2",
++        botName: "Worker",
++        threadId: "thread-2",
++        assignmentId: "assign-2",
++        title: "Subtask slice",
++        instanceId: "claude",
++        aiName: "Claude",
++        model: "claude-opus",
++        interruptedAt: Date.now() - 20_000,
++        resetsAt: futureReset,
++        readiness: "cooling" as const,
++        hasPartialWork: false,
++        parentWaiting: true,
++        errorSummary: "Weekly limit reached",
++      },
++    ];
++
++    apiMock.mockImplementation(async (path: string, init?: RequestInit) => {
++      if (path.startsWith("/api/quota-recovery") && (!init?.method || init.method === "GET")) {
++        return {
++          checkedAt: Date.now(),
++          items: initialItems,
++          summary: { total: 2, readyCount: 1, coolingCount: 1, earliestResetAt: futureReset },
++        };
++      }
++      if (path === "/api/quota-recovery/resume" && init?.method === "POST") {
++        return {
++          started: ["direct:bot-1:thread-1"],
++          skippedCooling: ["assignment:assign-2"],
++          alreadyActive: [],
++          failed: [],
++          report: {
++            checkedAt: Date.now(),
++            items: [initialItems[1]],
++            summary: { total: 1, readyCount: 0, coolingCount: 1, earliestResetAt: futureReset },
++          },
++        };
++      }
++      throw new Error(`Unexpected API call: ${path}`);
++    });
++
++    await act(async () => {
++      rememberQuotaRecovery({ checkedAt: Date.now(), items: initialItems });
++      root.render(createElement(QuotaRecoveryStrip));
++    });
++
++    const strip = container.querySelector("[data-quota-recovery]");
++    expect(strip).not.toBeNull();
++
++    // Expand details and verify navigation dispatches switchTask directly (never openForkPanel / never send message)
++    const detailsBtn = container.querySelector("[data-quota-toggle-details]") as HTMLButtonElement;
++    expect(detailsBtn).not.toBeNull();
++    await act(async () => {
++      detailsBtn.click();
++    });
++    const rows = container.querySelectorAll("[data-quota-details] > div");
++    expect(rows).toHaveLength(2);
++
++    const firstRowJump = rows[0]!.querySelector("button") as HTMLButtonElement;
++    await act(async () => {
++      firstRowJump.click();
++    });
++    expect(dispatch).toHaveBeenCalledWith({ type: "switchTask", botId: "bot-1", threadId: "thread-1" });
++
++    // Trigger one-click resume of ready items
++    const resumeBtn = container.querySelector("[data-quota-resume-all]") as HTMLButtonElement;
++    expect(resumeBtn).not.toBeNull();
++    await act(async () => {
++      resumeBtn.click();
++    });
++
++    const postCalls = apiMock.mock.calls.filter((call) => call[0] === "/api/quota-recovery/resume");
++    expect(postCalls).toHaveLength(1);
++    expect(JSON.parse(String(postCalls[0]![1]?.body))).toEqual({ mode: "ready" });
++    // Strictly zero synthetic user message sends!
++    expect(apiMock.mock.calls.some((call) => String(call[0]).includes("/messages"))).toBe(false);
++    expect(dispatch.mock.calls.some((call) => call[0]?.type === "send")).toBe(false);
++  });
++});
+diff --git a/src/components/QuotaRecoveryStrip.tsx b/src/components/QuotaRecoveryStrip.tsx
+new file mode 100644
+index 0000000..266bb64
+--- /dev/null
++++ b/src/components/QuotaRecoveryStrip.tsx
+@@ -0,0 +1,271 @@
++import { ChevronDown, ChevronUp, Loader2, Play, RotateCcw } from "lucide-react";
++import { useEffect, useState } from "react";
++
++import { cn } from "@/lib/cn";
++import { t } from "@/lib/i18n";
++import { resetTime } from "@/lib/limit-resets";
++import {
++  executeQuotaRecovery,
++  useQuotaRecovery,
++  type QuotaInterruptedItem,
++} from "@/lib/quota-recovery";
++import { useActiveLocale } from "@/lib/use-active-locale";
++import { useStoreRef } from "@/state/store-ref";
++import { useStoreDispatch } from "@/state/store-select";
++
++export function QuotaRecoveryStrip({ variant = "bar" }: { variant?: "bar" | "compact" }) {
++  useActiveLocale();
++  const dispatch = useStoreDispatch();
++  const storeRef = useStoreRef();
++  const {
++    items,
++    readyItems,
++    totalCount,
++    readyCount,
++    coolingCount,
++    earliestResetAt,
++    resumingBatch,
++    isResumingItem,
++  } = useQuotaRecovery();
++  const [expanded, setExpanded] = useState(false);
++  const [feedback, setFeedback] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
++
++  useEffect(() => {
++    if (!feedback) return;
++    const timer = setTimeout(() => setFeedback(null), 4_500);
++    return () => clearTimeout(timer);
++  }, [feedback]);
++
++  useEffect(() => {
++    if (totalCount === 0) setExpanded(false);
++  }, [totalCount]);
++
++  if (totalCount === 0 && !feedback) return null;
++
++  const navigateToItem = (item: QuotaInterruptedItem) => {
++    const state = storeRef.state();
++    if (state.activeView !== "chat") dispatch({ type: "showChat" });
++    if (item.groupId) {
++      const group = state.groups.find((g) => g.id === item.groupId);
++      if (group && item.threadId === group.threadId) {
++        dispatch({ type: "select", id: item.groupId, roomView: "thread" });
++      } else {
++        dispatch({ type: "switchGroupTask", groupId: item.groupId, threadId: item.threadId, target: "primary" });
++      }
++    } else {
++      dispatch({ type: "switchTask", botId: item.botId, threadId: item.threadId });
++    }
++  };
++
++  const handleResumeBatch = (forceReleaseHold = false) => {
++    if (resumingBatch) return;
++    const targets = forceReleaseHold ? items : readyItems;
++    const optimisticThreads = [...new Set(targets.map((item) => item.threadId))];
++    void executeQuotaRecovery(
++      {
++        mode: forceReleaseHold ? "selected" : "ready",
++        ...(forceReleaseHold ? { ids: items.map((i) => i.id), forceReleaseHold: true } : {}),
++      },
++      optimisticThreads,
++    )
++      .then((res) => {
++        if (res.started.length > 0 && res.skippedCooling.length > 0) {
++          setFeedback({
++            tone: "ok",
++            text: t("quotaRecovery.result.partial", {
++              started: res.started.length,
++              skipped: res.skippedCooling.length,
++            }),
++          });
++        } else if (res.started.length > 0) {
++          setFeedback({
++            tone: "ok",
++            text: t("quotaRecovery.result.done", { count: res.started.length }),
++          });
++        } else if (res.failed.length > 0) {
++          setFeedback({ tone: "error", text: res.failed[0]!.reason });
++        }
++      })
++      .catch((error) => {
++        setFeedback({
++          tone: "error",
++          text: error instanceof Error ? error.message : t("quotaRecovery.error"),
++        });
++      });
++  };
++
++  const handleResumeSingle = (item: QuotaInterruptedItem) => {
++    if (isResumingItem(item.id)) return;
++    const forceReleaseHold = item.readiness === "cooling";
++    void executeQuotaRecovery(
++      {
++        mode: "selected",
++        ids: [item.id],
++        ...(forceReleaseHold ? { forceReleaseHold: true } : {}),
++      },
++      [item.threadId],
++      item.id,
++    )
++      .then((res) => {
++        if (res.failed.length > 0) {
++          setFeedback({ tone: "error", text: res.failed[0]!.reason });
++        }
++      })
++      .catch((error) => {
++        setFeedback({
++          tone: "error",
++          text: error instanceof Error ? error.message : t("quotaRecovery.error"),
++        });
++      });
++  };
++
++  const headline =
++    totalCount === 0
++      ? feedback?.text ?? ""
++      : readyCount > 0 && coolingCount === 0
++        ? readyCount === 1
++          ? t("quotaRecovery.strip.readyOne")
++          : t("quotaRecovery.strip.readyMany", { count: readyCount })
++        : readyCount > 0 && coolingCount > 0
++          ? t("quotaRecovery.strip.mixed", {
++              total: totalCount,
++              ready: readyCount,
++              cooling: coolingCount,
++              time: earliestResetAt ? resetTime(earliestResetAt) : "—",
++            })
++          : earliestResetAt
++            ? t("quotaRecovery.strip.cooling", {
++                count: coolingCount,
++                time: resetTime(earliestResetAt),
++              })
++            : t("quotaRecovery.strip.coolingUnknown", { count: coolingCount });
++
++  const containerCls =
++    variant === "compact"
++      ? "mx-1.5 my-1 border-b border-hairline/40 px-2.5 py-2 text-[12px]"
++      : "border-b border-hairline/40 bg-panel px-3 py-1.5 text-[13px]";
++
++  return (
++    <div role="status" data-quota-recovery={variant} className={containerCls}>
++      <div className="flex flex-wrap items-center justify-between gap-2">
++        <div className="flex min-w-0 items-center gap-2">
++          <RotateCcw size={13} className="shrink-0 text-warning" aria-hidden="true" />
++          <span className={cn("truncate", totalCount === 0 && feedback?.tone === "error" ? "text-danger" : "text-ink")}>
++            {headline}
++          </span>
++          {totalCount > 0 && feedback && (
++            <span className={cn("truncate text-[12px]", feedback.tone === "error" ? "text-danger" : "text-ink-secondary")}>
++              · {feedback.text}
++            </span>
++          )}
++        </div>
++
++        {totalCount > 0 && (
++          <div className="flex shrink-0 items-center gap-1.5">
++            {readyCount > 0 ? (
++              <button
++                type="button"
++                data-quota-resume-all
++                disabled={resumingBatch}
++                onClick={() => handleResumeBatch(false)}
++                className="ui-button ui-button-sm ui-button-primary"
++              >
++                {resumingBatch ? (
++                  <>
++                    <Loader2 size={12} className="animate-spin" aria-hidden="true" />
++                    {t("quotaRecovery.action.resuming")}
++                  </>
++                ) : (
++                  <>
++                    <Play size={11} aria-hidden="true" />
++                    {coolingCount > 0
++                      ? t("quotaRecovery.action.resumeReady", { count: readyCount })
++                      : t("quotaRecovery.action.resumeAll", { count: readyCount })}
++                  </>
++                )}
++              </button>
++            ) : (
++              <button
++                type="button"
++                data-quota-try-all
++                disabled={resumingBatch}
++                onClick={() => handleResumeBatch(true)}
++                className="ui-button ui-button-sm border-hairline/60 bg-transparent text-ink hover:bg-raised"
++              >
++                {resumingBatch ? (
++                  <>
++                    <Loader2 size={12} className="animate-spin" aria-hidden="true" />
++                    {t("quotaRecovery.action.resuming")}
++                  </>
++                ) : (
++                  t("quotaRecovery.action.tryAllNow", { count: coolingCount })
++                )}
++              </button>
++            )}
++
++            <button
++              type="button"
++              data-quota-toggle-details
++              aria-expanded={expanded}
++              onClick={() => setExpanded((prev) => !prev)}
++              className="flex items-center gap-0.5 rounded px-1.5 py-1 text-[12px] text-ink-secondary hover:bg-raised hover:text-ink"
++            >
++              <span>{expanded ? t("quotaRecovery.action.hideDetails") : t("quotaRecovery.action.details")}</span>
++              {expanded ? <ChevronUp size={12} aria-hidden="true" /> : <ChevronDown size={12} aria-hidden="true" />}
++            </button>
++          </div>
++        )}
++      </div>
++
++      {expanded && items.length > 0 && (
++        <div data-quota-details className="mt-1.5 max-h-48 divide-y divide-hairline/30 overflow-y-auto border-t border-hairline/30 pt-1">
++          {items.map((item) => {
++            const busy = isResumingItem(item.id);
++            return (
++              <div key={item.id} className="flex items-center justify-between gap-2 py-1 text-[12px]">
++                <button
++                  type="button"
++                  onClick={() => navigateToItem(item)}
++                  className="flex min-w-0 flex-1 items-center gap-1.5 text-left hover:underline"
++                >
++                  <span className="shrink-0 font-medium text-ink">{item.botName}</span>
++                  <span className="text-ink-tertiary">·</span>
++                  <span className="truncate text-ink-secondary">{item.title}</span>
++                  {item.hasPartialWork && (
++                    <span className="shrink-0 text-[11px] text-ink-tertiary">
++                      ({t("quotaRecovery.item.partial")})
++                    </span>
++                  )}
++                  {item.parentWaiting && (
++                    <span className="shrink-0 text-[11px] text-ink-tertiary">
++                      · {t("quotaRecovery.item.parentWaiting")}
++                    </span>
++                  )}
++                </button>
++                <div className="flex shrink-0 items-center gap-2">
++                  {item.readiness === "cooling" && item.resetsAt && (
++                    <span className="text-[11px] text-ink-tertiary">
++                      {t("quotaRecovery.item.coolingUntil", { time: resetTime(item.resetsAt) })}
++                    </span>
++                  )}
++                  <button
++                    type="button"
++                    disabled={busy}
++                    onClick={() => handleResumeSingle(item)}
++                    className="rounded px-2 py-0.5 text-[12px] font-medium text-ink hover:bg-raised disabled:opacity-50"
++                  >
++                    {busy
++                      ? t("quotaRecovery.action.resuming")
++                      : item.readiness === "ready"
++                        ? t("quotaRecovery.action.resumeNow")
++                        : t("quotaRecovery.action.tryNow")}
++                  </button>
++                </div>
++              </div>
++            );
++          })}
++        </div>
++      )}
++    </div>
++  );
++}
+diff --git a/src/components/inbox/InboxPanel.tsx b/src/components/inbox/InboxPanel.tsx
+index 621d834..534633a 100644
+--- a/src/components/inbox/InboxPanel.tsx
++++ b/src/components/inbox/InboxPanel.tsx
+@@ -16,6 +16,7 @@ import { InboxReading } from "./InboxReading";
+ import { InboxRowItem } from "./InboxRow";
+ import { FinishedThreads, finishedThreads } from "./FinishedThreads";
+ import { PinnedThreads, pinnedThreadRows } from "./PinnedThreads";
++import { QuotaRecoveryStrip } from "../QuotaRecoveryStrip";
+ import { matchesSearch, nextAfter } from "./inbox-answer";
+ import { listedRows, rowsIn, waitingCount } from "./inbox-view";
+ import { useInboxActions, useInboxJump } from "./use-inbox-actions";
+@@ -120,6 +121,7 @@ export const InboxPanel = memo(function InboxPanel() {
+         ) : (
+           <>
+             <div className="relative min-h-0 flex-1 overflow-y-auto">
++              {!query.trim() && <QuotaRecoveryStrip variant="compact" />}
+               {/* The conversations each bot and room pinned, at the top of the list. */}
+               {!query.trim() && <PinnedThreads rows={pinnedRows} now={now} current={openThread} onOpen={jump} onUnpin={(row) => dispatch(attentionUnpinAction(row))} />}
+               {listed.length > 0 && <label className="mx-[13px] my-2.5 flex h-8 items-center gap-2 rounded-lg bg-ink/[0.045] px-2.5 ring-[0.5px] ring-ink/[0.12] focus-within:ring-ink/30">
+diff --git a/src/lib/quota-recovery.ts b/src/lib/quota-recovery.ts
+new file mode 100644
+index 0000000..0ff74be
+--- /dev/null
++++ b/src/lib/quota-recovery.ts
+@@ -0,0 +1,279 @@
++import { useEffect, useMemo, useState } from "react";
++
++import { failedTurnCause } from "../../shared/failed-turn";
++import {
++  looksLikeQuotaLimitText,
++  type QuotaRecoveryExecuteRequest,
++  type QuotaRecoveryExecuteResult,
++  type QuotaRecoveryReport,
++} from "../../shared/quota-recovery";
++import { trialCreditKind } from "../../shared/trial-credit";
++import { unlessRefused } from "@/lib/admin-scope";
++import { listenLiveFrames } from "@/lib/live-events";
++import { api, type Message } from "@/state/store";
++import { noteTurnEvent } from "@/state/turn-status";
++
++export type {
++  QuotaInterruptedItem,
++  QuotaRecoveryExecuteRequest,
++  QuotaRecoveryExecuteResult,
++  QuotaRecoveryReport,
++} from "../../shared/quota-recovery";
++
++const POLL_MS = 45_000;
++const REFRESH_DEBOUNCE_MS = 280;
++
++const EMPTY_REPORT: QuotaRecoveryReport = {
++  checkedAt: 0,
++  items: [],
++  summary: { total: 0, readyCount: 0, coolingCount: 0, earliestResetAt: null },
++};
++
++let currentReport: QuotaRecoveryReport = EMPTY_REPORT;
++let inFlightLoad: Promise<void> | null = null;
++let pollTimer: ReturnType<typeof setInterval> | null = null;
++let debounceTimer: ReturnType<typeof setTimeout> | null = null;
++let stopFrameListener: (() => void) | null = null;
++let resumingBatch = false;
++const resumingKeys = new Set<string>();
++const listeners = new Set<() => void>();
++
++function emitChange(): void {
++  for (const listener of listeners) listener();
++}
++
++export function rememberQuotaRecovery(next: Partial<QuotaRecoveryReport> | null | undefined): void {
++  const items = Array.isArray(next?.items) ? next.items : [];
++  let readyCount = 0;
++  let coolingCount = 0;
++  let earliestResetAt: number | null = null;
++  for (const item of items) {
++    if (item.readiness === "ready") {
++      readyCount += 1;
++    } else {
++      coolingCount += 1;
++      if (item.resetsAt !== null && (earliestResetAt === null || item.resetsAt < earliestResetAt)) {
++        earliestResetAt = item.resetsAt;
++      }
++    }
++  }
++  currentReport = {
++    checkedAt: next?.checkedAt ?? Date.now(),
++    items,
++    summary: {
++      total: items.length,
++      readyCount,
++      coolingCount,
++      earliestResetAt,
++    },
++  };
++  emitChange();
++}
++
++function readReport(request: () => Promise<QuotaRecoveryReport>): Promise<void> {
++  return unlessRefused("/api/quota-recovery", request, null).then(
++    (next) => {
++      if (next) rememberQuotaRecovery(next);
++    },
++    () => undefined,
++  );
++}
++
++export function loadQuotaRecovery(refresh = false): Promise<void> {
++  if (refresh) return readReport(() => api<QuotaRecoveryReport>("/api/quota-recovery?refresh=1"));
++  inFlightLoad ??= readReport(() => api<QuotaRecoveryReport>("/api/quota-recovery", { background: true })).finally(
++    () => {
++      inFlightLoad = null;
++    },
++  );
++  return inFlightLoad;
++}
++
++function scheduleQuotaRecoveryRefresh(): void {
++  if (debounceTimer) clearTimeout(debounceTimer);
++  debounceTimer = setTimeout(() => {
++    debounceTimer = null;
++    void loadQuotaRecovery();
++  }, REFRESH_DEBOUNCE_MS);
++}
++
++function ensureLiveSubscription(): void {
++  if (stopFrameListener) return;
++  stopFrameListener = listenLiveFrames({
++    onFrame: (frame) => {
++      if (frame.kind === "runtime") {
++        const type = frame.event.type;
++        if (type === "turn.completed" || type === "runtime.error" || type === "turn.started") {
++          scheduleQuotaRecoveryRefresh();
++        }
++      } else if (frame.kind === "routine.run" || frame.kind === "config") {
++        scheduleQuotaRecoveryRefresh();
++      }
++    },
++    onMissedFrames: () => {
++      scheduleQuotaRecoveryRefresh();
++    },
++  });
++}
++
++function teardownLiveSubscriptionIfIdle(): void {
++  if (listeners.size > 0) return;
++  if (pollTimer) {
++    clearInterval(pollTimer);
++    pollTimer = null;
++  }
++  if (debounceTimer) {
++    clearTimeout(debounceTimer);
++    debounceTimer = null;
++  }
++  if (stopFrameListener) {
++    stopFrameListener();
++    stopFrameListener = null;
++  }
++}
++
++export async function executeQuotaRecovery(
++  request: QuotaRecoveryExecuteRequest,
++  optimisticThreads: readonly string[] = [],
++  key?: string,
++): Promise<QuotaRecoveryExecuteResult> {
++  if (key) resumingKeys.add(key);
++  else resumingBatch = true;
++  emitChange();
++
++  const stamp = new Date().toISOString();
++  for (const threadId of optimisticThreads) {
++    noteTurnEvent({
++      eventId: `quota-resume-${threadId}-${Date.now()}`,
++      provider: "recovery",
++      threadId,
++      turnId: `quota-resume-${Date.now()}`,
++      createdAt: stamp,
++      type: "turn.started",
++    });
++  }
++
++  try {
++    const result = await api<QuotaRecoveryExecuteResult>("/api/quota-recovery/resume", {
++      method: "POST",
++      body: JSON.stringify(request),
++    });
++    rememberQuotaRecovery(result.report);
++    const notStarted = new Set([...result.skippedCooling, ...result.failed.map((f) => f.id)]);
++    if (notStarted.size > 0 && optimisticThreads.length > 0) {
++      const exitStamp = new Date().toISOString();
++      for (const item of result.report.items) {
++        if (notStarted.has(item.id)) {
++          noteTurnEvent({
++            eventId: `quota-resume-exit-${item.threadId}-${Date.now()}`,
++            provider: "recovery",
++            threadId: item.threadId,
++            createdAt: exitStamp,
++            type: "session.exited",
++          });
++        }
++      }
++    }
++    return result;
++  } catch (error) {
++    const exitStamp = new Date().toISOString();
++    for (const threadId of optimisticThreads) {
++      noteTurnEvent({
++        eventId: `quota-resume-err-${threadId}-${Date.now()}`,
++        provider: "recovery",
++        threadId,
++        createdAt: exitStamp,
++        type: "session.exited",
++      });
++    }
++    throw error;
++  } finally {
++    if (key) resumingKeys.delete(key);
++    else resumingBatch = false;
++    emitChange();
++  }
++}
++
++export function isQuotaFailureToolClient(tool: Message["tool"] | undefined): boolean {
++  if (!tool || tool.ok !== false || tool.setup || tool.place || tool.claudeUpdate) return false;
++  const cause = failedTurnCause(tool.name);
++  if (cause === null || trialCreditKind(cause) !== null) return false;
++  if (typeof tool.limitResetsAt === "number" && Number.isFinite(tool.limitResetsAt)) return true;
++  const code = tool.nameCode ?? "";
++  if (
++    code.startsWith("chat.notice.usageLimit") ||
++    code.startsWith("chat.notice.claudeLimit") ||
++    code === "chat.notice.claudeExtraUsage" ||
++    code === "chat.notice.acpQuietUsageLimit"
++  ) {
++    return true;
++  }
++  return looksLikeQuotaLimitText(cause);
++}
++
++export function useQuotaRecovery() {
++  const [, setTick] = useState(0);
++
++  useEffect(() => {
++    const onUpdate = () => setTick((v) => v + 1);
++    listeners.add(onUpdate);
++    ensureLiveSubscription();
++    void loadQuotaRecovery();
++    pollTimer ??= setInterval(() => void loadQuotaRecovery(), POLL_MS);
++    const onVis = () => {
++      if (typeof document !== "undefined" && document.visibilityState === "visible") {
++        void loadQuotaRecovery();
++      }
++    };
++    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVis);
++    return () => {
++      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVis);
++      listeners.delete(onUpdate);
++      teardownLiveSubscriptionIfIdle();
++    };
++  }, []);
++
++  const now = Date.now();
++  const derived = useMemo(() => {
++    const items = currentReport.items.map((item) =>
++      item.readiness === "cooling" && item.resetsAt !== null && item.resetsAt <= now
++        ? { ...item, readiness: "ready" as const }
++        : item,
++    );
++    const readyItems = items.filter((item) => item.readiness === "ready");
++    const coolingItems = items.filter((item) => item.readiness === "cooling");
++    let earliestResetAt: number | null = null;
++    for (const item of coolingItems) {
++      if (item.resetsAt !== null && (earliestResetAt === null || item.resetsAt < earliestResetAt)) {
++        earliestResetAt = item.resetsAt;
++      }
++    }
++    return {
++      items,
++      readyItems,
++      coolingItems,
++      totalCount: items.length,
++      readyCount: readyItems.length,
++      coolingCount: coolingItems.length,
++      earliestResetAt,
++    };
++  }, [currentReport, now]);
++
++  useEffect(() => {
++    if (derived.earliestResetAt === null) return;
++    const delay = Math.max(250, Math.min(derived.earliestResetAt - Date.now() + 500, 60_000));
++    const timer = setTimeout(() => {
++      setTick((v) => v + 1);
++      if (derived.earliestResetAt !== null && derived.earliestResetAt <= Date.now() + 500) {
++        void loadQuotaRecovery(true);
++      }
++    }, delay);
++    return () => clearTimeout(timer);
++  }, [derived.earliestResetAt]);
++
++  return {
++    ...derived,
++    resumingBatch,
++    isResumingItem: (key: string) => resumingBatch || resumingKeys.has(key),
++  };
++}
+diff --git a/src/locales/de.json b/src/locales/de.json
+index 5bfaf48..78acfac 100644
+--- a/src/locales/de.json
++++ b/src/locales/de.json
+@@ -4469,5 +4469,25 @@
+   "server.github.card.description": "Verbinde GitHub, damit {bot} seine Arbeit in deine Repositorys pushen kann.",
+   "server.github.card.connectInApps": "Verbinde GitHub über diese Karte in der App auf deinem Computer oder unter Apps.",
+   "githubSignIn.title": "GitHub-Anmeldung",
+-  "githubSignIn.tokenPlaceholder": "github_pat_…"
++  "githubSignIn.tokenPlaceholder": "github_pat_…",
++  "chat.notice.resumingAfterLimit": "Durch Nutzungslimit unterbrochene Arbeit wird fortgesetzt",
++  "quotaRecovery.strip.readyOne": "1 Aufgabe durch KI-Nutzungslimit unterbrochen · bereit zum Fortsetzen",
++  "quotaRecovery.strip.readyMany": "{count} Aufgaben durch KI-Nutzungslimit unterbrochen · bereit zum Fortsetzen",
++  "quotaRecovery.strip.mixed": "{total} Aufgaben durch KI-Nutzungslimit unterbrochen · {ready} bereit, {cooling} kühlen ab (nächster Reset {time})",
++  "quotaRecovery.strip.cooling": "{count} durch KI-Nutzungslimit unterbrochen · Abkühlzeit (nächster Reset {time})",
++  "quotaRecovery.strip.coolingUnknown": "{count} durch KI-Nutzungslimit unterbrochen · wartet auf Kontingent",
++  "quotaRecovery.action.resumeAll": "Alle fortsetzen ({count})",
++  "quotaRecovery.action.resumeReady": "Bereite fortsetzen ({count})",
++  "quotaRecovery.action.tryAllNow": "Fortsetzen versuchen ({count})",
++  "quotaRecovery.action.resuming": "Wird fortgesetzt…",
++  "quotaRecovery.action.resumeNow": "Arbeit fortsetzen",
++  "quotaRecovery.action.tryNow": "Jetzt fortsetzen versuchen",
++  "quotaRecovery.action.details": "Details",
++  "quotaRecovery.action.hideDetails": "Ausblenden",
++  "quotaRecovery.item.partial": "Ab Zwischenstand fortsetzen",
++  "quotaRecovery.item.parentWaiting": "Weckt Hauptgespräch nach Abschluss",
++  "quotaRecovery.item.coolingUntil": "Reset {time}",
++  "quotaRecovery.result.done": "{count} fortgesetzt",
++  "quotaRecovery.result.partial": "{started} fortgesetzt, {skipped} noch in Abkühlzeit",
++  "quotaRecovery.error": "Unterbrochene Arbeit konnte nicht fortgesetzt werden"
+ }
+diff --git a/src/locales/en.json b/src/locales/en.json
+index 212c75c..faabc91 100644
+--- a/src/locales/en.json
++++ b/src/locales/en.json
+@@ -12110,5 +12110,25 @@
+   "server.github.card.clone": "{bot} couldn't clone {repo}: GitHub isn't connected.",
+   "server.github.card.fetch": "{bot} couldn't fetch from {repo}: GitHub isn't connected.",
+   "server.github.card.description": "Connect GitHub so {bot} can push its work to your repositories.",
+-  "server.github.card.connectInApps": "Connect GitHub from this card in the app on your computer, or in Apps."
++  "server.github.card.connectInApps": "Connect GitHub from this card in the app on your computer, or in Apps.",
++  "chat.notice.resumingAfterLimit": "Resuming work interrupted by usage limit",
++  "quotaRecovery.strip.readyOne": "1 task interrupted by AI usage limit · ready to resume",
++  "quotaRecovery.strip.readyMany": "{count} tasks interrupted by AI usage limit · ready to resume",
++  "quotaRecovery.strip.mixed": "{total} tasks interrupted by AI usage limit · {ready} ready, {cooling} cooling down (next reset {time})",
++  "quotaRecovery.strip.cooling": "{count} interrupted by AI usage limit · cooling down (next reset {time})",
++  "quotaRecovery.strip.coolingUnknown": "{count} interrupted by AI usage limit · waiting for quota",
++  "quotaRecovery.action.resumeAll": "Resume all ({count})",
++  "quotaRecovery.action.resumeReady": "Resume ready ({count})",
++  "quotaRecovery.action.tryAllNow": "Try resuming ({count})",
++  "quotaRecovery.action.resuming": "Resuming…",
++  "quotaRecovery.action.resumeNow": "Resume work",
++  "quotaRecovery.action.tryNow": "Try resuming now",
++  "quotaRecovery.action.details": "Details",
++  "quotaRecovery.action.hideDetails": "Hide",
++  "quotaRecovery.item.partial": "Continues from checkpoint",
++  "quotaRecovery.item.parentWaiting": "Wakes parent on finish",
++  "quotaRecovery.item.coolingUntil": "Resets {time}",
++  "quotaRecovery.result.done": "Resumed {count}",
++  "quotaRecovery.result.partial": "Resumed {started}, {skipped} still cooling",
++  "quotaRecovery.error": "Could not resume interrupted work"
+ }
+diff --git a/src/locales/es.json b/src/locales/es.json
+index c81fe78..1eab6f5 100644
+--- a/src/locales/es.json
++++ b/src/locales/es.json
+@@ -6714,5 +6714,25 @@
+   "server.github.card.description": "Conecta GitHub para que {bot} pueda subir su trabajo a tus repositorios.",
+   "server.github.card.connectInApps": "Conecta GitHub desde esta tarjeta en la app de tu ordenador o en Apps.",
+   "githubSignIn.title": "Inicio de sesión en GitHub",
+-  "githubSignIn.tokenPlaceholder": "github_pat_…"
++  "githubSignIn.tokenPlaceholder": "github_pat_…",
++  "chat.notice.resumingAfterLimit": "Resuming work interrupted by usage limit",
++  "quotaRecovery.strip.readyOne": "1 task interrupted by AI usage limit · ready to resume",
++  "quotaRecovery.strip.readyMany": "{count} tasks interrupted by AI usage limit · ready to resume",
++  "quotaRecovery.strip.mixed": "{total} tasks interrupted by AI usage limit · {ready} ready, {cooling} cooling down (next reset {time})",
++  "quotaRecovery.strip.cooling": "{count} interrupted by AI usage limit · cooling down (next reset {time})",
++  "quotaRecovery.strip.coolingUnknown": "{count} interrupted by AI usage limit · waiting for quota",
++  "quotaRecovery.action.resumeAll": "Resume all ({count})",
++  "quotaRecovery.action.resumeReady": "Resume ready ({count})",
++  "quotaRecovery.action.tryAllNow": "Try resuming ({count})",
++  "quotaRecovery.action.resuming": "Resuming…",
++  "quotaRecovery.action.resumeNow": "Resume work",
++  "quotaRecovery.action.tryNow": "Try resuming now",
++  "quotaRecovery.action.details": "Details",
++  "quotaRecovery.action.hideDetails": "Hide",
++  "quotaRecovery.item.partial": "Continues from checkpoint",
++  "quotaRecovery.item.parentWaiting": "Wakes parent on finish",
++  "quotaRecovery.item.coolingUntil": "Resets {time}",
++  "quotaRecovery.result.done": "Resumed {count}",
++  "quotaRecovery.result.partial": "Resumed {started}, {skipped} still cooling",
++  "quotaRecovery.error": "Could not resume interrupted work"
+ }
+diff --git a/src/locales/fr.json b/src/locales/fr.json
+index 38196be..30124a3 100644
+--- a/src/locales/fr.json
++++ b/src/locales/fr.json
+@@ -4122,5 +4122,25 @@
+   "server.github.card.description": "Connectez GitHub pour que {bot} puisse pousser son travail vers vos dépôts.",
+   "server.github.card.connectInApps": "Connectez GitHub depuis cette carte dans l'app de votre ordinateur, ou dans Apps.",
+   "githubSignIn.title": "Connexion à GitHub",
+-  "githubSignIn.tokenPlaceholder": "github_pat_…"
++  "githubSignIn.tokenPlaceholder": "github_pat_…",
++  "chat.notice.resumingAfterLimit": "Resuming work interrupted by usage limit",
++  "quotaRecovery.strip.readyOne": "1 task interrupted by AI usage limit · ready to resume",
++  "quotaRecovery.strip.readyMany": "{count} tasks interrupted by AI usage limit · ready to resume",
++  "quotaRecovery.strip.mixed": "{total} tasks interrupted by AI usage limit · {ready} ready, {cooling} cooling down (next reset {time})",
++  "quotaRecovery.strip.cooling": "{count} interrupted by AI usage limit · cooling down (next reset {time})",
++  "quotaRecovery.strip.coolingUnknown": "{count} interrupted by AI usage limit · waiting for quota",
++  "quotaRecovery.action.resumeAll": "Resume all ({count})",
++  "quotaRecovery.action.resumeReady": "Resume ready ({count})",
++  "quotaRecovery.action.tryAllNow": "Try resuming ({count})",
++  "quotaRecovery.action.resuming": "Resuming…",
++  "quotaRecovery.action.resumeNow": "Resume work",
++  "quotaRecovery.action.tryNow": "Try resuming now",
++  "quotaRecovery.action.details": "Details",
++  "quotaRecovery.action.hideDetails": "Hide",
++  "quotaRecovery.item.partial": "Continues from checkpoint",
++  "quotaRecovery.item.parentWaiting": "Wakes parent on finish",
++  "quotaRecovery.item.coolingUntil": "Resets {time}",
++  "quotaRecovery.result.done": "Resumed {count}",
++  "quotaRecovery.result.partial": "Resumed {started}, {skipped} still cooling",
++  "quotaRecovery.error": "Could not resume interrupted work"
+ }
+diff --git a/src/locales/hi.json b/src/locales/hi.json
+index 8d2e84c..c6e56f0 100644
+--- a/src/locales/hi.json
++++ b/src/locales/hi.json
+@@ -3974,5 +3974,25 @@
+   "server.github.card.description": "GitHub कनेक्ट करें ताकि {bot} अपना काम आपकी रिपॉज़िटरी में पुश कर सके।",
+   "server.github.card.connectInApps": "अपने कंप्यूटर के ऐप में इस कार्ड से, या Apps में, GitHub कनेक्ट करें।",
+   "githubSignIn.title": "GitHub साइन-इन",
+-  "githubSignIn.tokenPlaceholder": "github_pat_…"
++  "githubSignIn.tokenPlaceholder": "github_pat_…",
++  "chat.notice.resumingAfterLimit": "Resuming work interrupted by usage limit",
++  "quotaRecovery.strip.readyOne": "1 task interrupted by AI usage limit · ready to resume",
++  "quotaRecovery.strip.readyMany": "{count} tasks interrupted by AI usage limit · ready to resume",
++  "quotaRecovery.strip.mixed": "{total} tasks interrupted by AI usage limit · {ready} ready, {cooling} cooling down (next reset {time})",
++  "quotaRecovery.strip.cooling": "{count} interrupted by AI usage limit · cooling down (next reset {time})",
++  "quotaRecovery.strip.coolingUnknown": "{count} interrupted by AI usage limit · waiting for quota",
++  "quotaRecovery.action.resumeAll": "Resume all ({count})",
++  "quotaRecovery.action.resumeReady": "Resume ready ({count})",
++  "quotaRecovery.action.tryAllNow": "Try resuming ({count})",
++  "quotaRecovery.action.resuming": "Resuming…",
++  "quotaRecovery.action.resumeNow": "Resume work",
++  "quotaRecovery.action.tryNow": "Try resuming now",
++  "quotaRecovery.action.details": "Details",
++  "quotaRecovery.action.hideDetails": "Hide",
++  "quotaRecovery.item.partial": "Continues from checkpoint",
++  "quotaRecovery.item.parentWaiting": "Wakes parent on finish",
++  "quotaRecovery.item.coolingUntil": "Resets {time}",
++  "quotaRecovery.result.done": "Resumed {count}",
++  "quotaRecovery.result.partial": "Resumed {started}, {skipped} still cooling",
++  "quotaRecovery.error": "Could not resume interrupted work"
+ }
+diff --git a/src/locales/it.json b/src/locales/it.json
+index 7e9ab4d..5b67a84 100644
+--- a/src/locales/it.json
++++ b/src/locales/it.json
+@@ -11866,5 +11866,25 @@
+   "server.github.card.description": "Connetti GitHub perché {bot} possa inviare il suo lavoro ai tuoi repository.",
+   "server.github.card.connectInApps": "Connetti GitHub da questa scheda nell'app sul tuo computer, oppure in App.",
+   "githubSignIn.title": "Accesso a GitHub",
+-  "githubSignIn.tokenPlaceholder": "github_pat_…"
++  "githubSignIn.tokenPlaceholder": "github_pat_…",
++  "chat.notice.resumingAfterLimit": "Resuming work interrupted by usage limit",
++  "quotaRecovery.strip.readyOne": "1 task interrupted by AI usage limit · ready to resume",
++  "quotaRecovery.strip.readyMany": "{count} tasks interrupted by AI usage limit · ready to resume",
++  "quotaRecovery.strip.mixed": "{total} tasks interrupted by AI usage limit · {ready} ready, {cooling} cooling down (next reset {time})",
++  "quotaRecovery.strip.cooling": "{count} interrupted by AI usage limit · cooling down (next reset {time})",
++  "quotaRecovery.strip.coolingUnknown": "{count} interrupted by AI usage limit · waiting for quota",
++  "quotaRecovery.action.resumeAll": "Resume all ({count})",
++  "quotaRecovery.action.resumeReady": "Resume ready ({count})",
++  "quotaRecovery.action.tryAllNow": "Try resuming ({count})",
++  "quotaRecovery.action.resuming": "Resuming…",
++  "quotaRecovery.action.resumeNow": "Resume work",
++  "quotaRecovery.action.tryNow": "Try resuming now",
++  "quotaRecovery.action.details": "Details",
++  "quotaRecovery.action.hideDetails": "Hide",
++  "quotaRecovery.item.partial": "Continues from checkpoint",
++  "quotaRecovery.item.parentWaiting": "Wakes parent on finish",
++  "quotaRecovery.item.coolingUntil": "Resets {time}",
++  "quotaRecovery.result.done": "Resumed {count}",
++  "quotaRecovery.result.partial": "Resumed {started}, {skipped} still cooling",
++  "quotaRecovery.error": "Could not resume interrupted work"
+ }
+diff --git a/src/locales/ja.json b/src/locales/ja.json
+index dc769f5..879a7d8 100644
+--- a/src/locales/ja.json
++++ b/src/locales/ja.json
+@@ -8248,5 +8248,25 @@
+   "server.github.card.description": "GitHub に接続すると、{bot} が作業をあなたのリポジトリにプッシュできます。",
+   "server.github.card.connectInApps": "コンピューターのアプリのこのカード、またはアプリ画面から GitHub に接続してください。",
+   "githubSignIn.title": "GitHub サインイン",
+-  "githubSignIn.tokenPlaceholder": "github_pat_…"
++  "githubSignIn.tokenPlaceholder": "github_pat_…",
++  "chat.notice.resumingAfterLimit": "利用上限で中断された作業を再開しています",
++  "quotaRecovery.strip.readyOne": "AI利用上限で中断された作業が 1 件再開可能です",
++  "quotaRecovery.strip.readyMany": "AI利用上限で中断された作業が {count} 件再開可能です",
++  "quotaRecovery.strip.mixed": "AI利用上限で {total} 件中断 · {ready} 件再開可能、{cooling} 件クールダウン中（次回リセット {time}）",
++  "quotaRecovery.strip.cooling": "AI利用上限で {count} 件中断 · クールダウン中（次回リセット {time}）",
++  "quotaRecovery.strip.coolingUnknown": "AI利用上限で {count} 件中断 · 枠の回復待ち",
++  "quotaRecovery.action.resumeAll": "一括再開（{count}）",
++  "quotaRecovery.action.resumeReady": "再開可能な項目を再開（{count}）",
++  "quotaRecovery.action.tryAllNow": "再開を試行（{count}）",
++  "quotaRecovery.action.resuming": "再開中…",
++  "quotaRecovery.action.resumeNow": "作業を再開",
++  "quotaRecovery.action.tryNow": "今すぐ再開を試す",
++  "quotaRecovery.action.details": "詳細",
++  "quotaRecovery.action.hideDetails": "閉じる",
++  "quotaRecovery.item.partial": "途中経過から継続",
++  "quotaRecovery.item.parentWaiting": "完了後に親会話を自動再開",
++  "quotaRecovery.item.coolingUntil": "{time} リセット",
++  "quotaRecovery.result.done": "{count} 件を再開しました",
++  "quotaRecovery.result.partial": "{started} 件を再開、{skipped} 件はクールダウン中",
++  "quotaRecovery.error": "中断された作業を再開できませんでした"
+ }
+diff --git a/src/locales/ko.json b/src/locales/ko.json
+index b3f1489..785779a 100644
+--- a/src/locales/ko.json
++++ b/src/locales/ko.json
+@@ -7938,5 +7938,25 @@
+   "server.github.card.description": "GitHub를 연결하면 {bot}이(가) 작업을 내 저장소로 푸시할 수 있습니다.",
+   "server.github.card.connectInApps": "컴퓨터의 앱에서 이 카드로, 또는 앱 화면에서 GitHub를 연결하세요.",
+   "githubSignIn.title": "GitHub 로그인",
+-  "githubSignIn.tokenPlaceholder": "github_pat_…"
++  "githubSignIn.tokenPlaceholder": "github_pat_…",
++  "chat.notice.resumingAfterLimit": "사용 한도로 중단된 작업을 재개하는 중",
++  "quotaRecovery.strip.readyOne": "AI 사용 한도로 중단된 작업 1개 재개 가능",
++  "quotaRecovery.strip.readyMany": "AI 사용 한도로 중단된 작업 {count}개 재개 가능",
++  "quotaRecovery.strip.mixed": "AI 사용 한도로 {total}개 중단 · {ready}개 준비됨, {cooling}개 대기 중 (다음 초기화 {time})",
++  "quotaRecovery.strip.cooling": "AI 사용 한도로 {count}개 중단 · 대기 중 (다음 초기화 {time})",
++  "quotaRecovery.strip.coolingUnknown": "AI 사용 한도로 {count}개 중단 · 한도 복구 대기 중",
++  "quotaRecovery.action.resumeAll": "모두 재개 ({count})",
++  "quotaRecovery.action.resumeReady": "준비된 작업 재개 ({count})",
++  "quotaRecovery.action.tryAllNow": "재개 시도 ({count})",
++  "quotaRecovery.action.resuming": "재개 중…",
++  "quotaRecovery.action.resumeNow": "작업 재개",
++  "quotaRecovery.action.tryNow": "지금 재개 시도",
++  "quotaRecovery.action.details": "상세",
++  "quotaRecovery.action.hideDetails": "접기",
++  "quotaRecovery.item.partial": "중단 지점부터 계속",
++  "quotaRecovery.item.parentWaiting": "완료 시 상위 대화 자동 재개",
++  "quotaRecovery.item.coolingUntil": "{time} 초기화",
++  "quotaRecovery.result.done": "{count}개 재개됨",
++  "quotaRecovery.result.partial": "{started}개 재개됨, {skipped}개 대기 중",
++  "quotaRecovery.error": "중단된 작업을 재개하지 못했습니다"
+ }
+diff --git a/src/locales/pl.json b/src/locales/pl.json
+index e006f50..70f5adf 100644
+--- a/src/locales/pl.json
++++ b/src/locales/pl.json
+@@ -7410,5 +7410,25 @@
+   "server.github.card.description": "Połącz z GitHubem, aby {bot} mógł wysyłać swoją pracę do Twoich repozytoriów.",
+   "server.github.card.connectInApps": "Połącz z GitHubem przez tę kartę w aplikacji na komputerze albo w Aplikacjach.",
+   "githubSignIn.title": "Logowanie do GitHuba",
+-  "githubSignIn.tokenPlaceholder": "github_pat_…"
++  "githubSignIn.tokenPlaceholder": "github_pat_…",
++  "chat.notice.resumingAfterLimit": "Resuming work interrupted by usage limit",
++  "quotaRecovery.strip.readyOne": "1 task interrupted by AI usage limit · ready to resume",
++  "quotaRecovery.strip.readyMany": "{count} tasks interrupted by AI usage limit · ready to resume",
++  "quotaRecovery.strip.mixed": "{total} tasks interrupted by AI usage limit · {ready} ready, {cooling} cooling down (next reset {time})",
++  "quotaRecovery.strip.cooling": "{count} interrupted by AI usage limit · cooling down (next reset {time})",
++  "quotaRecovery.strip.coolingUnknown": "{count} interrupted by AI usage limit · waiting for quota",
++  "quotaRecovery.action.resumeAll": "Resume all ({count})",
++  "quotaRecovery.action.resumeReady": "Resume ready ({count})",
++  "quotaRecovery.action.tryAllNow": "Try resuming ({count})",
++  "quotaRecovery.action.resuming": "Resuming…",
++  "quotaRecovery.action.resumeNow": "Resume work",
++  "quotaRecovery.action.tryNow": "Try resuming now",
++  "quotaRecovery.action.details": "Details",
++  "quotaRecovery.action.hideDetails": "Hide",
++  "quotaRecovery.item.partial": "Continues from checkpoint",
++  "quotaRecovery.item.parentWaiting": "Wakes parent on finish",
++  "quotaRecovery.item.coolingUntil": "Resets {time}",
++  "quotaRecovery.result.done": "Resumed {count}",
++  "quotaRecovery.result.partial": "Resumed {started}, {skipped} still cooling",
++  "quotaRecovery.error": "Could not resume interrupted work"
+ }
+diff --git a/src/locales/pt-br.json b/src/locales/pt-br.json
+index 53bed26..bbea514 100644
+--- a/src/locales/pt-br.json
++++ b/src/locales/pt-br.json
+@@ -12110,5 +12110,25 @@
+   "server.github.card.description": "Conecte o GitHub para que {bot} possa enviar o trabalho para os seus repositórios.",
+   "server.github.card.connectInApps": "Conecte o GitHub por este cartão no app do seu computador, ou em Apps.",
+   "githubSignIn.title": "Login no GitHub",
+-  "githubSignIn.tokenPlaceholder": "github_pat_…"
++  "githubSignIn.tokenPlaceholder": "github_pat_…",
++  "chat.notice.resumingAfterLimit": "Resuming work interrupted by usage limit",
++  "quotaRecovery.strip.readyOne": "1 task interrupted by AI usage limit · ready to resume",
++  "quotaRecovery.strip.readyMany": "{count} tasks interrupted by AI usage limit · ready to resume",
++  "quotaRecovery.strip.mixed": "{total} tasks interrupted by AI usage limit · {ready} ready, {cooling} cooling down (next reset {time})",
++  "quotaRecovery.strip.cooling": "{count} interrupted by AI usage limit · cooling down (next reset {time})",
++  "quotaRecovery.strip.coolingUnknown": "{count} interrupted by AI usage limit · waiting for quota",
++  "quotaRecovery.action.resumeAll": "Resume all ({count})",
++  "quotaRecovery.action.resumeReady": "Resume ready ({count})",
++  "quotaRecovery.action.tryAllNow": "Try resuming ({count})",
++  "quotaRecovery.action.resuming": "Resuming…",
++  "quotaRecovery.action.resumeNow": "Resume work",
++  "quotaRecovery.action.tryNow": "Try resuming now",
++  "quotaRecovery.action.details": "Details",
++  "quotaRecovery.action.hideDetails": "Hide",
++  "quotaRecovery.item.partial": "Continues from checkpoint",
++  "quotaRecovery.item.parentWaiting": "Wakes parent on finish",
++  "quotaRecovery.item.coolingUntil": "Resets {time}",
++  "quotaRecovery.result.done": "Resumed {count}",
++  "quotaRecovery.result.partial": "Resumed {started}, {skipped} still cooling",
++  "quotaRecovery.error": "Could not resume interrupted work"
+ }
+diff --git a/src/locales/ru.json b/src/locales/ru.json
+index 7e52922..1f46721 100644
+--- a/src/locales/ru.json
++++ b/src/locales/ru.json
+@@ -7464,5 +7464,25 @@
+   "server.github.card.description": "Подключите GitHub, чтобы {bot} мог отправлять работу в ваши репозитории.",
+   "server.github.card.connectInApps": "Подключите GitHub через эту карточку в приложении на компьютере или в разделе «Приложения».",
+   "githubSignIn.title": "Вход в GitHub",
+-  "githubSignIn.tokenPlaceholder": "github_pat_…"
++  "githubSignIn.tokenPlaceholder": "github_pat_…",
++  "chat.notice.resumingAfterLimit": "Resuming work interrupted by usage limit",
++  "quotaRecovery.strip.readyOne": "1 task interrupted by AI usage limit · ready to resume",
++  "quotaRecovery.strip.readyMany": "{count} tasks interrupted by AI usage limit · ready to resume",
++  "quotaRecovery.strip.mixed": "{total} tasks interrupted by AI usage limit · {ready} ready, {cooling} cooling down (next reset {time})",
++  "quotaRecovery.strip.cooling": "{count} interrupted by AI usage limit · cooling down (next reset {time})",
++  "quotaRecovery.strip.coolingUnknown": "{count} interrupted by AI usage limit · waiting for quota",
++  "quotaRecovery.action.resumeAll": "Resume all ({count})",
++  "quotaRecovery.action.resumeReady": "Resume ready ({count})",
++  "quotaRecovery.action.tryAllNow": "Try resuming ({count})",
++  "quotaRecovery.action.resuming": "Resuming…",
++  "quotaRecovery.action.resumeNow": "Resume work",
++  "quotaRecovery.action.tryNow": "Try resuming now",
++  "quotaRecovery.action.details": "Details",
++  "quotaRecovery.action.hideDetails": "Hide",
++  "quotaRecovery.item.partial": "Continues from checkpoint",
++  "quotaRecovery.item.parentWaiting": "Wakes parent on finish",
++  "quotaRecovery.item.coolingUntil": "Resets {time}",
++  "quotaRecovery.result.done": "Resumed {count}",
++  "quotaRecovery.result.partial": "Resumed {started}, {skipped} still cooling",
++  "quotaRecovery.error": "Could not resume interrupted work"
+ }
+diff --git a/src/locales/tr.json b/src/locales/tr.json
+index e82b725..0d7be50 100644
+--- a/src/locales/tr.json
++++ b/src/locales/tr.json
+@@ -6209,5 +6209,25 @@
+   "server.github.card.description": "{bot} işini depolarınıza gönderebilsin diye GitHub'ı bağlayın.",
+   "server.github.card.connectInApps": "GitHub'ı bilgisayarınızdaki uygulamada bu karttan ya da Uygulamalar'dan bağlayın.",
+   "githubSignIn.title": "GitHub oturumu",
+-  "githubSignIn.tokenPlaceholder": "github_pat_…"
++  "githubSignIn.tokenPlaceholder": "github_pat_…",
++  "chat.notice.resumingAfterLimit": "Resuming work interrupted by usage limit",
++  "quotaRecovery.strip.readyOne": "1 task interrupted by AI usage limit · ready to resume",
++  "quotaRecovery.strip.readyMany": "{count} tasks interrupted by AI usage limit · ready to resume",
++  "quotaRecovery.strip.mixed": "{total} tasks interrupted by AI usage limit · {ready} ready, {cooling} cooling down (next reset {time})",
++  "quotaRecovery.strip.cooling": "{count} interrupted by AI usage limit · cooling down (next reset {time})",
++  "quotaRecovery.strip.coolingUnknown": "{count} interrupted by AI usage limit · waiting for quota",
++  "quotaRecovery.action.resumeAll": "Resume all ({count})",
++  "quotaRecovery.action.resumeReady": "Resume ready ({count})",
++  "quotaRecovery.action.tryAllNow": "Try resuming ({count})",
++  "quotaRecovery.action.resuming": "Resuming…",
++  "quotaRecovery.action.resumeNow": "Resume work",
++  "quotaRecovery.action.tryNow": "Try resuming now",
++  "quotaRecovery.action.details": "Details",
++  "quotaRecovery.action.hideDetails": "Hide",
++  "quotaRecovery.item.partial": "Continues from checkpoint",
++  "quotaRecovery.item.parentWaiting": "Wakes parent on finish",
++  "quotaRecovery.item.coolingUntil": "Resets {time}",
++  "quotaRecovery.result.done": "Resumed {count}",
++  "quotaRecovery.result.partial": "Resumed {started}, {skipped} still cooling",
++  "quotaRecovery.error": "Could not resume interrupted work"
+ }
+diff --git a/src/locales/uk.json b/src/locales/uk.json
+index f5ea8c9..e00dee7 100644
+--- a/src/locales/uk.json
++++ b/src/locales/uk.json
+@@ -4394,5 +4394,25 @@
+   "server.github.card.description": "Підключіть GitHub, щоб {bot} міг надсилати роботу у ваші репозиторії.",
+   "server.github.card.connectInApps": "Підключіть GitHub через цю картку в застосунку на комп'ютері або в розділі «Застосунки».",
+   "githubSignIn.title": "Вхід у GitHub",
+-  "githubSignIn.tokenPlaceholder": "github_pat_…"
++  "githubSignIn.tokenPlaceholder": "github_pat_…",
++  "chat.notice.resumingAfterLimit": "Resuming work interrupted by usage limit",
++  "quotaRecovery.strip.readyOne": "1 task interrupted by AI usage limit · ready to resume",
++  "quotaRecovery.strip.readyMany": "{count} tasks interrupted by AI usage limit · ready to resume",
++  "quotaRecovery.strip.mixed": "{total} tasks interrupted by AI usage limit · {ready} ready, {cooling} cooling down (next reset {time})",
++  "quotaRecovery.strip.cooling": "{count} interrupted by AI usage limit · cooling down (next reset {time})",
++  "quotaRecovery.strip.coolingUnknown": "{count} interrupted by AI usage limit · waiting for quota",
++  "quotaRecovery.action.resumeAll": "Resume all ({count})",
++  "quotaRecovery.action.resumeReady": "Resume ready ({count})",
++  "quotaRecovery.action.tryAllNow": "Try resuming ({count})",
++  "quotaRecovery.action.resuming": "Resuming…",
++  "quotaRecovery.action.resumeNow": "Resume work",
++  "quotaRecovery.action.tryNow": "Try resuming now",
++  "quotaRecovery.action.details": "Details",
++  "quotaRecovery.action.hideDetails": "Hide",
++  "quotaRecovery.item.partial": "Continues from checkpoint",
++  "quotaRecovery.item.parentWaiting": "Wakes parent on finish",
++  "quotaRecovery.item.coolingUntil": "Resets {time}",
++  "quotaRecovery.result.done": "Resumed {count}",
++  "quotaRecovery.result.partial": "Resumed {started}, {skipped} still cooling",
++  "quotaRecovery.error": "Could not resume interrupted work"
+ }
+diff --git a/src/locales/vi.json b/src/locales/vi.json
+index 361989c..58a232a 100644
+--- a/src/locales/vi.json
++++ b/src/locales/vi.json
+@@ -6209,5 +6209,25 @@
+   "server.github.card.description": "Kết nối GitHub để {bot} có thể đẩy công việc lên kho mã của bạn.",
+   "server.github.card.connectInApps": "Kết nối GitHub từ thẻ này trong ứng dụng trên máy tính, hoặc trong Ứng dụng.",
+   "githubSignIn.title": "Đăng nhập GitHub",
+-  "githubSignIn.tokenPlaceholder": "github_pat_…"
++  "githubSignIn.tokenPlaceholder": "github_pat_…",
++  "chat.notice.resumingAfterLimit": "Resuming work interrupted by usage limit",
++  "quotaRecovery.strip.readyOne": "1 task interrupted by AI usage limit · ready to resume",
++  "quotaRecovery.strip.readyMany": "{count} tasks interrupted by AI usage limit · ready to resume",
++  "quotaRecovery.strip.mixed": "{total} tasks interrupted by AI usage limit · {ready} ready, {cooling} cooling down (next reset {time})",
++  "quotaRecovery.strip.cooling": "{count} interrupted by AI usage limit · cooling down (next reset {time})",
++  "quotaRecovery.strip.coolingUnknown": "{count} interrupted by AI usage limit · waiting for quota",
++  "quotaRecovery.action.resumeAll": "Resume all ({count})",
++  "quotaRecovery.action.resumeReady": "Resume ready ({count})",
++  "quotaRecovery.action.tryAllNow": "Try resuming ({count})",
++  "quotaRecovery.action.resuming": "Resuming…",
++  "quotaRecovery.action.resumeNow": "Resume work",
++  "quotaRecovery.action.tryNow": "Try resuming now",
++  "quotaRecovery.action.details": "Details",
++  "quotaRecovery.action.hideDetails": "Hide",
++  "quotaRecovery.item.partial": "Continues from checkpoint",
++  "quotaRecovery.item.parentWaiting": "Wakes parent on finish",
++  "quotaRecovery.item.coolingUntil": "Resets {time}",
++  "quotaRecovery.result.done": "Resumed {count}",
++  "quotaRecovery.result.partial": "Resumed {started}, {skipped} still cooling",
++  "quotaRecovery.error": "Could not resume interrupted work"
+ }
+diff --git a/src/locales/zh-tw.json b/src/locales/zh-tw.json
+index 9059630..ec14d9f 100644
+--- a/src/locales/zh-tw.json
++++ b/src/locales/zh-tw.json
+@@ -10529,5 +10529,25 @@
+   "server.github.card.description": "連線 GitHub 後，{bot} 就能把工作推送到你的儲存庫。",
+   "server.github.card.connectInApps": "請在電腦上的應用程式中透過此卡片連線 GitHub，或在「應用程式」中連線。",
+   "githubSignIn.title": "GitHub 登入",
+-  "githubSignIn.tokenPlaceholder": "github_pat_…"
++  "githubSignIn.tokenPlaceholder": "github_pat_…",
++  "chat.notice.resumingAfterLimit": "正在恢復因額度中斷的工作",
++  "quotaRecovery.strip.readyOne": "1 項因額度中斷的工作已可恢復",
++  "quotaRecovery.strip.readyMany": "{count} 項因額度中斷的工作已可恢復",
++  "quotaRecovery.strip.mixed": "{total} 項工作因額度中斷：{ready} 項就緒 · {cooling} 項冷卻中（最早 {time} 重設）",
++  "quotaRecovery.strip.cooling": "{count} 項工作因額度中斷，冷卻中（最早 {time} 重設）",
++  "quotaRecovery.strip.coolingUnknown": "{count} 項工作因額度中斷，等待額度恢復",
++  "quotaRecovery.action.resumeAll": "一鍵恢復（{count}）",
++  "quotaRecovery.action.resumeReady": "恢復就緒項（{count}）",
++  "quotaRecovery.action.tryAllNow": "嘗試恢復（{count}）",
++  "quotaRecovery.action.resuming": "正在恢復…",
++  "quotaRecovery.action.resumeNow": "恢復工作",
++  "quotaRecovery.action.tryNow": "立即嘗試恢復",
++  "quotaRecovery.action.details": "明細",
++  "quotaRecovery.action.hideDetails": "收起",
++  "quotaRecovery.item.partial": "從中斷點繼續",
++  "quotaRecovery.item.parentWaiting": "完成後自動喚醒主對話",
++  "quotaRecovery.item.coolingUntil": "{time} 重設",
++  "quotaRecovery.result.done": "已原生恢復 {count} 項工作",
++  "quotaRecovery.result.partial": "已恢復 {started} 項，{skipped} 項仍在冷卻",
++  "quotaRecovery.error": "未能恢復中斷的工作"
+ }
+diff --git a/src/locales/zh.json b/src/locales/zh.json
+index bface5e..721b36d 100644
+--- a/src/locales/zh.json
++++ b/src/locales/zh.json
+@@ -10438,5 +10438,25 @@
+   "server.github.card.description": "连接 GitHub 后，{bot} 就能把工作推送到你的仓库。",
+   "server.github.card.connectInApps": "请在电脑上的应用中通过此卡片连接 GitHub，或在“应用”中连接。",
+   "githubSignIn.title": "GitHub 登录",
+-  "githubSignIn.tokenPlaceholder": "github_pat_…"
++  "githubSignIn.tokenPlaceholder": "github_pat_…",
++  "chat.notice.resumingAfterLimit": "正在恢复因额度中断的工作",
++  "quotaRecovery.strip.readyOne": "1 项因额度中断的工作已可恢复",
++  "quotaRecovery.strip.readyMany": "{count} 项因额度中断的工作已可恢复",
++  "quotaRecovery.strip.mixed": "{total} 项工作因额度中断：{ready} 项就绪 · {cooling} 项冷却中（最早 {time} 重置）",
++  "quotaRecovery.strip.cooling": "{count} 项工作因额度中断，冷却中（最早 {time} 重置）",
++  "quotaRecovery.strip.coolingUnknown": "{count} 项工作因额度中断，等待额度恢复",
++  "quotaRecovery.action.resumeAll": "一键恢复（{count}）",
++  "quotaRecovery.action.resumeReady": "恢复就绪项（{count}）",
++  "quotaRecovery.action.tryAllNow": "尝试恢复（{count}）",
++  "quotaRecovery.action.resuming": "正在恢复…",
++  "quotaRecovery.action.resumeNow": "恢复工作",
++  "quotaRecovery.action.tryNow": "立即尝试恢复",
++  "quotaRecovery.action.details": "明细",
++  "quotaRecovery.action.hideDetails": "收起",
++  "quotaRecovery.item.partial": "从断点继续",
++  "quotaRecovery.item.parentWaiting": "完成后自动唤醒主会话",
++  "quotaRecovery.item.coolingUntil": "{time} 重置",
++  "quotaRecovery.result.done": "已原生恢复 {count} 项工作",
++  "quotaRecovery.result.partial": "已恢复 {started} 项，{skipped} 项仍在冷却",
++  "quotaRecovery.error": "未能恢复中断的工作"
+ }

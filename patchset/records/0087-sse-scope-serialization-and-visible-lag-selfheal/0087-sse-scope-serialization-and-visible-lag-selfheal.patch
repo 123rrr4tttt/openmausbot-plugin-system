@@ -1,0 +1,945 @@
+From ef1b5340de76b71c392a764e34a92ddea5630e7b Mon Sep 17 00:00:00 2001
+From: OpenMausBot Patchset Builder <patchset-builder@local>
+Date: Wed, 23 Dec 2026 03:42:10 +0800
+Subject: [PATCH] Serialize live event view-scope updates and self-heal lagging
+ visible threads
+
+---
+ server/index.ts                  |   8 +-
+ server/sse-view-scope.test.ts    |  11 ++-
+ server/sse-view-scope.ts         |   9 ++
+ src/lib/event-view-scope.test.ts |  66 ++++++++++++++-
+ src/lib/live-events.ts           |  75 ++++++++++++-----
+ src/state/held-tails.ts          | 136 ++++++++++++++++++++++++++++++-
+ src/state/read-visible.test.ts   |  52 +++++++++++-
+ src/state/read-visible.ts        |  39 +++++++++
+ src/state/store.tsx              |  18 +++-
+ src/state/thread-store.test.ts   | 105 +++++++++++++++++++++++-
+ 10 files changed, 481 insertions(+), 38 deletions(-)
+
+diff --git a/server/index.ts b/server/index.ts
+index 2989ca2..85e07b8 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -575,7 +575,7 @@ import {
+ } from "./bot-visibility.ts";
+ import { describeBrand, loadBrand } from "./brand.ts";
+ import { deliverSseFrame, openSseHeartbeat, RuntimeDeltaCoalescer, type CoalescedRuntimeEvent } from "./sse-fanout.ts"; import { createBotFrames, takesFrame, type BotFrameForm } from "./host/bot-frames.ts"; import { buildGroupPartialFrame } from "./host/entity-patch-frames.ts";
+-import { createViewScope, resolveThreadScopeMode, shouldDeliverToViewScope, type ViewScope } from "./sse-view-scope.ts";
++import { createViewScope, resolveThreadScopeMode, shouldApplyScopeSeq, shouldDeliverToViewScope, type ViewScope } from "./sse-view-scope.ts";
+ import { PhoneSecretBridge, PhoneSecretSubmissionRegistry } from "./phone-secret.ts";
+ // Keep these two last, so loading the route table leaves module start-up order as is.
+ import { gzipTunnelReplies, json, onJsonBody, parsedBodyOf, readBody } from "./harness/http.ts";
+@@ -4817,6 +4817,7 @@ interface SseClient {
+   res: ServerResponse;
+   clientId: string;
+   viewScope: ViewScope | null;
++  lastScopeSeq?: number;
+   admin: boolean;
+   /** On a Team Cloud, who the stream is for: its config frames carry that person's own profile. */
+   person?: SessionRecord;
+@@ -15367,6 +15368,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
+         watchingComputerBotIds: z.array(z.string()).optional(),
+         threadMode: z.enum(["unscoped", "none", "subset"]).optional(),
+         sinceSeq: z.number().int().nonnegative().optional(),
++        scopeSeq: z.number().int().positive().optional(),
+         scope: z.null().optional(),
+       }).strict().safeParse(await readBody(req));
+       if (!checked.success) return json(res, 400, { error: checked.error.message });
+@@ -15379,6 +15381,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
+       for (const client of sseClients) {
+         if (input.clientId ? client.clientId === input.clientId : client.sessionId === authSessionId) {
+           if (authSessionId && client.sessionId && client.sessionId !== authSessionId) continue;
++          matched += 1;
++          if (!shouldApplyScopeSeq(client.lastScopeSeq, input.scopeSeq)) continue;
++          if (input.scopeSeq !== undefined) client.lastScopeSeq = input.scopeSeq;
+           const prevMode = client.viewScope ? resolveThreadScopeMode(client.viewScope) : "unscoped";
+           const prevActive = client.viewScope?.activeThreadIds;
+           const prevLeases = client.viewScope?.birthLeases;
+@@ -15391,7 +15396,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
+                 ...(prevLeases ? { birthLeases: prevLeases } : {}),
+               });
+           client.viewScope = nextScope;
+-          matched += 1;
+           const nextMode = nextScope ? resolveThreadScopeMode(nextScope) : "unscoped";
+           if (input.sinceSeq !== undefined && nextScope !== null && nextMode === "subset" && nextScope.activeThreadIds.size > 0) {
+             const newlyAdded = new Set<string>();
+diff --git a/server/sse-view-scope.test.ts b/server/sse-view-scope.test.ts
+index 71db78f..10ab350 100644
+--- a/server/sse-view-scope.test.ts
++++ b/server/sse-view-scope.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, it } from "vitest";
+-import { createViewScope, resolveThreadScopeMode, shouldDeliverToViewScope } from "./sse-view-scope.ts";
++import { createViewScope, resolveThreadScopeMode, shouldApplyScopeSeq, shouldDeliverToViewScope } from "./sse-view-scope.ts";
+ 
+ const neverSpeak = () => false;
+ 
+@@ -128,4 +128,13 @@ describe("sse-view-scope", () => {
+     expect(shouldDeliverToViewScope(noneScope, "task.meta", { ownerKind: "bot", ownerId: "b1", threadId: "t1", patch: { busy: true } }, neverSpeak)).toBe(true);
+     expect(shouldDeliverToViewScope(noneScope, "screen", { botId: "b1", threadId: "t1" }, neverSpeak)).toBe(false);
+   });
++
++  it("enforces strictly monotonic scopeSeq while accepting legacy omitted sequence numbers", () => {
++    expect(shouldApplyScopeSeq(undefined, undefined)).toBe(true);
++    expect(shouldApplyScopeSeq(undefined, 1)).toBe(true);
++    expect(shouldApplyScopeSeq(3, undefined)).toBe(true);
++    expect(shouldApplyScopeSeq(3, 4)).toBe(true);
++    expect(shouldApplyScopeSeq(3, 3)).toBe(false);
++    expect(shouldApplyScopeSeq(3, 2)).toBe(false);
++  });
+ });
+diff --git a/server/sse-view-scope.ts b/server/sse-view-scope.ts
+index 80e8933..533019c 100644
+--- a/server/sse-view-scope.ts
++++ b/server/sse-view-scope.ts
+@@ -30,6 +30,15 @@ export function resolveThreadScopeMode(scope: ViewScope): ThreadScopeMode {
+   return scope.activeThreadIds.size === 0 ? "unscoped" : "subset";
+ }
+ 
++/** Monotonic client scope sequence gate: accepts legacy omitted sequences and strictly newer sequence numbers. */
++export function shouldApplyScopeSeq(
++  lastAppliedSeq: number | undefined,
++  incomingSeq: number | undefined,
++): boolean {
++  if (incomingSeq === undefined || lastAppliedSeq === undefined) return true;
++  return incomingSeq > lastAppliedSeq;
++}
++
+ function hasActiveBirthLease(scope: ViewScope, threadId: string, now: number): boolean {
+   const expiresAt = scope.birthLeases?.get(threadId);
+   if (expiresAt === undefined) return false;
+diff --git a/src/lib/event-view-scope.test.ts b/src/lib/event-view-scope.test.ts
+index 7af7d3c..e20c128 100644
+--- a/src/lib/event-view-scope.test.ts
++++ b/src/lib/event-view-scope.test.ts
+@@ -162,7 +162,7 @@ describe("live-events view-scope transport", () => {
+ 
+     expect(liveEventClientId()).toBe("cid-1");
+     expect(scopePosts).toEqual([
+-      { clientId: "cid-1", activeThreadIds: ["t-a", "t-b"], watchingComputerBotIds: [], threadMode: "subset", sinceSeq: 10 },
++      { clientId: "cid-1", activeThreadIds: ["t-a", "t-b"], watchingComputerBotIds: [], threadMode: "subset", sinceSeq: 10, scopeSeq: 1 },
+     ]);
+     expect(isThreadInSyncedLiveViewScope("t-a")).toBe(true);
+     expect(isThreadInSyncedLiveViewScope("t-c")).toBe(false);
+@@ -190,6 +190,7 @@ describe("live-events view-scope transport", () => {
+       watchingComputerBotIds: [],
+       threadMode: "none",
+       sinceSeq: 14,
++      scopeSeq: 2,
+     });
+     expect(isThreadInSyncedLiveViewScope("t-a")).toBe(false);
+ 
+@@ -203,11 +204,12 @@ describe("live-events view-scope transport", () => {
+       watchingComputerBotIds: ["bot-3"],
+       threadMode: "subset",
+       sinceSeq: 14,
++      scopeSeq: 3,
+     });
+     expect(isThreadInSyncedLiveViewScope("t-3")).toBe(true);
+     expect(isThreadInSyncedLiveViewScope("t-a")).toBe(false);
+ 
+-    // Disconnect and reconnect with a new clientId: replays latest scope automatically.
++    // Disconnect and reconnect with a new clientId: replays latest scope automatically with reset scopeSeq.
+     sources[0]!.error();
+     expect(liveEventClientId()).toBeNull();
+     vi.advanceTimersByTime(50);
+@@ -222,17 +224,71 @@ describe("live-events view-scope transport", () => {
+       watchingComputerBotIds: ["bot-3"],
+       threadMode: "subset",
+       sinceSeq: 15,
++      scopeSeq: 1,
+     });
+ 
+     // Passing null restores full stream on server immediately (widening from subset).
+     setLiveEventViewScope(null);
+     await flushMicrotasks();
+-    expect(scopePosts.at(-1)).toEqual({ clientId: "cid-2", scope: null });
++    expect(scopePosts.at(-1)).toEqual({ clientId: "cid-2", scope: null, scopeSeq: 2 });
+     expect(isThreadInSyncedLiveViewScope("any-thread")).toBe(true);
+ 
+     stop();
+   });
+ 
++  it("serializes scope updates single-flight per client and recovers when bouncing back to an earlier thread while a shrink is in flight", async () => {
++    const scopePosts: Array<Record<string, unknown>> = [];
++    const resolvers: Array<() => void> = [];
++    vi.stubGlobal("fetch", vi.fn((input: string | URL, init?: RequestInit) => {
++      if (String(input) === LIVE_EVENTS_SCOPE_PATH) {
++        scopePosts.push(JSON.parse(String(init?.body ?? "{}")));
++        return new Promise<Response>((resolve) => {
++          resolvers.push(() => resolve(new Response(JSON.stringify({ ok: true, matched: 1 }), { status: 200 })));
++        });
++      }
++      return Promise.resolve(new Response("{}", { status: 200 }));
++    }));
++
++    const { sources, platform } = makePlatform();
++    setLiveEventViewScope({ activeThreadIds: ["g-1"], watchingComputerBotIds: [], threadMode: "subset" });
++    const stop = openLiveEvents(
++      { onFrame: vi.fn(), onSnapshotRequired: async () => true, retryMinMs: 50, retryMaxMs: 50 },
++      platform,
++    );
++    sources[0]!.open();
++    sources[0]!.message({ kind: "hello", cursor: "run1:1", resumed: true, clientId: "cid-serial" });
++    await flushMicrotasks();
++    expect(scopePosts).toHaveLength(1);
++    expect(scopePosts[0]).toMatchObject({ clientId: "cid-serial", activeThreadIds: ["g-1"], threadMode: "subset", scopeSeq: 1 });
++    resolvers.shift()!();
++    await flushMicrotasks();
++    expect(isThreadInSyncedLiveViewScope("g-1")).toBe(true);
++
++    // Step 1: Shrink to Room Home (threadMode: "none") starts flying after debounce.
++    setLiveEventViewScope({ activeThreadIds: [], watchingComputerBotIds: [], threadMode: "none" });
++    vi.advanceTimersByTime(LIVE_EVENTS_SCOPE_DEBOUNCE_MS);
++    await flushMicrotasks();
++    expect(scopePosts).toHaveLength(2);
++    expect(scopePosts[1]).toMatchObject({ clientId: "cid-serial", activeThreadIds: [], threadMode: "none", scopeSeq: 2 });
++
++    // Step 2: While the shrink is still in flight, bounce back to g-1. Must NOT launch a racing concurrent POST.
++    setLiveEventViewScope({ activeThreadIds: ["g-1"], watchingComputerBotIds: [], threadMode: "subset" });
++    await flushMicrotasks();
++    expect(scopePosts).toHaveLength(2);
++
++    // Step 3: Once the in-flight shrink finishes, the client sees server is now at "none" and immediately re-syncs g-1 with scopeSeq: 3.
++    resolvers.shift()!();
++    await flushMicrotasks();
++    expect(scopePosts).toHaveLength(3);
++    expect(scopePosts[2]).toMatchObject({ clientId: "cid-serial", activeThreadIds: ["g-1"], threadMode: "subset", scopeSeq: 3 });
++
++    resolvers.shift()!();
++    await flushMicrotasks();
++    expect(isThreadInSyncedLiveViewScope("g-1")).toBe(true);
++
++    stop();
++  });
++
+   it("silently degrades when hello lacks clientId or POST /api/events/scope returns 404", async () => {
+     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ error: "not found" }), { status: 404 }));
+     vi.stubGlobal("fetch", fetchMock);
+@@ -680,6 +736,7 @@ describe("background summary stale marking & switch-back backfill", () => {
+         watchingComputerBotIds: [],
+         threadMode: "subset",
+         sinceSeq: 1,
++        scopeSeq: 1,
+       });
+ 
+       // Server filters out message(t-b) and sends ONLY bot summary frame for bot-b
+@@ -736,6 +793,7 @@ describe("background summary stale marking & switch-back backfill", () => {
+         watchingComputerBotIds: [],
+         threadMode: "subset",
+         sinceSeq: 4,
++        scopeSeq: 2,
+       });
+ 
+       // Opening and closing computer panel updates watchingComputerBotIds
+@@ -747,6 +805,7 @@ describe("background summary stale marking & switch-back backfill", () => {
+         watchingComputerBotIds: ["bot-b"],
+         threadMode: "subset",
+         sinceSeq: 4,
++        scopeSeq: 3,
+       });
+ 
+       flushSync(() => storeDispatch({ type: "toggleComputer", open: false }));
+@@ -757,6 +816,7 @@ describe("background summary stale marking & switch-back backfill", () => {
+         watchingComputerBotIds: [],
+         threadMode: "subset",
+         sinceSeq: 4,
++        scopeSeq: 4,
+       });
+     } finally {
+       root.unmount();
+diff --git a/src/lib/live-events.ts b/src/lib/live-events.ts
+index e598095..c0eefb4 100644
+--- a/src/lib/live-events.ts
++++ b/src/lib/live-events.ts
+@@ -61,7 +61,8 @@ let desiredViewScope: NormalizedLiveEventViewScope | null | undefined = undefine
+ let desiredViewScopeSignature: string | null = null;
+ let viewScopeTimer: ReturnType<typeof setTimeout> | null = null;
+ let lastSyncedViewScopeKey: string | null = null;
+-let inFlightViewScopeKey: string | null = null;
++let inFlightViewScope: { clientId: string; targetKey: string } | null = null;
++let scopeSeqForClient = 0;
+ let syncedThreadMode: LiveEventThreadScopeMode | null = null;
+ let syncedActiveThreadIds: ReadonlySet<string> | null = null;
+ let viewScopeSyncSeq = 0;
+@@ -146,6 +147,21 @@ function scheduleViewScopeRetry(clientId: string, signature: string): void {
+   scheduleViewScopeSync(delayMs);
+ }
+ 
++function scheduleLatestPendingScope(): void {
++  if (!activeClientId || desiredViewScopeSignature === null) return;
++  const latestKey = `${activeClientId}|${desiredViewScopeSignature}`;
++  if (
++    latestKey !== lastSyncedViewScopeKey &&
++    inFlightViewScope?.targetKey !== latestKey &&
++    viewScopeTimer === null
++  ) {
++    const delayMs = desiredViewScope !== undefined && isExpandingThreadScope(desiredViewScope)
++      ? 0
++      : LIVE_EVENTS_SCOPE_DEBOUNCE_MS;
++    scheduleViewScopeSync(delayMs);
++  }
++}
++
+ function flushLiveEventViewScope(): void {
+   clearViewScopeTimer();
+   if (viewScopeUnsupported || cloudAsleep()) return;
+@@ -154,19 +170,23 @@ function flushLiveEventViewScope(): void {
+   const scope = desiredViewScope;
+   if (!clientId || signature === null || scope === undefined) return;
+   const targetKey = `${clientId}|${signature}`;
+-  if (targetKey === lastSyncedViewScopeKey || targetKey === inFlightViewScopeKey) return;
++  if (targetKey === lastSyncedViewScopeKey) return;
++  // Single-flight per SSE connection so an older shrink can never race and overwrite a newer expand on the server.
++  if (inFlightViewScope?.clientId === clientId) return;
+   if (!relayLink() && typeof globalThis.fetch !== "function") return;
+ 
+-  inFlightViewScopeKey = targetKey;
++  inFlightViewScope = { clientId, targetKey };
+   const seq = ++viewScopeSyncSeq;
++  const scopeSeq = ++scopeSeqForClient;
+   const body = scope === null
+-    ? { clientId, scope: null }
++    ? { clientId, scope: null, scopeSeq }
+     : {
+         clientId,
+         activeThreadIds: scope.activeThreadIds,
+         watchingComputerBotIds: scope.watchingComputerBotIds,
+         ...(scope.threadMode !== undefined ? { threadMode: scope.threadMode } : {}),
+         ...(lastSeenSeq !== null ? { sinceSeq: lastSeenSeq } : {}),
++        scopeSeq,
+       };
+   void serverFetch(LIVE_EVENTS_SCOPE_PATH, {
+     method: "POST",
+@@ -174,7 +194,7 @@ function flushLiveEventViewScope(): void {
+     body: JSON.stringify(body),
+   })
+     .then(async (res) => {
+-      if (inFlightViewScopeKey === targetKey) inFlightViewScopeKey = null;
++      if (inFlightViewScope?.targetKey === targetKey) inFlightViewScope = null;
+       if (res.status === 404 || res.status === 405 || res.status === 501) {
+         viewScopeUnsupported = true;
+         syncedThreadMode = null;
+@@ -184,7 +204,11 @@ function flushLiveEventViewScope(): void {
+         return;
+       }
+       if (!res.ok) {
+-        scheduleViewScopeRetry(clientId, signature);
++        if (activeClientId === clientId && desiredViewScopeSignature !== signature) {
++          scheduleLatestPendingScope();
++        } else {
++          scheduleViewScopeRetry(clientId, signature);
++        }
+         return;
+       }
+       let matched: number | undefined;
+@@ -197,37 +221,39 @@ function flushLiveEventViewScope(): void {
+         // An empty 200 body still counts as acknowledged.
+       }
+       if (matched === 0) {
+-        scheduleViewScopeRetry(clientId, signature);
++        if (activeClientId === clientId && desiredViewScopeSignature !== signature) {
++          scheduleLatestPendingScope();
++        } else {
++          scheduleViewScopeRetry(clientId, signature);
++        }
+         return;
+       }
+-      if (seq === viewScopeSyncSeq && activeClientId === clientId && desiredViewScopeSignature === signature) {
++      if (activeClientId === clientId) {
+         viewScopeRetryCount = 0;
+         lastSyncedViewScopeKey = targetKey;
+         const ackMode = scope === null ? null : resolveThreadScopeMode(scope);
+         syncedThreadMode = ackMode;
+         syncedActiveThreadIds = scope === null || ackMode !== "subset" ? null : new Set(scope.activeThreadIds);
+-        return;
+-      }
+-      if (activeClientId && desiredViewScopeSignature !== null) {
+-        const latestKey = `${activeClientId}|${desiredViewScopeSignature}`;
+-        if (latestKey !== lastSyncedViewScopeKey && latestKey !== inFlightViewScopeKey && viewScopeTimer === null) {
+-          const delayMs = desiredViewScope !== undefined && isExpandingThreadScope(desiredViewScope)
+-            ? 0
+-            : LIVE_EVENTS_SCOPE_DEBOUNCE_MS;
+-          scheduleViewScopeSync(delayMs);
++        if (seq === viewScopeSyncSeq && desiredViewScopeSignature === signature) {
++          return;
+         }
+       }
++      scheduleLatestPendingScope();
+     })
+     .catch(() => {
+-      if (inFlightViewScopeKey === targetKey) inFlightViewScopeKey = null;
+-      scheduleViewScopeRetry(clientId, signature);
++      if (inFlightViewScope?.targetKey === targetKey) inFlightViewScope = null;
++      if (activeClientId === clientId && desiredViewScopeSignature !== signature) {
++        scheduleLatestPendingScope();
++      } else {
++        scheduleViewScopeRetry(clientId, signature);
++      }
+     });
+ }
+ 
+ function scheduleViewScopeSync(delayMs = LIVE_EVENTS_SCOPE_DEBOUNCE_MS): void {
+   if (viewScopeUnsupported || !activeClientId || desiredViewScopeSignature === null || cloudAsleep()) return;
+   const targetKey = `${activeClientId}|${desiredViewScopeSignature}`;
+-  if (targetKey === lastSyncedViewScopeKey || targetKey === inFlightViewScopeKey) return;
++  if (targetKey === lastSyncedViewScopeKey || inFlightViewScope?.clientId === activeClientId) return;
+   clearViewScopeTimer();
+   if (delayMs <= 0) {
+     flushLiveEventViewScope();
+@@ -251,6 +277,8 @@ function noteLiveHelloClientId(clientId: string | null, cursor?: string): void {
+   if (activeClientId !== clientId) {
+     syncedThreadMode = null;
+     syncedActiveThreadIds = null;
++    inFlightViewScope = null;
++    scopeSeqForClient = 0;
+   }
+   viewScopeRetryCount = 0;
+   clearViewScopeTimer();
+@@ -269,6 +297,8 @@ function clearLiveHelloClientId(clientId: string): void {
+   activeClientId = null;
+   syncedThreadMode = null;
+   syncedActiveThreadIds = null;
++  inFlightViewScope = null;
++  scopeSeqForClient = 0;
+   viewScopeRetryCount = 0;
+   clearViewScopeTimer();
+ }
+@@ -289,7 +319,7 @@ export function setLiveEventViewScope(scope: LiveEventViewScope | null): void {
+   const normalized = normalizeLiveEventViewScope(scope);
+   if (normalized.signature === desiredViewScopeSignature) {
+     const targetKey = activeClientId ? `${activeClientId}|${normalized.signature}` : null;
+-    if (!targetKey || targetKey === lastSyncedViewScopeKey || targetKey === inFlightViewScopeKey || viewScopeTimer !== null) {
++    if (!targetKey || targetKey === lastSyncedViewScopeKey || inFlightViewScope?.targetKey === targetKey || viewScopeTimer !== null) {
+       return;
+     }
+   } else {
+@@ -310,7 +340,8 @@ export function resetLiveEventViewScopeForTests(): void {
+   desiredViewScope = undefined;
+   desiredViewScopeSignature = null;
+   lastSyncedViewScopeKey = null;
+-  inFlightViewScopeKey = null;
++  inFlightViewScope = null;
++  scopeSeqForClient = 0;
+   syncedThreadMode = null;
+   syncedActiveThreadIds = null;
+   viewScopeSyncSeq = 0;
+diff --git a/src/state/held-tails.ts b/src/state/held-tails.ts
+index 3d52927..7682f10 100644
+--- a/src/state/held-tails.ts
++++ b/src/state/held-tails.ts
+@@ -1,8 +1,14 @@
+ import { useCallback, useSyncExternalStore } from "react";
++import { roomFeedShows } from "@/lib/room-feed";
++import { isRoomHomeThread } from "@/lib/room-home";
+ import { getShardedSubscribe, threadChannel, type StoreChannel, type SubscribeChannels } from "./app-store";
+ import { selectedOwner, shortHeld } from "./message-history";
++import { isRealThreadId } from "./thread-store";
+ import type { Action, AppState, Message } from "./store";
+ 
++/** Grace period before self-healing a visible thread whose summary order timestamp leads its local transcript. */
++export const VISIBLE_THREAD_LAG_HEAL_DELAY_MS = 1_500;
++
+ /** The conversations the last snapshot sent as a short tail, by the first row it sent, until the page before the tail
+  * lands. */
+ const tails = new Map<string, string>();
+@@ -24,17 +30,88 @@ const ASKS_PER_OPENING = 2;
+ const FOLLOW_HELD_TAIL_BASE_CHANNELS: readonly StoreChannel[] = [
+   "selection",
+   "fork",
++  "roomView",
++  "newChat",
+   "bots:structure",
+   "groups:structure",
+   "bots:meta",
+   "groups:meta",
+ ];
+ 
++function newestMessageStamp(messages: readonly Message[] | undefined): number {
++  if (!messages || messages.length === 0) return 0;
++  let max = 0;
++  for (let i = 0; i < messages.length; i += 1) {
++    const m = messages[i]!;
++    if (m.at > max) max = m.at;
++    if (typeof m.turnCompletedAt === "number" && m.turnCompletedAt > max) max = m.turnCompletedAt;
++  }
++  return max;
++}
++
++function visibleChatThreadIdsForLagCheck(state: AppState): string[] {
++  if (state.activeView !== "chat") return [];
++  const visible: string[] = [];
++  const add = (threadId: string | undefined) => {
++    if (isRealThreadId(threadId) && !visible.includes(threadId)) visible.push(threadId);
++  };
++  const selectedGroup = state.groups.find((group) => group.id === state.selectedId);
++  if (selectedGroup) {
++    const inHome = (roomFeedShows(state.config, selectedGroup) && (state.roomViewByGroup?.[selectedGroup.id] ?? "home") === "home")
++      || isRoomHomeThread(selectedGroup.threadId);
++    if (!inHome && !selectedGroup.switchingTo) add(selectedGroup.threadId);
++  } else {
++    const selectedBot = state.bots.find((bot) => bot.id === state.selectedId) ?? state.bots[0];
++    const blankNewChat = Boolean(selectedBot && state.newChat?.botId === selectedBot.id);
++    if (selectedBot && !blankNewChat && !selectedBot.switchingTo) add(selectedBot.threadId);
++  }
++  if (state.forkPanel && !state.forkPanel.loading) add(state.forkPanel.threadId);
++  return visible;
++}
++
++/** Returns lag info when a visible thread's server summary `lastThreadOrderAt` strictly leads its newest local message. */
++export function visibleThreadSummaryLag(
++  state: AppState,
++  threadId: string,
++): { expectedAt: number; localAt: number } | null {
++  if (!isRealThreadId(threadId)) return null;
++  let expectedAt = 0;
++  let messages: readonly Message[] | undefined;
++  const group = state.groups.find((g) => g.threadId === threadId || g.tasks?.some((task) => task.threadId === threadId));
++  if (group) {
++    const task = group.tasks?.find((candidate) => candidate.threadId === threadId);
++    expectedAt = task?.lastThreadOrderAt ?? 0;
++    if (state.forkPanel?.kind === "group" && state.forkPanel.threadId === threadId) {
++      messages = state.forkPanel.messages;
++    } else if (group.threadId === threadId) {
++      messages = group.messages;
++    } else {
++      messages = state.threadsById?.[threadId]?.messages;
++    }
++  } else {
++    const bot = state.bots.find((b) => b.threadId === threadId || b.tasks?.some((task) => task.threadId === threadId));
++    if (!bot) return null;
++    const task = bot.tasks?.find((candidate) => candidate.threadId === threadId);
++    expectedAt = task?.lastThreadOrderAt ?? 0;
++    if (state.forkPanel?.kind === "bot" && state.forkPanel.threadId === threadId) {
++      messages = state.forkPanel.messages;
++    } else if (bot.threadId === threadId) {
++      messages = bot.messages;
++    } else {
++      messages = state.threadsById?.[threadId]?.messages;
++    }
++  }
++  if (!Number.isFinite(expectedAt) || expectedAt <= 0) return null;
++  const localAt = newestMessageStamp(messages);
++  return expectedAt > localAt ? { expectedAt, localAt } : null;
++}
++
+ /**
+  * Asks for the page before a snapshot's tail once the conversation is selected however that happens (a click, the team
+  * map's computer, a bot's settings, a deletion moving the selection, or a right split pane), or once its branch moves
+  * anywhere but onto a new newest row (another client switching branches), since the rest of that branch may lie before
+- * the tail. Also reactively refreshes any visible thread marked `stale` after another peer window received frames for it.
++ * the tail. Also reactively refreshes any visible thread marked `stale` or whose server summary timestamp leads its
++ * local transcript after a short grace window.
+  */
+ export function followHeldTails(
+   store: {
+@@ -43,10 +120,14 @@ export function followHeldTails(
+     subscribeChannels?: SubscribeChannels;
+   },
+   dispatch: (action: Action) => void,
++  options?: { lagHealDelayMs?: number },
+ ): () => void {
++  const lagHealDelayMs = options?.lagHealDelayMs ?? VISIBLE_THREAD_LAG_HEAL_DELAY_MS;
+   const leaves = new Map<string, string | null | undefined>();
+   const asks = new Map<string, number>();
+   const staleQueued = new Set<string>();
++  const lagTimers = new Map<string, ReturnType<typeof setTimeout>>();
++  const healedLagAt = new Map<string, number>();
+   const moved = new Set<string>();
+   const queued = new Set<string>();
+   let selectedThread: string | undefined;
+@@ -55,6 +136,18 @@ export function followHeldTails(
+   let stopTailChannels: (() => void) | null = null;
+   let subscribedTailKey = "";
+ 
++  const clearLagTimer = (threadId: string) => {
++    const timer = lagTimers.get(threadId);
++    if (timer === undefined) return;
++    clearTimeout(timer);
++    lagTimers.delete(threadId);
++  };
++
++  const clearAllLagTimers = () => {
++    for (const timer of lagTimers.values()) clearTimeout(timer);
++    lagTimers.clear();
++  };
++
+   const syncTailChannels = () => {
+     if (!subscribeChannels) return;
+     if (tails.size === 0) {
+@@ -82,12 +175,12 @@ export function followHeldTails(
+       asks.clear();
+       moved.clear();
+       staleQueued.clear();
++      healedLagAt.clear();
++      clearAllLagTimers();
+       syncTailChannels();
+     }
+     const state = store.getState();
+     const hasStale = Boolean(state.staleThreads && Object.keys(state.staleThreads).length > 0);
+-    if (!hasStale && tails.size === 0) return;
+-
+     const selected = selectedOwner(state);
+     const forkThreadId = state.forkPanel?.loading ? undefined : state.forkPanel?.threadId;
+     if (selected?.threadId !== selectedThread) {
+@@ -104,6 +197,7 @@ export function followHeldTails(
+       ].filter((id): id is string => Boolean(id));
+       for (const threadId of visibleIds) {
+         if (!state.staleThreads[threadId] || staleQueued.has(threadId)) continue;
++        clearLagTimer(threadId);
+         staleQueued.add(threadId);
+         queueMicrotask(() => {
+           staleQueued.delete(threadId);
+@@ -114,7 +208,40 @@ export function followHeldTails(
+       }
+     }
+ 
+-    // 2. Short-tail backfill (bots, rooms, and right split pane).
++    // 2. Visible-thread lag self-healing: if a summary frame advances `lastThreadOrderAt` past the newest local message
++    //    and no live message catches up within the grace window, fetch the tail snapshot once for that timestamp.
++    const visibleForLag = visibleChatThreadIdsForLagCheck(state);
++    const visibleSet = new Set(visibleForLag);
++    for (const scheduledId of Array.from(lagTimers.keys())) {
++      if (!visibleSet.has(scheduledId)) clearLagTimer(scheduledId);
++    }
++    for (const threadId of visibleForLag) {
++      if (state.staleThreads?.[threadId]) continue;
++      const lag = visibleThreadSummaryLag(state, threadId);
++      if (!lag) {
++        clearLagTimer(threadId);
++        continue;
++      }
++      if (healedLagAt.get(threadId) === lag.expectedAt) {
++        clearLagTimer(threadId);
++        continue;
++      }
++      if (!lagTimers.has(threadId)) {
++        const timer = setTimeout(() => {
++          lagTimers.delete(threadId);
++          const latest = store.getState();
++          if (!visibleChatThreadIdsForLagCheck(latest).includes(threadId)) return;
++          if (latest.staleThreads?.[threadId]) return;
++          const stillLagging = visibleThreadSummaryLag(latest, threadId);
++          if (!stillLagging || healedLagAt.get(threadId) === stillLagging.expectedAt) return;
++          healedLagAt.set(threadId, stillLagging.expectedAt);
++          dispatch({ type: "refreshStaleThread", threadId });
++        }, lagHealDelayMs);
++        lagTimers.set(threadId, timer);
++      }
++    }
++
++    // 3. Short-tail backfill (bots, rooms, and right split pane).
+     if (!tails.size) return;
+     let tailsRemoved = false;
+     const inspectOwner = (owner: AppState["bots"][number] | AppState["groups"][number]) => {
+@@ -171,6 +298,7 @@ export function followHeldTails(
+   }
+   return () => {
+     tailSetListeners.delete(onTailSetChanged);
++    clearAllLagTimers();
+     stopTailChannels?.();
+     stopTailChannels = null;
+     stopStore();
+diff --git a/src/state/read-visible.test.ts b/src/state/read-visible.test.ts
+index fe6b829..0a81e2a 100644
+--- a/src/state/read-visible.test.ts
++++ b/src/state/read-visible.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, it, vi } from "vitest";
+-import { holdMarkedUnread, markVisibleBotThreadsRead, markVisibleGroupThreadsRead, shownChatHeldUnread } from "./read-visible";
++import { holdMarkedUnread, markVisibleBotThreadsRead, markVisibleGroupThreadsRead, reconcileVisibleReadOnFocus, shownChatHeldUnread } from "./read-visible";
+ import type { Action, AppState, BotAnnouncement, Group } from "./store";
+ 
+ it("marks both visible bot threads read while leaving a hidden task unread", () => {
+@@ -193,4 +193,54 @@ describe("a conversation marked unread while it is open", () => {
+       page.holdMarkedUnread({ type: "select", id: "bot" } as Action, state);
+     });
+   });
++
++  describe("reconcileVisibleReadOnFocus", () => {
++    it("clears unread on a visible room thread when window regains focus, skips Room Home, and preserves manually held bot unread", () => {
++      const calls: Array<[string, string]> = [];
++      const post = (path: string, threadId: string) => calls.push([path, threadId]);
++      const roomThreadState = {
++        activeView: "chat",
++        selectedId: "room",
++        config: { features: { roomFeed: true } },
++        roomViewByGroup: { room: "thread" },
++        bots: [],
++        groups: [{
++          id: "room",
++          threadId: "g-1",
++          unread: true,
++          tasks: [{ threadId: "g-1", unread: true, updatedAt: 500 }],
++        }],
++        forkPanel: null,
++      } as unknown as AppState;
++
++      // Unfocused does nothing.
++      reconcileVisibleReadOnFocus(roomThreadState, false, post);
++      expect(calls).toEqual([]);
++
++      // Focused clears visible room thread.
++      reconcileVisibleReadOnFocus(roomThreadState, true, post);
++      expect(calls).toEqual([["/api/groups/room/read", "g-1"]]);
++
++      // Room Home does not mark hidden primary thread read.
++      calls.length = 0;
++      reconcileVisibleReadOnFocus({ ...roomThreadState, roomViewByGroup: { room: "home" } }, true, post);
++      expect(calls).toEqual([]);
++
++      // Manually held bot unread stays unread on focus regain.
++      const heldBotState = {
++        activeView: "chat",
++        selectedId: "bot",
++        bots: [{
++          id: "bot",
++          threadId: "t-1",
++          unread: true,
++          tasks: [{ threadId: "t-1", unread: true, updatedAt: 100, heldUnread: "m-1" }],
++        }],
++        groups: [],
++        forkPanel: null,
++      } as unknown as AppState;
++      reconcileVisibleReadOnFocus(heldBotState, true, post);
++      expect(calls).toEqual([]);
++    });
++  });
+ });
+diff --git a/src/state/read-visible.ts b/src/state/read-visible.ts
+index 1f437d7..902b601 100644
+--- a/src/state/read-visible.ts
++++ b/src/state/read-visible.ts
+@@ -120,3 +120,42 @@ export function markVisibleGroupThreadsRead(state: AppState, group: Partial<Grou
+   if (group.tasks) group.unread = group.tasks.some((task) => task.unread);
+   else if (shown) group.unread = false;
+ }
++
++/** Reconciles read state for currently visible threads when a window regains focus. */
++export function reconcileVisibleReadOnFocus(
++  state: AppState,
++  focused: boolean,
++  post: SendRead = sendRead,
++): void {
++  if (!focused || state.activeView !== "chat") return;
++  const botIds = new Set<string>();
++  const groupIds = new Set<string>();
++  const selectedGroup = state.groups.find((candidate) => candidate.id === state.selectedId);
++  if (selectedGroup) {
++    groupIds.add(selectedGroup.id);
++  } else {
++    const selectedBot = state.bots.find((candidate) => candidate.id === state.selectedId) ?? state.bots[0];
++    if (selectedBot) botIds.add(selectedBot.id);
++  }
++  if (state.forkPanel?.kind === "bot") botIds.add(state.forkPanel.ownerId);
++  if (state.forkPanel?.kind === "group") groupIds.add(state.forkPanel.ownerId);
++
++  for (const botId of botIds) {
++    const bot = state.bots.find((candidate) => candidate.id === botId);
++    if (!bot?.unread) continue;
++    const clone: BotAnnouncement = {
++      ...bot,
++      ...(bot.tasks ? { tasks: bot.tasks.map((task) => ({ ...task })) } : {}),
++    };
++    markVisibleBotThreadsRead(state, clone, true, post);
++  }
++  for (const groupId of groupIds) {
++    const group = state.groups.find((candidate) => candidate.id === groupId);
++    if (!group?.unread) continue;
++    const clone: Partial<Group> & { id: string } = {
++      ...group,
++      ...(group.tasks ? { tasks: group.tasks.map((task) => ({ ...task })) } : {}),
++    };
++    markVisibleGroupThreadsRead(state, clone, true, post);
++  }
++}
+diff --git a/src/state/store.tsx b/src/state/store.tsx
+index 4cf087d..a88d1fb 100644
+--- a/src/state/store.tsx
++++ b/src/state/store.tsx
+@@ -52,7 +52,7 @@ import {
+ import type { Routine, RoutineInput, RoutineRun, RoutineRunLimits, RoutineRunStatusFilter } from "@/lib/routines";
+ import type { WebhookAttempt, WebhookIngressStatus, WebhookTrigger } from "@/lib/webhooks";
+ import { duplicateBotProfile, restrictedCopyRequest } from "@/lib/bot-duplicate";
+-import { holdMarkedUnread, markVisibleBotThreadsRead, markVisibleGroupThreadsRead, type ReadReason } from "./read-visible"; import { feedThreadAction, roomFeedShows } from "@/lib/room-feed"; import { isRoomHomeThread, roomHomeAvailable } from "@/lib/room-home";
++import { holdMarkedUnread, markVisibleBotThreadsRead, markVisibleGroupThreadsRead, reconcileVisibleReadOnFocus, type ReadReason } from "./read-visible"; import { feedThreadAction, roomFeedShows } from "@/lib/room-feed"; import { isRoomHomeThread, roomHomeAvailable } from "@/lib/room-home"; import { SIDEBAR_INLINE } from "@/lib/use-media-query";
+ import { applyWindowPref } from "@/lib/window-prefs"; import { applyThemeFrame } from "@/lib/theme/runtime"; import { appCatalogAnnounced } from "@/lib/app-catalog-signal";
+ import { placeUnreadDivider, threadOpensUnread, threadReadCursor, unreadDividerFor, type UnreadDivider } from "@/lib/unread-divider";
+ import type { ComputerStart } from "@/lib/computer-start";
+@@ -3912,9 +3912,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+           const id = action.type === "select" ? action.id : action.botId;
+           const bot = stateRef.current.bots.find((b) => b.id === id);
+           const group = stateRef.current.groups.find((g) => g.id === id);
++          const opensRoomThread = action.type === "select"
++            ? (action.roomView === "thread" || (action.roomView !== "home" && !roomFeedShows(stateRef.current.config, group)))
++            : !roomFeedShows(stateRef.current.config, group);
+           if (bot?.unread) {
+             api(`/api/bots/${id}/read`, { method: "POST", body: JSON.stringify({ threadId: bot.threadId }) }).catch(() => {});
+-          } else if (!roomFeedShows(stateRef.current.config, group) && (group?.tasks?.find((task) => task.threadId === group.threadId)?.unread ?? group?.unread)) {
++          } else if (group && opensRoomThread && (group.tasks?.find((task) => task.threadId === group.threadId)?.unread ?? group.unread)) {
+             api(`/api/groups/${id}/read`, { method: "POST", body: JSON.stringify({ threadId: group.threadId }) }).catch(() => {});
+           }
+           break;
+@@ -4386,14 +4389,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+         syncScope(true);
+       }
+     };
++    const media = typeof window !== "undefined" && typeof window.matchMedia === "function"
++      ? window.matchMedia(SIDEBAR_INLINE)
++      : null;
++    const onViewportChange = () => syncScope(true);
+     if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+       window.addEventListener("storage", onStorage);
+     }
++    media?.addEventListener?.("change", onViewportChange);
+     return () => {
+       stopStore();
+       if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+         window.removeEventListener("storage", onStorage);
+       }
++      media?.removeEventListener?.("change", onViewportChange);
+     };
+   }, [store]);
+ 
+@@ -4887,6 +4896,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+   const lastFocusProbe = useRef(0);
+   useEffect(() => {
+     const onFocus = () => {
++      if (document.visibilityState === "visible" && document.hasFocus()) {
++        reconcileVisibleReadOnFocus(store.getState(), true);
++      }
+       const now = Date.now();
+       if (now - lastFocusProbe.current < 30_000) return; // a status read can run engine CLIs, and a Keychain prompt refocuses the window
+       lastFocusProbe.current = now;
+@@ -4899,7 +4911,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+       window.removeEventListener("focus", onFocus);
+       document.removeEventListener("visibilitychange", onVisible);
+     };
+-  }, [refreshInstances]);
++  }, [refreshInstances, store]);
+ 
+   const flushBotPatches = useCallback(
+     (botId: string) => botPatchQueue.flush(botId),
+diff --git a/src/state/thread-store.test.ts b/src/state/thread-store.test.ts
+index 30c81d3..a7cae92 100644
+--- a/src/state/thread-store.test.ts
++++ b/src/state/thread-store.test.ts
+@@ -1,6 +1,6 @@
+-import { describe, expect, it } from "vitest";
++import { describe, expect, it, vi } from "vitest";
+ import { ROOM_HOME_THREAD_ID } from "@/lib/room-home";
+-import { followHeldTails, noteSnapshotTails } from "./held-tails";
++import { followHeldTails, noteSnapshotTails, visibleThreadSummaryLag } from "./held-tails";
+ import { patchedGroups } from "./room-frames";
+ import { currentTaskGroup, isRealThreadId, reconcileThreadMessages, syncThreadsFromOwners, upsertThreadBucket } from "./thread-store";
+ import { initialState, reducer, type Action, type AppState, type Bot, type Group, type Message } from "./store";
+@@ -303,4 +303,105 @@ describe("thread-store & PATCH-039 adversarial invariants", () => {
+     expect(afterPatch.staleThreads["g-2"]).toBe(true);
+     expect(afterPatch.threadsById["g-2"]?.stale).toBe(true);
+   });
++
++  it("self-heals a visible room thread once when summary lastThreadOrderAt leads local messages, and cancels if live messages catch up", async () => {
++    vi.useFakeTimers();
++    try {
++      let state: AppState = {
++        ...initialState,
++        activeView: "chat",
++        selectedId: "grp-1",
++        roomViewByGroup: { "grp-1": "thread" },
++        config: { features: { roomFeed: true } } as AppState["config"],
++        groups: [
++          makeGroup({
++            threadId: "g-1",
++            messages: [msg("u-1", 100)],
++            tasks: [{ threadId: "g-1", title: "Topic 1", createdAt: 1, updatedAt: 100, lastThreadOrderAt: 100 }],
++          }),
++        ],
++      };
++      const listeners = new Set<() => void>();
++      const dispatched: Action[] = [];
++      const fakeStore = {
++        getState: () => state,
++        subscribe: (fn: () => void) => {
++          listeners.add(fn);
++          return () => listeners.delete(fn);
++        },
++      };
++      const emit = () => { for (const fn of listeners) fn(); };
++
++      expect(visibleThreadSummaryLag(state, "g-1")).toBeNull();
++      const stop = followHeldTails(fakeStore, (action) => dispatched.push(action), { lagHealDelayMs: 500 });
++
++      // Case 1: Summary jumps ahead to 200, then live message arrives before grace window expires -> zero refresh requests.
++      state = {
++        ...state,
++        groups: [
++          makeGroup({
++            threadId: "g-1",
++            messages: [msg("u-1", 100)],
++            tasks: [{ threadId: "g-1", title: "Topic 1", createdAt: 1, updatedAt: 200, lastThreadOrderAt: 200 }],
++          }),
++        ],
++      };
++      expect(visibleThreadSummaryLag(state, "g-1")).toEqual({ expectedAt: 200, localAt: 100 });
++      emit();
++      vi.advanceTimersByTime(250);
++      state = {
++        ...state,
++        groups: [
++          makeGroup({
++            threadId: "g-1",
++            messages: [msg("u-1", 100), { ...msg("b-1", 190), role: "bot", turnCompletedAt: 200 }],
++            tasks: [{ threadId: "g-1", title: "Topic 1", createdAt: 1, updatedAt: 200, lastThreadOrderAt: 200 }],
++          }),
++        ],
++      };
++      emit();
++      vi.advanceTimersByTime(500);
++      expect(dispatched.filter((a) => a.type === "refreshStaleThread")).toHaveLength(0);
++
++      // Case 2: Summary jumps ahead to 400 and no live message arrives -> dispatches refreshStaleThread exactly once.
++      state = {
++        ...state,
++        groups: [
++          makeGroup({
++            threadId: "g-1",
++            messages: [msg("u-1", 100), { ...msg("b-1", 190), role: "bot", turnCompletedAt: 200 }],
++            tasks: [{ threadId: "g-1", title: "Topic 1", createdAt: 1, updatedAt: 400, lastThreadOrderAt: 400, unread: true }],
++          }),
++        ],
++      };
++      emit();
++      vi.advanceTimersByTime(500);
++      expect(dispatched.filter((a) => a.type === "refreshStaleThread" && a.threadId === "g-1")).toHaveLength(1);
++
++      // Repeated emissions for the same expectedAt must never re-poll.
++      emit();
++      vi.advanceTimersByTime(2000);
++      expect(dispatched.filter((a) => a.type === "refreshStaleThread" && a.threadId === "g-1")).toHaveLength(1);
++
++      // Case 3: When viewing Room Home (roomViewByGroup = "home"), hidden primary thread is NOT lag-healed.
++      state = {
++        ...state,
++        roomViewByGroup: { "grp-1": "home" },
++        groups: [
++          makeGroup({
++            threadId: "g-1",
++            messages: [msg("u-1", 100)],
++            tasks: [{ threadId: "g-1", title: "Topic 1", createdAt: 1, updatedAt: 600, lastThreadOrderAt: 600, unread: true }],
++          }),
++        ],
++      };
++      emit();
++      vi.advanceTimersByTime(1000);
++      expect(dispatched.filter((a) => a.type === "refreshStaleThread" && a.threadId === "g-1")).toHaveLength(1);
++
++      stop();
++    } finally {
++      vi.useRealTimers();
++    }
++  });
+ });
+-- 
+2.50.1 (Apple Git-155)
+

@@ -1384,7 +1384,7 @@ index 309c852..a0fe8bc 100644
 +  && (prev.bot.messages === next.bot.messages || onlyStreamingLastMessageTextChanged(prev.bot, next.bot))
 +));
 diff --git a/src/components/ComputerPanel.simple.test.ts b/src/components/ComputerPanel.simple.test.ts
-index 865b622..2ec161a 100644
+index 865b622..4b4dd46 100644
 --- a/src/components/ComputerPanel.simple.test.ts
 +++ b/src/components/ComputerPanel.simple.test.ts
 @@ -22,6 +22,8 @@ const fixture = vi.hoisted(() => {
@@ -1432,7 +1432,49 @@ index 865b622..2ec161a 100644
  vi.mock("@/lib/interface-mode", () => ({
    useAdvancedMode: () => fixture.advanced,
    setAdvancedMode: (enabled: boolean) => fixture.setAdvancedMode(enabled),
-@@ -155,15 +175,16 @@ function makeBot(patch: Partial<Bot> = {}): Bot {
+@@ -85,21 +105,34 @@ vi.mock("./MacLocalControl", () => ({ MacLocalControl: () => null }));
+ vi.mock("./CloudBackendPicker", () => ({ CloudBackendPicker: () => null }));
+ vi.mock("./LocalComputerAutoWarning", () => ({ LocalComputerAutoWarning: () => null }));
+ vi.mock("./bot-settings/RoutinesSection", () => ({ RoutinesSection: () => null }));
++const readComputerStoreState = () => ({
++  config: { box: { configured: true }, ...fixture.config },
++  instances: fixture.instances,
++  computerControl: {},
++  routines: [],
++  routineRuns: [],
++});
+ vi.mock("@/state/store", async (importOriginal) => ({
+   ...await importOriginal<typeof import("@/state/store")>(),
+   api: (...args: unknown[]) => fixture.api(...args),
+   useStore: () => ({
+-    state: {
+-      config: { box: { configured: true }, ...fixture.config },
+-      instances: fixture.instances,
+-      computerControl: {},
+-      routines: [],
+-      routineRuns: [],
+-    },
++    state: readComputerStoreState(),
+     dispatch: fixture.dispatch,
+     flushBotPatches: () => Promise.resolve(null),
+   }),
+ }));
++vi.mock("@/state/store-select", () => ({
++  useStoreSelector: <T,>(selector: (state: never) => T) => selector(readComputerStoreState() as never),
++  useStoreChannelSelector: <T,>(_channels: unknown, selector: (state: never) => T) => selector(readComputerStoreState() as never),
++  useStoreEntitySelector: <T,>(_kind: unknown, _id: unknown, selector: (state: never) => T) => selector(readComputerStoreState() as never),
++  useStoreDispatch: () => fixture.dispatch,
++  useStoreActions: () => ({ dispatch: fixture.dispatch, flushBotPatches: () => Promise.resolve(null), refreshInstances: vi.fn(), refreshModels: vi.fn() }),
++  sameItems: (a: readonly unknown[], b: readonly unknown[]) => a.length === b.length && a.every((item, i) => Object.is(item, b[i])),
++  sameFields: (a: Record<string, unknown>, b: Record<string, unknown>) => {
++    const keys = Object.keys(a);
++    return keys.length === Object.keys(b).length && keys.every((k) => Object.is(a[k], b[k]));
++  },
++}));
+ 
+ const { ComputerPanel } = await import("./ComputerPanel");
+ const { WorksOnGrid } = await import("./WorksOnGrid");
+@@ -155,15 +188,16 @@ function makeBot(patch: Partial<Bot> = {}): Bot {
  
  function render(forBot: Bot, props: { onOpenVmWorkspace?: (botId: string) => void } = {}) {
    fixture.values.length = Math.min(fixture.values.length, fixture.own);
@@ -1454,7 +1496,7 @@ index 865b622..2ec161a 100644
    const buttons = all.filter((node) => node.type === "button");
    const button = (label: string) => buttons.find((node) => text(node.props.children) === label);
    return { html, nodes: all, buttons, button };
-@@ -227,13 +248,13 @@ describe("Computer panel tabs", () => {
+@@ -227,13 +261,13 @@ describe("Computer panel tabs", () => {
      expect(tabs(render(makeBot()))).toEqual(["Screen", "Phone", "Browser", "Data", "Files"]);
    });
  
@@ -3815,7 +3857,7 @@ index 0000000..05d4ece
 +});
 diff --git a/src/components/MarkdownMediaViewer.tsx b/src/components/MarkdownMediaViewer.tsx
 new file mode 100644
-index 0000000..3dfe4e2
+index 0000000..0b49c87
 --- /dev/null
 +++ b/src/components/MarkdownMediaViewer.tsx
 @@ -0,0 +1,685 @@
@@ -4185,7 +4227,7 @@ index 0000000..3dfe4e2
 +  return createPortal(
 +    <div
 +      data-testid="markdown-media-viewer-backdrop"
-+      className="fixed inset-0 z-[90] flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm sm:p-5"
++      className="glass-backdrop fixed inset-0 z-[90] flex items-center justify-center bg-black/80 p-3 sm:p-5"
 +      onMouseDown={(event) => {
 +        if (event.target === event.currentTarget) onClose();
 +      }}
@@ -4400,7 +4442,7 @@ index 0000000..3dfe4e2
 +                  onDoubleClick={(event) => event.stopPropagation()}
 +                  onClick={() => navigate(-1)}
 +                  aria-label={explorerText("上一项", "Previous item")}
-+                  className="absolute left-3 top-1/2 z-10 flex size-9 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/50 text-white/85 backdrop-blur-sm transition-colors hover:bg-black/75 hover:text-white"
++                  className="glass-backdrop absolute left-3 top-1/2 z-10 flex size-9 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/50 text-white/85 transition-colors hover:bg-black/75 hover:text-white"
 +                >
 +                  <ChevronLeft size={18} />
 +                </button>
@@ -4410,7 +4452,7 @@ index 0000000..3dfe4e2
 +                  onDoubleClick={(event) => event.stopPropagation()}
 +                  onClick={() => navigate(1)}
 +                  aria-label={explorerText("下一项", "Next item")}
-+                  className="absolute right-3 top-1/2 z-10 flex size-9 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/50 text-white/85 backdrop-blur-sm transition-colors hover:bg-black/75 hover:text-white"
++                  className="glass-backdrop absolute right-3 top-1/2 z-10 flex size-9 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/50 text-white/85 transition-colors hover:bg-black/75 hover:text-white"
 +                >
 +                  <ChevronRight size={18} />
 +                </button>
@@ -4469,7 +4511,7 @@ index 0000000..3dfe4e2
 +              ) : null}
 +            </div>
 +
-+            <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-white/10 bg-black/55 px-3 py-1 text-[11px] text-white/70 backdrop-blur-sm">
++            <div className="glass-backdrop pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-white/10 bg-black/55 px-3 py-1 text-[11px] text-white/70">
 +              <span className="inline-flex items-center gap-1.5">
 +                <Maximize2 size={11} />
 +                <span>{explorerText("滚轮缩放 · 拖拽平移 · 双击切换适应/100%", "Scroll to zoom · Drag to pan · Double-click Fit/100%")}</span>
@@ -10523,10 +10565,10 @@ index b6213b0..6197a9c 100644
    { file: "components/ChatHeadPill.tsx", snippet: "-ml-2 flex w-0 shrink-0 overflow-hidden opacity-0", why: "decorative chevron in the Simple bot badge; the whole badge is the tap target" },
 diff --git a/src/components/workspace-explorer/EditorTabsPane.tsx b/src/components/workspace-explorer/EditorTabsPane.tsx
 new file mode 100644
-index 0000000..22957c3
+index 0000000..3a85829
 --- /dev/null
 +++ b/src/components/workspace-explorer/EditorTabsPane.tsx
-@@ -0,0 +1,725 @@
+@@ -0,0 +1,726 @@
 +import {
 +  memo,
 +  useCallback,
@@ -11223,6 +11265,7 @@ index 0000000..22957c3
 +          <MarkdownPreviewPane
 +            botId={botId}
 +            tabPath={activeTab.path}
++            tabName={activeTab.name}
 +            activeTabRoot={activeTabRoot}
 +            text={activeTab.dirty ? activeTab.draft : activeTab.data.content}
 +            editable={activeTab.data.editable}
@@ -11538,16 +11581,293 @@ index 0000000..a99124a
 +    </>
 +  );
 +});
+diff --git a/src/components/workspace-explorer/MarkdownPreviewPane.fullscreen.test.ts b/src/components/workspace-explorer/MarkdownPreviewPane.fullscreen.test.ts
+new file mode 100644
+index 0000000..322a0c7
+--- /dev/null
++++ b/src/components/workspace-explorer/MarkdownPreviewPane.fullscreen.test.ts
+@@ -0,0 +1,269 @@
++// @vitest-environment happy-dom
++import { createContext, createElement } from "react";
++import { flushSync } from "react-dom";
++import { createRoot, type Root } from "react-dom/client";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++
++let chatMarkdownRenderCount = 0;
++
++vi.mock("../ChatMarkdown", () => ({
++  ChatMarkdown: ({ text }: { text: string }) => {
++    chatMarkdownRenderCount += 1;
++    return createElement(
++      "div",
++      { className: "chat-md", "data-testid": "mock-markdown" },
++      text,
++      createElement("img", { src: "https://example.com/diagram.png", alt: "Sample Diagram" }),
++    );
++  },
++  ensureChatKatex: () => Promise.resolve(),
++  auditChatMarkdownLatex: () => ({ totalFormulas: 0, displayCount: 0, inlineCount: 0, macroCount: 0, issues: [] }),
++  MarkdownMediaContext: createContext(null),
++}));
++
++import { NativeOcclusionRegistry } from "@/lib/native-view-obscured";
++import { MarkdownPreviewPane } from "./MarkdownPreviewPane";
++import {
++  clampMarkdownDocScale,
++  MD_DOC_SCALE_KEY,
++  MD_DOC_SCALE_MAX,
++  MD_DOC_SCALE_MIN,
++  readExplorerMarkdownScale,
++  writeExplorerMarkdownScale,
++} from "./shared";
++
++describe("MarkdownPreviewPane zoom & fullscreen reader", () => {
++  let root: Root;
++  let host: HTMLDivElement;
++  let toolbarSlot: HTMLDivElement;
++  let scrollContainer: HTMLDivElement;
++  let storageMap: Map<string, string>;
++
++  beforeEach(() => {
++    chatMarkdownRenderCount = 0;
++    storageMap = new Map<string, string>();
++    vi.stubGlobal("localStorage", {
++      getItem: (key: string) => storageMap.get(key) ?? null,
++      setItem: (key: string, value: string) => void storageMap.set(key, value),
++      removeItem: (key: string) => void storageMap.delete(key),
++    });
++
++    host = document.createElement("div");
++    toolbarSlot = document.createElement("div");
++    scrollContainer = document.createElement("div");
++    scrollContainer.setAttribute("data-testid", "explorer-content-body");
++    host.append(toolbarSlot, scrollContainer);
++    document.body.append(host);
++    root = createRoot(scrollContainer);
++  });
++
++  afterEach(() => {
++    flushSync(() => root.unmount());
++    host.remove();
++    vi.restoreAllMocks();
++    vi.unstubAllGlobals();
++  });
++
++  const renderPane = (overrides: Partial<{ botId: string; tabPath: string; tabName: string; text: string }> = {}) => {
++    flushSync(() =>
++      root.render(
++        createElement(MarkdownPreviewPane, {
++          botId: overrides.botId ?? "bot-1",
++          tabPath: overrides.tabPath ?? "docs/guide.md",
++          tabName: overrides.tabName ?? "guide.md",
++          activeTabRoot: "/Users/me/project",
++          text: overrides.text ?? "# Guide\n\nHello world",
++          editable: true,
++          toolbarSlot,
++          onJumpToEditorLine: vi.fn(),
++        }),
++      ),
++    );
++  };
++
++  it("clamps and persists document scale helpers within 50%-250%", () => {
++    expect(MD_DOC_SCALE_MIN).toBe(0.5);
++    expect(MD_DOC_SCALE_MAX).toBe(2.5);
++    expect(clampMarkdownDocScale(Number.NaN)).toBe(1);
++    expect(clampMarkdownDocScale(0.2)).toBe(0.5);
++    expect(clampMarkdownDocScale(3.5)).toBe(2.5);
++    expect(clampMarkdownDocScale(1.1 + 0.1)).toBe(1.2);
++
++    expect(readExplorerMarkdownScale()).toBe(1);
++    writeExplorerMarkdownScale(2.3);
++    expect(storageMap.get(MD_DOC_SCALE_KEY)).toBe("2.3");
++    expect(readExplorerMarkdownScale()).toBe(2.3);
++
++    storageMap.set(MD_DOC_SCALE_KEY, "5.0");
++    expect(readExplorerMarkdownScale()).toBe(2.5);
++  });
++
++  it("updates CSS zoom and --explorer-md-scale with 0 ChatMarkdown re-renders", () => {
++    renderPane();
++    expect(chatMarkdownRenderCount).toBe(1);
++
++    const preview = scrollContainer.querySelector<HTMLDivElement>('[data-testid="explorer-markdown-preview"]')!;
++    const incBtn = toolbarSlot.querySelector<HTMLButtonElement>('[data-testid="explorer-md-scale-increase"]')!;
++    const decBtn = toolbarSlot.querySelector<HTMLButtonElement>('[data-testid="explorer-md-scale-decrease"]')!;
++    const resetBtn = toolbarSlot.querySelector<HTMLButtonElement>('[data-testid="explorer-md-scale-reset"]')!;
++
++    expect(resetBtn.textContent).toBe("100%");
++    expect(preview.style.getPropertyValue("--explorer-md-scale")).toBe("1");
++    expect(preview.style.zoom).toBe("1");
++
++    flushSync(() => incBtn.click());
++    expect(resetBtn.textContent).toBe("110%");
++    expect(preview.style.getPropertyValue("--explorer-md-scale")).toBe("1.1");
++    expect(preview.style.zoom).toBe("1.1");
++    expect(storageMap.get(MD_DOC_SCALE_KEY)).toBe("1.1");
++    expect(chatMarkdownRenderCount).toBe(1);
++
++    for (let i = 0; i < 6; i += 1) flushSync(() => decBtn.click());
++    expect(resetBtn.textContent).toBe("50%");
++    expect(decBtn.disabled).toBe(true);
++    expect(preview.style.zoom).toBe("0.5");
++    expect(chatMarkdownRenderCount).toBe(1);
++
++    flushSync(() => resetBtn.click());
++    expect(resetBtn.textContent).toBe("100%");
++    expect(preview.style.zoom).toBe("1");
++
++    for (let i = 0; i < 15; i += 1) flushSync(() => incBtn.click());
++    expect(resetBtn.textContent).toBe("250%");
++    expect(incBtn.disabled).toBe(true);
++    expect(preview.style.zoom).toBe("2.5");
++    expect(chatMarkdownRenderCount).toBe(1);
++  });
++
++  it("moves single docMountNode across embedded/fullscreen and toggles width with 0 ChatMarkdown re-renders", () => {
++    renderPane();
++    expect(chatMarkdownRenderCount).toBe(1);
++
++    const openBtn = toolbarSlot.querySelector<HTMLButtonElement>('[data-testid="explorer-md-fullscreen"]')!;
++    flushSync(() => openBtn.click());
++
++    const reader = document.body.querySelector<HTMLDivElement>('[data-testid="explorer-md-fullscreen-reader"]')!;
++    expect(reader).not.toBeNull();
++    expect(reader.className).toContain("z-[80]");
++    expect(reader.hasAttribute("data-native-view-overlay")).toBe(true);
++    expect(NativeOcclusionRegistry.size).toBeGreaterThan(0);
++    expect(reader.querySelector("header")!.className).not.toMatch(/backdrop-blur|backdrop-filter/);
++    expect(reader.textContent).toContain("guide.md");
++    expect(reader.querySelector('[data-testid="mock-markdown"]')).not.toBeNull();
++    expect(chatMarkdownRenderCount).toBe(1);
++
++    const content = reader.querySelector<HTMLDivElement>('[data-testid="explorer-md-fullscreen-content"]')!;
++    expect(content.className).toContain("max-w-[880px]");
++
++    const widthBtn = reader.querySelector<HTMLButtonElement>('[data-testid="explorer-md-fullscreen-width"]')!;
++    flushSync(() => widthBtn.click());
++    expect(content.className).toContain("max-w-none");
++    expect(chatMarkdownRenderCount).toBe(1);
++
++    const closeBtn = reader.querySelector<HTMLButtonElement>('[data-testid="explorer-md-fullscreen-close"]')!;
++    flushSync(() => closeBtn.click());
++    expect(document.body.querySelector('[data-testid="explorer-md-fullscreen-reader"]')).toBeNull();
++    expect(NativeOcclusionRegistry.size).toBe(0);
++    expect(scrollContainer.querySelector('[data-testid="mock-markdown"]')).not.toBeNull();
++    expect(chatMarkdownRenderCount).toBe(1);
++  });
++
++  it("auto-exits fullscreen when tabPath or botId changes", async () => {
++    renderPane({ botId: "bot-1", tabPath: "docs/a.md", tabName: "a.md" });
++    flushSync(() => toolbarSlot.querySelector<HTMLButtonElement>('[data-testid="explorer-md-fullscreen"]')!.click());
++    expect(document.body.querySelector('[data-testid="explorer-md-fullscreen-reader"]')).not.toBeNull();
++
++    renderPane({ botId: "bot-1", tabPath: "docs/b.md", tabName: "b.md" });
++    await vi.waitFor(() => {
++      expect(document.body.querySelector('[data-testid="explorer-md-fullscreen-reader"]')).toBeNull();
++    });
++
++    flushSync(() => toolbarSlot.querySelector<HTMLButtonElement>('[data-testid="explorer-md-fullscreen"]')!.click());
++    expect(document.body.querySelector('[data-testid="explorer-md-fullscreen-reader"]')).not.toBeNull();
++
++    renderPane({ botId: "bot-2", tabPath: "docs/b.md", tabName: "b.md" });
++    await vi.waitFor(() => {
++      expect(document.body.querySelector('[data-testid="explorer-md-fullscreen-reader"]')).toBeNull();
++    });
++  });
++
++  it("defers Escape to MarkdownMediaViewer before closing fullscreen reader", () => {
++    renderPane();
++    flushSync(() => toolbarSlot.querySelector<HTMLButtonElement>('[data-testid="explorer-md-fullscreen"]')!.click());
++
++    const reader = document.body.querySelector<HTMLDivElement>('[data-testid="explorer-md-fullscreen-reader"]')!;
++    const mediaBtn = reader.querySelector<HTMLButtonElement>('[data-testid="explorer-media-viewer"]')!;
++    expect(mediaBtn.disabled).toBe(false);
++    flushSync(() => mediaBtn.click());
++
++    expect(document.body.querySelector('[data-testid="markdown-media-viewer"]')).not.toBeNull();
++
++    flushSync(() => {
++      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
++    });
++    expect(document.body.querySelector('[data-testid="markdown-media-viewer"]')).toBeNull();
++    expect(document.body.querySelector('[data-testid="explorer-md-fullscreen-reader"]')).not.toBeNull();
++
++    flushSync(() => {
++      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
++    });
++    expect(document.body.querySelector('[data-testid="explorer-md-fullscreen-reader"]')).toBeNull();
++  });
++
++  it("supports keyboard zoom shortcuts and ctrl+wheel pinch zoom with 0 ChatMarkdown re-renders", async () => {
++    renderPane();
++    expect(chatMarkdownRenderCount).toBe(1);
++
++    const makeCtrlWheel = (deltaY: number) => {
++      const ev = new WheelEvent("wheel", { deltaY, ctrlKey: true, cancelable: true, bubbles: true });
++      if (!ev.ctrlKey) {
++        Object.defineProperty(ev, "ctrlKey", { value: true, configurable: true });
++      }
++      return ev;
++    };
++
++    await vi.waitFor(() => {
++      const wheelIn = makeCtrlWheel(-100);
++      flushSync(() => {
++        scrollContainer.dispatchEvent(wheelIn);
++      });
++      expect(wheelIn.defaultPrevented).toBe(true);
++    });
++    expect(toolbarSlot.querySelector('[data-testid="explorer-md-scale-reset"]')?.textContent).toBe("110%");
++    expect(chatMarkdownRenderCount).toBe(1);
++
++    // Debounced localStorage write flushes after 150ms
++    await vi.waitFor(() => {
++      expect(storageMap.get(MD_DOC_SCALE_KEY)).toBe("1.1");
++    });
++
++    flushSync(() => toolbarSlot.querySelector<HTMLButtonElement>('[data-testid="explorer-md-fullscreen"]')!.click());
++    const reader = document.body.querySelector<HTMLDivElement>('[data-testid="explorer-md-fullscreen-reader"]')!;
++
++    await vi.waitFor(() => {
++      flushSync(() => {
++        window.dispatchEvent(new KeyboardEvent("keydown", { key: "=", metaKey: true, cancelable: true, bubbles: true }));
++      });
++      expect(reader.querySelector('[data-testid="explorer-md-scale-reset"]')?.textContent).toBe("120%");
++    });
++
++    flushSync(() => {
++      window.dispatchEvent(new KeyboardEvent("keydown", { key: "-", ctrlKey: true, cancelable: true, bubbles: true }));
++    });
++    expect(reader.querySelector('[data-testid="explorer-md-scale-reset"]')?.textContent).toBe("110%");
++
++    flushSync(() => {
++      window.dispatchEvent(new KeyboardEvent("keydown", { key: "0", metaKey: true, cancelable: true, bubbles: true }));
++    });
++    expect(reader.querySelector('[data-testid="explorer-md-scale-reset"]')?.textContent).toBe("100%");
++
++    const fullscreenBody = reader.querySelector<HTMLDivElement>('[data-testid="explorer-md-fullscreen-body"]')!;
++    const wheelOut = makeCtrlWheel(100);
++    flushSync(() => {
++      fullscreenBody.dispatchEvent(wheelOut);
++    });
++    expect(wheelOut.defaultPrevented).toBe(true);
++    expect(reader.querySelector('[data-testid="explorer-md-scale-reset"]')?.textContent).toBe("90%");
++    expect(chatMarkdownRenderCount).toBe(1);
++  });
++});
 diff --git a/src/components/workspace-explorer/MarkdownPreviewPane.tsx b/src/components/workspace-explorer/MarkdownPreviewPane.tsx
 new file mode 100644
-index 0000000..eac9386
+index 0000000..369ec75
 --- /dev/null
 +++ b/src/components/workspace-explorer/MarkdownPreviewPane.tsx
-@@ -0,0 +1,528 @@
+@@ -0,0 +1,938 @@
 +import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 +import { createPortal } from "react-dom";
-+import { Images } from "lucide-react";
++import { Images, Maximize2, Minimize2, Minus, MoveHorizontal, Plus } from "lucide-react";
 +import { cn } from "@/lib/cn";
++import { copyText } from "@/lib/copy-text";
++import { initialDesktopCapabilities } from "@/lib/desktop";
 +import { mayHoldMath } from "@/lib/markdown-stream-blocks";
 +import { explorerText, resolveMarkdownWorkspaceImagePath } from "@/lib/workspace-explorer";
 +import {
@@ -11558,16 +11878,24 @@ index 0000000..eac9386
 +  type LatexAuditReport,
 +  type MarkdownMediaContextValue,
 +} from "../ChatMarkdown";
++import { Layer, useIsTopLayer } from "../Layer";
 +import { MarkdownMediaViewer, type MarkdownMediaItem } from "../MarkdownMediaViewer";
 +import {
++  clampMarkdownDocScale,
 +  EMPTY_LATEX_AUDIT,
 +  FULL_LATEX_KEY,
 +  MATH_SCALE_STEPS,
++  MD_DOC_SCALE_MAX,
++  MD_DOC_SCALE_MIN,
++  MD_DOC_SCALE_STEP,
 +  quickTextSignature,
 +  readExplorerBool,
++  readExplorerMarkdownScale,
 +  readExplorerMathScale,
 +  RENDER_LATEX_FENCES_KEY,
++  useIsomorphicLayoutEffect,
 +  writeExplorerBool,
++  writeExplorerMarkdownScale,
 +  writeExplorerMathScale,
 +} from "./shared";
 +
@@ -11649,11 +11977,132 @@ index 0000000..eac9386
 +export interface MarkdownPreviewPaneProps {
 +  botId: string;
 +  tabPath: string;
++  tabName?: string;
 +  activeTabRoot: string | undefined;
 +  text: string;
 +  editable: boolean;
 +  toolbarSlot: HTMLDivElement | null;
 +  onJumpToEditorLine: (lineNumber: number) => void;
++}
++
++const IsolatedMarkdownBody = memo(function IsolatedMarkdownBody({
++  text,
++  fullLatex,
++  renderLatexFences,
++  mediaContextValue,
++}: {
++  text: string;
++  fullLatex: boolean;
++  renderLatexFences: boolean;
++  mediaContextValue: MarkdownMediaContextValue;
++}) {
++  return (
++    <MarkdownMediaContext.Provider value={mediaContextValue}>
++      <ChatMarkdown
++        text={text}
++        fullLatex={fullLatex}
++        renderLatexFences={renderLatexFences}
++        cacheable={false}
++      />
++    </MarkdownMediaContext.Provider>
++  );
++});
++
++const DocScaleControls = memo(function DocScaleControls({
++  getScale,
++  subscribeScale,
++  onAdjust,
++  onReset,
++}: {
++  getScale: () => number;
++  subscribeScale: (listener: (scale: number) => void) => () => void;
++  onAdjust: (delta: number) => void;
++  onReset: () => void;
++}) {
++  const [scale, setScale] = useState<number>(getScale);
++
++  useEffect(() => subscribeScale(setScale), [subscribeScale]);
++
++  return (
++    <div className="inline-flex items-center gap-0.5 font-mono text-[11px] tabular-nums">
++      <button
++        type="button"
++        data-testid="explorer-md-scale-decrease"
++        disabled={scale <= MD_DOC_SCALE_MIN}
++        onClick={() => onAdjust(-MD_DOC_SCALE_STEP)}
++        aria-label={explorerText("缩小文档", "Zoom out document")}
++        title={explorerText("缩小文档 (⌘-)", "Zoom out document (⌘-)")}
++        className="inline-flex items-center justify-center rounded p-0.5 text-ink-tertiary transition-colors hover:bg-ink/[0.04] hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60 disabled:opacity-35"
++      >
++        <Minus size={11} aria-hidden="true" />
++      </button>
++      <button
++        type="button"
++        data-testid="explorer-md-scale-reset"
++        onClick={onReset}
++        aria-label={explorerText("重置文档缩放为 100%", "Reset document zoom to 100%")}
++        title={explorerText("点击重置为 100% (⌘0)", "Click to reset to 100% (⌘0)")}
++        className={cn(
++          "rounded px-1 py-0.5 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
++          Math.abs(scale - 1) > 0.005
++            ? "font-medium text-accent hover:bg-accent/10"
++            : "text-ink-tertiary hover:bg-ink/[0.04] hover:text-ink",
++        )}
++      >
++        {Math.round(scale * 100)}%
++      </button>
++      <button
++        type="button"
++        data-testid="explorer-md-scale-increase"
++        disabled={scale >= MD_DOC_SCALE_MAX}
++        onClick={() => onAdjust(MD_DOC_SCALE_STEP)}
++        aria-label={explorerText("放大文档", "Zoom in document")}
++        title={explorerText("放大文档 (⌘+)", "Zoom in document (⌘+)")}
++        className="inline-flex items-center justify-center rounded p-0.5 text-ink-tertiary transition-colors hover:bg-ink/[0.04] hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60 disabled:opacity-35"
++      >
++        <Plus size={11} aria-hidden="true" />
++      </button>
++    </div>
++  );
++});
++
++function FullscreenReaderKeyboardGuard({
++  mediaViewerOpen,
++  onExit,
++  onAdjustScale,
++  onResetScale,
++}: {
++  mediaViewerOpen: boolean;
++  onExit: () => void;
++  onAdjustScale: (delta: number) => void;
++  onResetScale: () => void;
++}) {
++  const isTopLayer = useIsTopLayer();
++  useEffect(() => {
++    const onKeyDown = (event: globalThis.KeyboardEvent) => {
++      if (mediaViewerOpen || !isTopLayer()) return;
++      if (event.key === "Escape") {
++        event.preventDefault();
++        event.stopPropagation();
++        onExit();
++        return;
++      }
++      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
++      if (event.key === "=" || event.key === "+") {
++        event.preventDefault();
++        onAdjustScale(MD_DOC_SCALE_STEP);
++      } else if (event.key === "-" || event.key === "_") {
++        event.preventDefault();
++        onAdjustScale(-MD_DOC_SCALE_STEP);
++      } else if (event.key === "0") {
++        event.preventDefault();
++        onResetScale();
++      }
++    };
++    window.addEventListener("keydown", onKeyDown);
++    return () => window.removeEventListener("keydown", onKeyDown);
++  }, [mediaViewerOpen, isTopLayer, onExit, onAdjustScale, onResetScale]);
++  return null;
 +}
 +
 +/**
@@ -11662,19 +12111,37 @@ index 0000000..eac9386
 + * `katexLoadedNonce`, `justCopiedFormula`, `deferredLatexAudit`,
 + * debounced `markdownMediaCount`, and `mediaViewerState` so none of these
 + * trigger re-renders in the parent shell, file tree, or editor tabs.
++ * Document zoom (`docScaleRef`) and fullscreen portal mounting (`docMountNode`)
++ * are also isolated so zooming and entering/exiting fullscreen cause 0
++ * re-renders of `ChatMarkdown`.
 + */
 +export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
 +  botId,
 +  tabPath,
++  tabName,
 +  activeTabRoot,
 +  text,
 +  editable,
 +  toolbarSlot,
 +  onJumpToEditorLine,
 +}: MarkdownPreviewPaneProps) {
-+  const markdownPreviewRef = useRef<HTMLDivElement | null>(null);
++  const [docMountNode] = useState<HTMLDivElement | null>(() =>
++    typeof document !== "undefined" ? document.createElement("div") : null,
++  );
++  const embeddedZoomViewRef = useRef<HTMLDivElement | null>(null);
++  const embeddedMountSlotRef = useRef<HTMLDivElement | null>(null);
++  const fullscreenZoomViewRef = useRef<HTMLDivElement | null>(null);
++  const fullscreenMountSlotRef = useRef<HTMLDivElement | null>(null);
++  const fullscreenScrollRef = useRef<HTMLDivElement | null>(null);
++  const fullscreenTriggerRef = useRef<HTMLButtonElement | null>(null);
++  const pendingScrollRatioRef = useRef<number | null>(null);
 +  const copiedFormulaTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
++  const persistScaleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
++  const docScaleRef = useRef<number>(readExplorerMarkdownScale());
++  const scaleListenersRef = useRef<Set<(scale: number) => void>>(new Set());
 +  const [justCopiedFormula, setJustCopiedFormula] = useState(false);
++  const [isFullscreen, setIsFullscreen] = useState(false);
++  const [fullscreenWidthMode, setFullscreenWidthMode] = useState<"standard" | "wide">("standard");
 +  const [mathScale, setMathScale] = useState<number>(() => readExplorerMathScale());
 +  const [fullLatexMode, setFullLatexMode] = useState<boolean>(() => readExplorerBool(FULL_LATEX_KEY, true));
 +  const [renderLatexFences, setRenderLatexFences] = useState<boolean>(() => readExplorerBool(RENDER_LATEX_FENCES_KEY, false));
@@ -11687,16 +12154,137 @@ index 0000000..eac9386
 +    report: LatexAuditReport | null;
 +  } | null>(null);
 +
++  const displayName = tabName || tabPath.split("/").pop() || tabPath;
++  const getEmbeddedScrollContainer = useCallback(
++    () => embeddedZoomViewRef.current?.closest('[data-testid="explorer-content-body"]') as HTMLElement | null ?? embeddedZoomViewRef.current,
++    [],
++  );
++
 +  useEffect(() => () => {
 +    if (copiedFormulaTimerRef.current) {
 +      clearTimeout(copiedFormulaTimerRef.current);
 +      copiedFormulaTimerRef.current = null;
 +    }
++    if (persistScaleTimerRef.current) {
++      clearTimeout(persistScaleTimerRef.current);
++      persistScaleTimerRef.current = null;
++      writeExplorerMarkdownScale(docScaleRef.current);
++    }
 +  }, []);
 +
 +  useEffect(() => {
 +    setMediaViewerState(null);
++    setIsFullscreen(false);
 +  }, [tabPath, botId]);
++
++  const applyDocScale = useCallback((nextRaw: number, immediatePersist = false) => {
++    const next = clampMarkdownDocScale(nextRaw);
++    docScaleRef.current = next;
++    for (const el of [embeddedZoomViewRef.current, fullscreenZoomViewRef.current]) {
++      if (!el) continue;
++      el.style.setProperty("--explorer-md-scale", String(next));
++      el.style.zoom = String(next);
++    }
++    for (const listener of scaleListenersRef.current) {
++      listener(next);
++    }
++    if (persistScaleTimerRef.current) {
++      clearTimeout(persistScaleTimerRef.current);
++      persistScaleTimerRef.current = null;
++    }
++    if (immediatePersist) {
++      writeExplorerMarkdownScale(next);
++    } else {
++      persistScaleTimerRef.current = setTimeout(() => {
++        persistScaleTimerRef.current = null;
++        writeExplorerMarkdownScale(docScaleRef.current);
++      }, 150);
++    }
++  }, []);
++
++  const adjustDocScale = useCallback((delta: number, immediatePersist = true) => {
++    applyDocScale(docScaleRef.current + delta, immediatePersist);
++  }, [applyDocScale]);
++
++  const resetDocScale = useCallback(() => {
++    applyDocScale(1, true);
++  }, [applyDocScale]);
++
++  const getDocScale = useCallback(() => docScaleRef.current, []);
++  const subscribeDocScale = useCallback((listener: (scale: number) => void) => {
++    scaleListenersRef.current.add(listener);
++    return () => {
++      scaleListenersRef.current.delete(listener);
++    };
++  }, []);
++
++  useIsomorphicLayoutEffect(() => {
++    if (!docMountNode) return;
++    const slot = isFullscreen ? fullscreenMountSlotRef.current : embeddedMountSlotRef.current;
++    if (slot && docMountNode.parentNode !== slot) {
++      slot.appendChild(docMountNode);
++    }
++    const activeView = isFullscreen ? fullscreenZoomViewRef.current : embeddedZoomViewRef.current;
++    if (activeView) {
++      const scaleStr = String(docScaleRef.current);
++      activeView.style.setProperty("--explorer-md-scale", scaleStr);
++      activeView.style.zoom = scaleStr;
++    }
++  }, [isFullscreen, docMountNode]);
++
++  const enterFullscreen = useCallback(() => {
++    const scrollEl = getEmbeddedScrollContainer();
++    if (scrollEl) {
++      const maxScroll = scrollEl.scrollHeight - scrollEl.clientHeight;
++      pendingScrollRatioRef.current = maxScroll > 0 ? scrollEl.scrollTop / maxScroll : 0;
++    }
++    setIsFullscreen(true);
++  }, [getEmbeddedScrollContainer]);
++
++  const exitFullscreen = useCallback(() => {
++    const scrollEl = fullscreenScrollRef.current;
++    if (scrollEl) {
++      const maxScroll = scrollEl.scrollHeight - scrollEl.clientHeight;
++      pendingScrollRatioRef.current = maxScroll > 0 ? scrollEl.scrollTop / maxScroll : 0;
++    }
++    setIsFullscreen(false);
++    if (typeof requestAnimationFrame === "function") {
++      requestAnimationFrame(() => {
++        const target = fullscreenTriggerRef.current ?? embeddedZoomViewRef.current;
++        target?.focus?.({ preventScroll: true });
++      });
++    }
++  }, []);
++
++  useEffect(() => {
++    const ratio = pendingScrollRatioRef.current;
++    if (ratio === null) return;
++    pendingScrollRatioRef.current = null;
++    const apply = () => {
++      const el = isFullscreen ? fullscreenScrollRef.current : getEmbeddedScrollContainer();
++      if (!el) return;
++      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
++      el.scrollTop = ratio * maxScroll;
++    };
++    if (typeof requestAnimationFrame === "function") {
++      const rafId = requestAnimationFrame(apply);
++      return () => cancelAnimationFrame(rafId);
++    }
++    apply();
++  }, [isFullscreen, getEmbeddedScrollContainer]);
++
++  useEffect(() => {
++    const targetEl = isFullscreen ? fullscreenScrollRef.current : getEmbeddedScrollContainer();
++    if (!targetEl) return;
++    const onWheel = (event: WheelEvent) => {
++      if (!(event.ctrlKey || event.metaKey)) return;
++      if (event.deltaY === 0) return;
++      event.preventDefault();
++      adjustDocScale(event.deltaY < 0 ? MD_DOC_SCALE_STEP : -MD_DOC_SCALE_STEP, false);
++    };
++    targetEl.addEventListener("wheel", onWheel, { passive: false });
++    return () => targetEl.removeEventListener("wheel", onWheel);
++  }, [isFullscreen, getEmbeddedScrollContainer, adjustDocScale]);
 +
 +  const cycleMathScale = useCallback(() => {
 +    setMathScale((current) => {
@@ -11793,13 +12381,12 @@ index 0000000..eac9386
 +  }, [text, activeMarkdownHasMath, fullLatexMode, renderLatexFences, katexLoadedNonce, latexPanelOpen, deferredLatexAudit, latexAuditKey]);
 +
 +  useEffect(() => {
-+    const containerEl = markdownPreviewRef.current;
-+    if (!containerEl) {
++    if (!docMountNode) {
 +      setMarkdownMediaCount(0);
 +      return;
 +    }
 +    const syncCount = () => {
-+      setMarkdownMediaCount(countMarkdownMedia(containerEl));
++      setMarkdownMediaCount(countMarkdownMedia(docMountNode));
 +    };
 +    syncCount();
 +    if (typeof MutationObserver === "undefined") return;
@@ -11812,27 +12399,27 @@ index 0000000..eac9386
 +      }, 120);
 +    };
 +    const observer = new MutationObserver(scheduleSync);
-+    observer.observe(containerEl, { childList: true, subtree: true, attributes: true, attributeFilter: ["src", "data-image-failed"] });
++    observer.observe(docMountNode, { childList: true, subtree: true, attributes: true, attributeFilter: ["src", "data-image-failed"] });
 +    return () => {
 +      if (debounceTimer !== null) clearTimeout(debounceTimer);
 +      observer.disconnect();
 +    };
-+  }, [tabPath, text]);
++  }, [tabPath, text, docMountNode]);
 +
 +  const openMarkdownMediaGallery = useCallback((initialIndex = 0) => {
-+    const entries = collectMarkdownMedia(markdownPreviewRef.current);
++    const entries = collectMarkdownMedia(docMountNode);
 +    if (entries.length === 0) return;
 +    setMediaViewerState({
 +      items: entries.map((entry) => entry.item),
 +      initialIndex: Math.min(Math.max(0, initialIndex), entries.length - 1),
 +    });
-+  }, []);
++  }, [docMountNode]);
 +
 +  const markdownMediaContextValue = useMemo<MarkdownMediaContextValue>(() => ({
 +    workspaceRoot: activeTabRoot,
 +    resolveWorkspaceImage: (rawSrc: string) => resolveMarkdownWorkspaceImagePath(tabPath, rawSrc, activeTabRoot),
 +    onOpenMermaid: ({ svg, code, element }) => {
-+      const entries = collectMarkdownMedia(markdownPreviewRef.current);
++      const entries = collectMarkdownMedia(docMountNode);
 +      if (entries.length === 0) {
 +        setMediaViewerState({
 +          items: [{
@@ -11856,7 +12443,7 @@ index 0000000..eac9386
 +      });
 +    },
 +    onOpenImage: ({ src, alt, name, element }) => {
-+      const entries = collectMarkdownMedia(markdownPreviewRef.current);
++      const entries = collectMarkdownMedia(docMountNode);
 +      if (entries.length === 0) {
 +        setMediaViewerState({
 +          items: [{
@@ -11880,7 +12467,7 @@ index 0000000..eac9386
 +        initialIndex: matchedIndex >= 0 ? matchedIndex : 0,
 +      });
 +    },
-+  }), [activeTabRoot, tabPath]);
++  }), [activeTabRoot, tabPath, docMountNode]);
 +
 +  const handleMarkdownPreviewClick = useCallback((event: MouseEvent<HTMLDivElement>) => {
 +    const sel = window.getSelection();
@@ -11890,20 +12477,35 @@ index 0000000..eac9386
 +    if (!displayEl) return;
 +    const latex = displayEl.querySelector('annotation[encoding="application/x-tex"]')?.textContent?.trim();
 +    if (!latex) return;
-+    const write = window.ogb?.copyText
-+      ? window.ogb.copyText(latex)
-+      : navigator.clipboard?.writeText?.(latex);
-+    void Promise.resolve(write).then(() => {
++    const markCopied = () => {
 +      setJustCopiedFormula(true);
 +      if (copiedFormulaTimerRef.current) clearTimeout(copiedFormulaTimerRef.current);
 +      copiedFormulaTimerRef.current = setTimeout(() => {
 +        copiedFormulaTimerRef.current = null;
 +        setJustCopiedFormula(false);
 +      }, 1600);
-+    }).catch(() => {});
++    };
++    if (window.ogb?.copyText) {
++      void Promise.resolve(window.ogb.copyText(latex)).then(markCopied).catch(() => {});
++      return;
++    }
++    void copyText(latex).then((res) => {
++      if (res === "copied") markCopied();
++    });
 +  }, []);
 +
-+  const toolbarControls = (
++  const docZoomControls = (
++    <DocScaleControls
++      getScale={getDocScale}
++      subscribeScale={subscribeDocScale}
++      onAdjust={adjustDocScale}
++      onReset={resetDocScale}
++    />
++  );
++
++  const windowChrome = initialDesktopCapabilities().windowChrome;
++
++  const sharedActionControls = (
 +    <>
 +      <button
 +        type="button"
@@ -11912,7 +12514,7 @@ index 0000000..eac9386
 +        aria-expanded={latexPanelOpen}
 +        title={explorerText("LaTeX 全渲染引擎与公式完整性体检", "Full-LaTeX rendering engine & formula diagnostics")}
 +        className={cn(
-+          "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
++          "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px] tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
 +          latexAudit && latexAudit.issues.length > 0
 +            ? "bg-danger/15 font-medium text-danger hover:bg-danger/20"
 +            : fullLatexMode
@@ -11939,7 +12541,7 @@ index 0000000..eac9386
 +        title={explorerText("切换公式字号（点击块级公式可复制 LaTeX 源码）", "Cycle formula scale (click any display equation to copy LaTeX)")}
 +        aria-label={explorerText("切换公式字号", "Cycle formula scale")}
 +        className={cn(
-+          "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
++          "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px] tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
 +          justCopiedFormula
 +            ? "bg-success/15 font-medium text-success"
 +            : "text-ink-tertiary hover:bg-ink/[0.04] hover:text-ink",
@@ -11955,7 +12557,7 @@ index 0000000..eac9386
 +        title={explorerText("单独阅览文档中的图谱与图片", "Open diagrams & images viewer")}
 +        aria-label={explorerText("单独阅览图谱与图片", "Open diagrams & images viewer")}
 +        className={cn(
-+          "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60 disabled:opacity-45",
++          "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px] tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60 disabled:opacity-45",
 +          markdownMediaCount > 0
 +            ? "text-ink-secondary hover:bg-ink/[0.04] hover:text-ink"
 +            : "text-ink-tertiary",
@@ -11971,97 +12573,223 @@ index 0000000..eac9386
 +    </>
 +  );
 +
++  const toolbarControls = (
++    <>
++      {docZoomControls}
++      {sharedActionControls}
++      <button
++        ref={fullscreenTriggerRef}
++        type="button"
++        data-testid="explorer-md-fullscreen"
++        onClick={enterFullscreen}
++        aria-label={explorerText("全屏阅览文档", "Fullscreen document reader")}
++        title={explorerText("全屏阅览文档", "Fullscreen document reader")}
++        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px] text-ink-tertiary transition-colors hover:bg-ink/[0.04] hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
++      >
++        <Maximize2 size={11} aria-hidden="true" />
++        <span>{explorerText("全屏", "Fullscreen")}</span>
++      </button>
++    </>
++  );
++
++  const latexDiagnosticsPanel = latexPanelOpen ? (
++    <div
++      data-testid="explorer-latex-panel"
++      className="mb-5 rounded-lg border border-edge/80 bg-panel/60 px-3.5 py-2.5 text-[12px] leading-5"
++    >
++      <div className="flex flex-wrap items-center justify-between gap-2">
++        <div className="flex flex-wrap items-center gap-2 text-ink">
++          <span className="font-semibold">{explorerText("LaTeX 完整渲染引擎", "Full-LaTeX Engine")}</span>
++          {latexAudit && (
++            <span className="font-mono text-[11px] text-ink-secondary tabular-nums">
++              {explorerText(
++                `共 ${latexAudit.totalFormulas} 处公式（块级 ${latexAudit.displayCount} · 行内 ${latexAudit.inlineCount}${latexAudit.macroCount > 0 ? ` · 自定义宏 ${latexAudit.macroCount}` : ""}）`,
++                `${latexAudit.totalFormulas} formulas (${latexAudit.displayCount} display · ${latexAudit.inlineCount} inline${latexAudit.macroCount > 0 ? ` · ${latexAudit.macroCount} macros` : ""})`,
++              )}
++            </span>
++          )}
++        </div>
++        <div className="flex flex-wrap items-center gap-1.5">
++          <button
++            type="button"
++            data-testid="explorer-toggle-full-latex"
++            aria-pressed={fullLatexMode}
++            onClick={toggleFullLatexMode}
++            className={cn(
++              "rounded px-2 py-0.5 text-[11px] transition-colors",
++              fullLatexMode ? "bg-accent/15 font-medium text-accent" : "bg-ink/[0.05] text-ink-secondary hover:text-ink",
++            )}
++          >
++            {explorerText(`全量容错渲染：${fullLatexMode ? "开" : "关"}`, `Full LaTeX: ${fullLatexMode ? "On" : "Off"}`)}
++          </button>
++          <button
++            type="button"
++            data-testid="explorer-toggle-latex-fences"
++            aria-pressed={renderLatexFences}
++            onClick={toggleRenderLatexFences}
++            className={cn(
++              "rounded px-2 py-0.5 text-[11px] transition-colors",
++              renderLatexFences ? "bg-accent/15 font-medium text-accent" : "bg-ink/[0.05] text-ink-secondary hover:text-ink",
++            )}
++          >
++            {explorerText(`渲染 tex/latex 代码块：${renderLatexFences ? "开" : "关"}`, `Render tex/latex blocks: ${renderLatexFences ? "On" : "Off"}`)}
++          </button>
++        </div>
++      </div>
++      {latexAudit && latexAudit.issues.length === 0 ? (
++        <div className="mt-1.5 text-[12px] text-success">
++          {explorerText("全部公式已通过 KaTeX 完整性校验，无未渲染或语法报错。", "All formulas passed KaTeX integrity checks with 0 errors.")}
++        </div>
++      ) : latexAudit && latexAudit.issues.length > 0 ? (
++        <ul className="mt-2 max-h-44 space-y-1.5 overflow-y-auto border-t border-edge/60 pt-2">
++          {latexAudit.issues.map((issue, idx) => (
++            <li key={`${issue.line}:${idx}`} className="flex items-start justify-between gap-2 rounded bg-danger/[0.06] px-2 py-1 text-[12px]">
++              <div className="min-w-0 flex-1">
++                <span className="mr-1.5 font-mono font-medium text-danger">L{issue.line}</span>
++                <span className="text-danger">{issue.message}</span>
++                <div className="mt-0.5 truncate font-mono text-[11px] text-ink-secondary">{issue.source}</div>
++              </div>
++              {editable && (
++                <button
++                  type="button"
++                  onClick={() => {
++                    if (isFullscreen) exitFullscreen();
++                    onJumpToEditorLine(issue.line);
++                  }}
++                  className="shrink-0 rounded bg-control px-2 py-0.5 text-[11px] text-ink hover:bg-raised-hover"
++                >
++                  {explorerText("定位编辑", "Edit line")}
++                </button>
++              )}
++            </li>
++          ))}
++        </ul>
++      ) : null}
++    </div>
++  ) : null;
++
 +  return (
 +    <>
 +      {toolbarSlot ? createPortal(toolbarControls, toolbarSlot) : null}
-+      <div
-+        ref={markdownPreviewRef}
-+        data-testid="explorer-markdown-preview"
-+        onClick={handleMarkdownPreviewClick}
-+        style={{ ["--explorer-math-scale" as string]: String(mathScale) }}
-+        className="mx-auto max-w-[880px] px-7 py-6 text-[13.5px] leading-7 text-ink [contain:layout_style]"
-+      >
-+        {latexPanelOpen && (
-+          <div
-+            data-testid="explorer-latex-panel"
-+            className="mb-5 rounded-lg border border-edge/80 bg-panel/60 px-3.5 py-2.5 text-[12px] leading-5"
-+          >
-+            <div className="flex flex-wrap items-center justify-between gap-2">
-+              <div className="flex flex-wrap items-center gap-2 text-ink">
-+                <span className="font-semibold">{explorerText("LaTeX 完整渲染引擎", "Full-LaTeX Engine")}</span>
-+                {latexAudit && (
-+                  <span className="font-mono text-[11px] text-ink-secondary tabular-nums">
-+                    {explorerText(
-+                      `共 ${latexAudit.totalFormulas} 处公式（块级 ${latexAudit.displayCount} · 行内 ${latexAudit.inlineCount}${latexAudit.macroCount > 0 ? ` · 自定义宏 ${latexAudit.macroCount}` : ""}）`,
-+                      `${latexAudit.totalFormulas} formulas (${latexAudit.displayCount} display · ${latexAudit.inlineCount} inline${latexAudit.macroCount > 0 ? ` · ${latexAudit.macroCount} macros` : ""})`,
-+                    )}
-+                  </span>
-+                )}
-+              </div>
-+              <div className="flex flex-wrap items-center gap-1.5">
-+                <button
-+                  type="button"
-+                  data-testid="explorer-toggle-full-latex"
-+                  aria-pressed={fullLatexMode}
-+                  onClick={toggleFullLatexMode}
-+                  className={cn(
-+                    "rounded px-2 py-0.5 text-[11px] transition-colors",
-+                    fullLatexMode ? "bg-accent/15 font-medium text-accent" : "bg-ink/[0.05] text-ink-secondary hover:text-ink",
-+                  )}
-+                >
-+                  {explorerText(`全量容错渲染：${fullLatexMode ? "开" : "关"}`, `Full LaTeX: ${fullLatexMode ? "On" : "Off"}`)}
-+                </button>
-+                <button
-+                  type="button"
-+                  data-testid="explorer-toggle-latex-fences"
-+                  aria-pressed={renderLatexFences}
-+                  onClick={toggleRenderLatexFences}
-+                  className={cn(
-+                    "rounded px-2 py-0.5 text-[11px] transition-colors",
-+                    renderLatexFences ? "bg-accent/15 font-medium text-accent" : "bg-ink/[0.05] text-ink-secondary hover:text-ink",
-+                  )}
-+                >
-+                  {explorerText(`渲染 tex/latex 代码块：${renderLatexFences ? "开" : "关"}`, `Render tex/latex blocks: ${renderLatexFences ? "On" : "Off"}`)}
-+                </button>
-+              </div>
-+            </div>
-+            {latexAudit && latexAudit.issues.length === 0 ? (
-+              <div className="mt-1.5 text-[11.5px] text-success">
-+                {explorerText("全部公式已通过 KaTeX 完整性校验，无未渲染或语法报错。", "All formulas passed KaTeX integrity checks with 0 errors.")}
-+              </div>
-+            ) : latexAudit && latexAudit.issues.length > 0 ? (
-+              <ul className="mt-2 max-h-44 space-y-1.5 overflow-y-auto border-t border-edge/60 pt-2">
-+                {latexAudit.issues.map((issue, idx) => (
-+                  <li key={`${issue.line}:${idx}`} className="flex items-start justify-between gap-2 rounded bg-danger/[0.06] px-2 py-1 text-[11.5px]">
-+                    <div className="min-w-0 flex-1">
-+                      <span className="mr-1.5 font-mono font-medium text-danger">L{issue.line}</span>
-+                      <span className="text-danger">{issue.message}</span>
-+                      <div className="mt-0.5 truncate font-mono text-[10.5px] text-ink-secondary">{issue.source}</div>
-+                    </div>
-+                    {editable && (
-+                      <button
-+                        type="button"
-+                        onClick={() => onJumpToEditorLine(issue.line)}
-+                        className="shrink-0 rounded bg-control px-2 py-0.5 text-[11px] text-ink hover:bg-raised-hover"
-+                      >
-+                        {explorerText("定位编辑", "Edit line")}
-+                      </button>
-+                    )}
-+                  </li>
-+                ))}
-+              </ul>
-+            ) : null}
-+          </div>
-+        )}
-+        <MarkdownMediaContext.Provider value={markdownMediaContextValue}>
-+          <ChatMarkdown
++      {docMountNode
++        ? createPortal(
++          <IsolatedMarkdownBody
 +            text={text}
 +            fullLatex={fullLatexMode}
 +            renderLatexFences={renderLatexFences}
-+            cacheable={false}
-+          />
-+        </MarkdownMediaContext.Provider>
++            mediaContextValue={markdownMediaContextValue}
++          />,
++          docMountNode,
++        )
++        : null}
++      <div
++        ref={embeddedZoomViewRef}
++        data-testid="explorer-markdown-preview"
++        data-explorer-md-zoom-view=""
++        onClick={handleMarkdownPreviewClick}
++        style={{
++          ["--explorer-math-scale" as string]: String(mathScale),
++          ["--explorer-md-scale" as string]: String(docScaleRef.current),
++          zoom: docScaleRef.current,
++        }}
++        className="mx-auto max-w-[880px] px-7 py-6 text-[14px] leading-7 text-ink [contain:layout_style]"
++      >
++        {!isFullscreen && latexDiagnosticsPanel}
++        <div ref={embeddedMountSlotRef} />
 +      </div>
++      {isFullscreen && typeof document !== "undefined" && (
++        <Layer modal>
++          <div
++            data-testid="explorer-md-fullscreen-reader"
++            data-native-view-overlay=""
++            role="dialog"
++            aria-modal="true"
++            aria-label={displayName}
++            className="fixed inset-0 z-[80] flex flex-col bg-app text-ink"
++          >
++            <FullscreenReaderKeyboardGuard
++              mediaViewerOpen={mediaViewerState !== null}
++              onExit={exitFullscreen}
++              onAdjustScale={adjustDocScale}
++              onResetScale={resetDocScale}
++            />
++            <header
++              className={cn(
++                "flex h-11 shrink-0 items-center justify-between gap-3 border-b border-edge/70 bg-panel",
++                windowChrome === "mac-inset"
++                  ? "pl-20 pr-4"
++                  : windowChrome === "win-caption"
++                    ? "pl-[calc(var(--rail-beside,0px)+1rem)] pr-[140px]"
++                    : "pl-[calc(var(--rail-beside,0px)+1rem)] pr-4",
++              )}
++            >
++              <div className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink" title={tabPath}>
++                {displayName}
++              </div>
++              <div className="flex shrink-0 items-center gap-1.5">
++                {docZoomControls}
++                <button
++                  type="button"
++                  data-testid="explorer-md-fullscreen-width"
++                  onClick={() => setFullscreenWidthMode((mode) => (mode === "standard" ? "wide" : "standard"))}
++                  aria-pressed={fullscreenWidthMode === "wide"}
++                  aria-label={explorerText("切换阅读版宽", "Toggle reading width")}
++                  title={fullscreenWidthMode === "wide"
++                    ? explorerText("切换为标准居中版宽", "Switch to standard centered width")
++                    : explorerText("切换为宽屏铺满", "Switch to wide reading width")}
++                  className={cn(
++                    "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
++                    fullscreenWidthMode === "wide"
++                      ? "bg-accent/15 font-medium text-accent"
++                      : "text-ink-tertiary hover:bg-ink/[0.04] hover:text-ink",
++                  )}
++                >
++                  <MoveHorizontal size={11} aria-hidden="true" />
++                  <span>{fullscreenWidthMode === "wide" ? explorerText("宽屏", "Wide") : explorerText("标准", "Standard")}</span>
++                </button>
++                {sharedActionControls}
++                <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-edge/70" />
++                <button
++                  type="button"
++                  data-testid="explorer-md-fullscreen-close"
++                  onClick={exitFullscreen}
++                  aria-label={explorerText("退出全屏", "Exit fullscreen")}
++                  title={explorerText("退出全屏 (Esc)", "Exit fullscreen (Esc)")}
++                  className="inline-flex items-center gap-1 rounded px-2 py-0.5 font-mono text-[11px] text-ink-secondary transition-colors hover:bg-ink/[0.06] hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
++                >
++                  <Minimize2 size={11} aria-hidden="true" />
++                  <span>{explorerText("退出全屏", "Exit")}</span>
++                </button>
++              </div>
++            </header>
++            <div
++              ref={fullscreenScrollRef}
++              data-testid="explorer-md-fullscreen-body"
++              className="min-h-0 flex-1 overflow-auto overscroll-contain bg-app pl-[var(--rail-beside,0px)]"
++            >
++              <div
++                ref={fullscreenZoomViewRef}
++                data-markdown-file=""
++                data-explorer-md-zoom-view=""
++                data-testid="explorer-md-fullscreen-content"
++                onClick={handleMarkdownPreviewClick}
++                style={{
++                  ["--explorer-math-scale" as string]: String(mathScale),
++                  ["--explorer-md-scale" as string]: String(docScaleRef.current),
++                  zoom: docScaleRef.current,
++                }}
++                className={cn(
++                  "mx-auto px-8 py-7 text-[14px] leading-7 text-ink [contain:layout_style]",
++                  fullscreenWidthMode === "wide" ? "w-full max-w-none" : "max-w-[880px]",
++                )}
++              >
++                {latexDiagnosticsPanel}
++                <div ref={fullscreenMountSlotRef} />
++              </div>
++            </div>
++          </div>
++        </Layer>
++      )}
 +      {mediaViewerState && (
 +        <MarkdownMediaViewer
 +          items={mediaViewerState.items}
@@ -12436,10 +13164,10 @@ index 0000000..e714951
 +});
 diff --git a/src/components/workspace-explorer/shared.tsx b/src/components/workspace-explorer/shared.tsx
 new file mode 100644
-index 0000000..e854417
+index 0000000..a068fa0
 --- /dev/null
 +++ b/src/components/workspace-explorer/shared.tsx
-@@ -0,0 +1,395 @@
+@@ -0,0 +1,424 @@
 +import { memo, useEffect, useLayoutEffect, useState } from "react";
 +import {
 +  FileCode2,
@@ -12483,6 +13211,10 @@ index 0000000..e854417
 +
 +export const MATH_SCALE_KEY = "omb-explorer-math-scale";
 +export const MATH_SCALE_STEPS = [0.95, 1.05, 1.15, 1.25] as const;
++export const MD_DOC_SCALE_KEY = "omb-explorer-md-scale";
++export const MD_DOC_SCALE_MIN = 0.5;
++export const MD_DOC_SCALE_MAX = 2.5;
++export const MD_DOC_SCALE_STEP = 0.1;
 +export const FULL_LATEX_KEY = "omb-explorer-full-latex";
 +export const RENDER_LATEX_FENCES_KEY = "omb-explorer-render-latex-fences";
 +
@@ -12567,6 +13299,31 @@ index 0000000..e854417
 +export function writeExplorerMathScale(scale: number): void {
 +  try {
 +    if (typeof localStorage !== "undefined") localStorage.setItem(MATH_SCALE_KEY, String(scale));
++  } catch {
++  }
++}
++
++export function clampMarkdownDocScale(scale: number): number {
++  if (!Number.isFinite(scale)) return 1;
++  return Math.min(MD_DOC_SCALE_MAX, Math.max(MD_DOC_SCALE_MIN, Math.round(scale * 100) / 100));
++}
++
++export function readExplorerMarkdownScale(): number {
++  try {
++    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(MD_DOC_SCALE_KEY) : null;
++    if (raw === null || raw.trim() === "") return 1;
++    const parsed = Number(raw);
++    if (Number.isFinite(parsed) && parsed > 0) return clampMarkdownDocScale(parsed);
++  } catch {
++  }
++  return 1;
++}
++
++export function writeExplorerMarkdownScale(scale: number): void {
++  try {
++    if (typeof localStorage !== "undefined") {
++      localStorage.setItem(MD_DOC_SCALE_KEY, String(clampMarkdownDocScale(scale)));
++    }
 +  } catch {
 +  }
 +}

@@ -242,10 +242,32 @@ for rel, exp in srv_map.items():
     got = sha(bdir / "server" / rel)
     if got.lower() != exp.lower():
         raise SystemExit(f"server/{rel} SHA-256 mismatch!")
-print(f"    OK bundle integrity verified: {manifest.get('releaseId')} (server files={len(srv_map)})")
+skills_dir = bdir / "skills"
+skills_map = manifest.get("skillsFilesSha256")
+if skills_dir.is_dir() or isinstance(skills_map, dict):
+    if not skills_dir.is_dir() or not isinstance(skills_map, dict) or not skills_map:
+        raise SystemExit("skills overlay requires both skills/ directory and non-empty skillsFilesSha256!")
+    actual_skills = {}
+    for fp in sorted(skills_dir.rglob("*")):
+        if fp.name == ".DS_Store" or fp.name.startswith("._"):
+            continue
+        if fp.is_symlink():
+            raise SystemExit(f"Refusing symlink in skills overlay: {fp}")
+        if fp.is_file():
+            actual_skills[fp.relative_to(skills_dir).as_posix()] = sha(fp)
+    if len(actual_skills) != len(skills_map):
+        raise SystemExit("skillsFilesSha256 count mismatch!")
+    for rel, exp in skills_map.items():
+        if actual_skills.get(rel, "").lower() != str(exp).lower():
+            raise SystemExit(f"skills/{rel} SHA-256 mismatch!")
+print(f"    OK bundle integrity verified: {manifest.get('releaseId')} (server files={len(srv_map)}, skills files={len(skills_map or {})})")
 PY
 
-  COPYFILE_DISABLE=1 tar -czf "$TARBALL" -C "$BUNDLE_DIR" ui server update-manifest.json
+  TAR_ENTRIES=(ui server update-manifest.json)
+  if [[ -d "$BUNDLE_DIR/skills" ]]; then
+    TAR_ENTRIES=(ui server skills update-manifest.json)
+  fi
+  COPYFILE_DISABLE=1 tar -czf "$TARBALL" -C "$BUNDLE_DIR" "${TAR_ENTRIES[@]}"
   BUNDLE_SHA256="$(shasum -a 256 "$TARBALL" | awk '{print $1}')"
   BUNDLE_BYTES="$(stat -f%z "$TARBALL" 2>/dev/null || stat -c%s "$TARBALL")"
   (cd "$TMP_STAGE" && shasum -a 256 "$BUNDLE_NAME" > "$SHA_FILE")

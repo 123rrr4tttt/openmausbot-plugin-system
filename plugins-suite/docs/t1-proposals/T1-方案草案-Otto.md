@@ -10,13 +10,14 @@
   - 工作台几何与语境层规格：[`ANIMA_ENV_SEMANTICS.md`](../../../concept-architecture-workbench/tooling/anima-env/docs/ANIMA_ENV_SEMANTICS.md)、[`18-伴随局部语境层规格`](../../../concept-architecture-workbench/docs/language-module/18-面向知识纤维化的伴随局部语境层数学规格与服务扩充方案-Otto-2026-11-26.md)、[`19-分层稳固度诊断规格`](../../../concept-architecture-workbench/docs/language-module/19-面向不同需求深度的知识稳固度诊断与教学路径构造数学规格与服务扩充方案-Otto-2026-11-26.md)、[`20-学说理论几何复形与G1-G6规格`](../../../concept-architecture-workbench/docs/language-module/20-学说理论几何复形与六类本原态射数学规格与服务扩充方案-Otto-2026-11-27.md)、[`symbol-ledger.json`](../../../concept-architecture-workbench/formal-library/symbol-ledger.json)
   - 插件工程既有资产：[`01-OpenMausBot核心演进与函子化插件体系架构.md`](../01-OpenMausBot核心演进与函子化插件体系架构.md)、[`13-力驱动几何涌现、正交参数收束与实时热更新规范.md`](../13-力驱动几何涌现、正交参数收束与实时热更新规范.md)、[`context-sheaf-store.json`](../../context-sheaf-store.json)
 
-> **权威层级与诚实边界声明（遵循 SOUL 准则与 `ANIMA_ENV_SEMANTICS.md §5`）**
-> 1. 本草案属于 **T1 第一阶段候选数学规格草案（`adopted: false`）**，仅在概念层借用 $\infty$-topos、Grothendieck 纤维化、支撑敏感层与 2-胞腔复形的统一背景语言；所有面向 OpenMausBot 服务端落地的运行时对象与算子均严格定界为 **有限 $0$-截断数据结构（`truncation_level: 0`）或有限不可逆有向 $1$-范畴结构（`truncation_level: "directed_1"`）**，并强制携带 `open_world: true`、`adopted: false`。
+> **权威层级与诚实边界声明（遵循 SOUL 准则、`ANIMA_ENV_SEMANTICS.md §5` 与 `NORM-2026-12-25`）**
+> 1. 本草案属于 **T1 第一阶段候选数学规格草案（`adopted: false`）**，以分层 $(\infty,1)$-出口路径函子 $\mathbf{Exit}(\mathcal{B})$ 与对称幺半对应—余跨度 $(\infty,2)$-双装备 $\mathbb{C}\mathrm{orr}_{(\infty,2)}(\mathcal{X})^\otimes$ 为高阶数学母底座，并遵循双层类型论（`2LTT`）宇宙嵌入 $c : \mathcal{U}_{\mathrm{obj}} \hookrightarrow \mathcal{U}_{\mathrm{exo}}$（仅用于隔离外层未截断规范锚点与内层构造性可计算对象，绝非将内层运行时范畴层级一刀切压扁为无结构扁平集合）。所有面向 OpenMausBot 服务端落地的运行时对象强制携带 `open_world: true`、`adopted: false`，并按各子结构的真实范畴阶次诚实标定（离散位置锚点与单代纪元载荷标 `truncation_level: 0`，不可逆有向通讯态射标 `truncation_level: "directed_1"`，并行扇出与原生压缩对账保留显式 `2`-胞腔比较结构与未闭合障碍余核直和束 $\bigoplus_\gamma \mathcal{P}_\gamma$）：三层单调语境截面 $\Sigma_0 < \Sigma_1 < \Sigma_2$、扇出通讯链 `2`-胞腔 $\square_{\mathrm{fan}}$（及一般通讯链 `2`-胞腔交换律）、房间成员投影函子 $\Pi_{r,b}$、异构 CLI 衔接余跨度、有色多项式分类签名挂载（对齐 `cwb.taxonomy-mount/1`，段 `"taxonomy.polynomial_signature"`，左 Kan 保守扩充 $\vartheta_! \dashv \vartheta^*$）及开放余端口 `PortKindTag(pub u16)` 在运行期均保持**一等显式分层拓扑与动态可自省挂载**。
 > 2. **严格遵守 [`symbol-ledger.json`](../../../concept-architecture-workbench/formal-library/symbol-ledger.json) 10 域防混淆红线**：
 >    - $K$ 专用于系统操作语言（`07 §4.1`），本文服务端操作语言记作 $K_{\mathrm{srv}}$；局部索引范畴一律记作 $I_{\mathrm{ctx}}, I_{\mathrm{state}}$（严禁裸用 $K$ 记局部索引，严禁将张量单位记作 $I_X$）；
 >    - 覆盖拓扑一律带下标（$J_{\mathrm{supp}}^{\mathrm{ctx}}, J_{\mathrm{comm}}$），绝不裸写 $J$；共同呈示/实现环境一律带下标（$\mathcal{H}_{\mathrm{pres}}, \mathcal{H}_{\mathrm{eng}}$），绝不裸写 $\mathcal{H}$；
 >    - 绝不将未核验的预层/推出基底直接冒充为已满足层粘合公理的工作场域 $\mathfrak{F}$（裁决 D-1）；绝不用 $\operatorname{Tot}$ 记余极限或 Čech 极限（裁决 D-4）；绝不将材料侧拉回 $P_{\mathrm{ctx}}$ 与系统侧拉回 $\mathsf{Impl}_{\mathrm{T1}}$ 混为一谈（`07 §4.6 / §4.9`）；绝不将模型—系统相容锥 $\operatorname{Diag}$ 与生产对角因子化 $\operatorname{Fact}$ 自动等同（`CE-13`）；绝不用 $\mathcal{P}$ 记预层范畴或驱动集合（本文以 $\mathbf{Drv}$ 记服务商 CLI 驱动族）。
-> 3. **严格零预设**：本文不引入任何先验的“对话节点主观分类体系”、拍脑袋的“话题打分公式”或强加给全部 CLI 的统一协议幻觉；一切结构均直接从 `openmausbot-src/server/` 实存对象、不可逆因果/权限关系与服务商真实协议差异中导出。
+> 3. **收窄消层边界与原生计算主干锁定**：`F3` 启动期消层**严格限定为**恒等/复合冗余基变换绕路重写消除及恒零死支路剪枝（$j_U^* i_{Z,*}=0$、$\delta^{p+1}\delta^p=0$），而叶级曲率消去 $\kappa_{\mathrm{cat}}^{\mathrm{leaf}} \equiv 0$（`kappa_cat_erasure_scope = "leaf_kernel_schedule"`）严格限定于底层密集算术、CSR 与力场数值步进叶节点核，绝不压扁 $\Sigma_0 < \Sigma_1 < \Sigma_2$ 三层语境截面、插件三向函子或通讯链 `2`-胞腔层级。重型结构扫描、图谱/语境纤维化计算、组合编译发码（唯一锁定原生双靶 `supported_targets = ["rust", "julia"]`）与形式核验主干锁定工作台 `Rust + Julia + Lean 4` 原生工具链；宿主侧 TS/JS 与 `omb_plugins/` Python 层严格定界为渲染宿主、UI 桥接与 MCP / CLI 薄协议适配器（`[NORM-2026-12-25-BACKLOG: OMB-PLUGINS-ADAPTER]`）。
+> 4. **严格零预设**：本文不引入任何先验的“对话节点主观分类体系”、拍脑袋的“话题打分公式”或强加给全部 CLI 的统一协议幻觉；一切结构均直接从 `openmausbot-src/server/` 实存对象、不可逆因果/权限关系与服务商真实协议差异中导出。
 
 ---
 
@@ -151,19 +152,19 @@ $$
 
 ### 3.2 三层分层语境截面与规范中间呈示 $\mathbf{CtxIR}(T)$
 
-将当前分散在 `system-prompt.ts`、`prompt-split.ts`、`delta-context.ts`、`plugin-context.ts`、`context-rebuild.ts` 的状态统一收束为一个**三层分层语境对象（Canonical Context Intermediate Representation）**：
+沿分层底空间上的 $(\infty,1)$-出口路径函子 $\mathbf{Exit}(\mathcal{B})$，将当前分散在 `system-prompt.ts`、`prompt-split.ts`、`delta-context.ts`、`plugin-context.ts`、`context-rebuild.ts` 的状态统一收束为一个在运行期保持严格单调分层 $\Sigma_0(T) < \Sigma_1(T) < \Sigma_2(T)$ 且动态可自省的**三层分层语境对象（Canonical Context Intermediate Representation）**：
 
 $$
 \mathbf{CtxIR}(T) := \bigl(\,\Sigma_0(T),\;\; \Sigma_1(T),\;\; \Sigma_2(T),\;\; \mathcal{I}_{\mathrm{inv}}(T),\;\; \mathcal{E}_{\mathrm{dag}}(T),\;\; \mathrm{desc}(T)\,\bigr),
 $$
-其中全部元数据强制携带 `schema: "omb.ctx-ir/1"`、`open_world: true`、`truncation_level: 0`、`adopted: false`：
+其中全部元数据强制携带 `schema: "omb.ctx-ir/1"`、`open_world: true`、`adopted: false`（局部离散锚点标 `truncation_level: 0`，分层出口态射与分类签名挂载在运行期完整保留显式层级自省，绝不被 `F3` 或叶级数值核静态压平）：
 
 1. **$\Sigma_0(T)$（前缀冻结层 · Prefix-Cache Invariant Stratum）**：
    - 包含 `persona`、`every-bot-rules`、`soul`、`reply-style`、`reply-habits`、`setup`、`webhook` 及静态能力指令；
    - 仅当实质内容变更时变化，与动态状态严格正交，专门对齐各服务商的**前缀 KV-Cache 锚点**。
 2. **$\Sigma_1(T)$（分键水位预层 · Indexed Watermark-Foldable Presheaf）**：
    - **彻底废除 `prompt-split.ts` 对 18 个 `VOLATILE_SECTIONS` 整体拼接求单 SHA-256 的粗糙设计**；
-   - 将 `roster`、全部 18 个易变段（`memory`、`mentions`、`outstanding`、`teammate-questions`、`long-waits`、`recent`、`availability`、`active-routines`、`plan`、`assignment`、`skill-instructions`、`files`、`tool-bridge` 等）以及所有 `pluginContexts[pluginId]`（`omb.data`、`omb.probe` 等）统一建模为**按局部索引 $I_{\mathrm{state}}$ 索引的局部截面族**：
+   - 将 `roster`、全部 18 个易变段（`memory`、`mentions`、`outstanding`、`teammate-questions`、`long-waits`、`recent`、`availability`、`active-routines`、`plan`、`assignment`、`skill-instructions`、`files`、`tool-bridge` 等）以及所有经有色多项式分类签名（对齐 `cwb.taxonomy-mount/1`，段 `"taxonomy.polynomial_signature"`，左 Kan 保守扩充 $\vartheta_! \dashv \vartheta^*$）与开放余端口 `PortKindTag(pub u16)` 动态可自省挂载的 `pluginContexts[pluginId]`（`omb.data`、`omb.probe` 等），统一建模为**按局部索引 $I_{\mathrm{state}}$ 索引的局部截面族**：
      $$
      \Sigma_1(T) : I_{\mathrm{state}} \longrightarrow \mathsf{SectionEntry}, \qquad
      k \longmapsto \bigl(\mathrm{key}_k,\; \mathrm{targetKey}_k,\; \mathrm{sha256}_k,\; \mathrm{scope}_k,\; \mathrm{priority}_k,\; \mathrm{body}_k\bigr).
@@ -270,7 +271,7 @@ $$
 
 ### 4.4 多目标扇出与房间并行车道的 2-胞腔汇合方块（`G5` + 障碍机检）
 
-当发起方（或房间主线程）通过 `coordinate_bots(botIds = [b_1, \dots, b_k])` 或 `room-jobs.ts:openLane` 并行分派 $k \ge 2$ 路工作时，这在几何上不是 $k$ 条互不相干的孤立文本，而是一张标准 **`theory-geometry/1 §2.3` 多翼 2-胞腔推出/融合方块 $\square_{\mathrm{fan}}$**：
+在对称幺半对应—余跨度 $(\infty,2)$-双装备 $\mathbb{C}\mathrm{orr}_{(\infty,2)}(\mathcal{X})^\otimes$ 底座上，当发起方（或房间主线程）通过 `coordinate_bots(botIds = [b_1, \dots, b_k])` 或 `room-jobs.ts:openLane` 并行分派 $k \ge 2$ 路工作时，这在几何上不是 $k$ 条互不相干的孤立文本，而是一张在运行期保持显式二阶分层拓扑、服从一般通讯链 `2`-胞腔纵横交换相干律且动态可自省的 **`theory-geometry/1 §2.3` 多翼 2-胞腔推出/融合方块 $\square_{\mathrm{fan}}$**：
 
 $$
 \square_{\mathrm{fan}} = \Bigl(\,\mathrm{fanId},\;\; T_0 = B_{\mathrm{shared}},\;\; \bigl(T_i = (x_{c_i}, \mathrm{report}_i, \mathrm{ev}_i)\bigr)_{i=1}^{k},\;\; P = x_p^{\mathrm{resume}},\;\; \kappa = \texttt{iterated\_pushout},\;\; \mu_{\mathrm{fan}}\,\Bigr).
@@ -278,7 +279,7 @@ $$
 
 - **公共底 $T_0$**：所有并行翼共享的一份只读固定释放边界（共同背景快照 + 房间公告 + 共享附件哈希），**存储一次、多翼引用**；
 - **并行翼 $T_1, \dots, T_k$**：各自独立在隔离线程/房间车道运行，终结时返回 `result` + 宿主观测 `TurnEvidence`（`filesChanged`、`commands`、`toolCalls`、`errors`、`outward`）+ 产物 `sha256`；
-- **顶点 $P$ 的确定性汇合障碍机检 $\mu_{\mathrm{fan}}$（在 `composeResume` 唤醒发起方之前由宿主机械执行）**：
+- **顶点 $P$ 的确定性汇合障碍机检 $\mu_{\mathrm{fan}}$（在 `composeResume` 唤醒发起方之前由宿主机械执行，未闭合障碍显式收束入障碍余核直和束 $\bigoplus_\gamma \mathcal{P}_\gamma$，绝不压扁抹平）**：
   1. **`strict_commuting`（无冲突正交合流）**：全部 $k$ 翼终结为 `completed`，且任意两翼 $i \neq j$ 的写面 `filesChanged_i ∩ filesChanged_j = ∅`、无未答提问、无中断重跑；
   2. **`invertible_mate`（经 `shareAnswer` 去重或顺序可重排合流）**：存在合并回答或可判定非重叠修改；
   3. **`lax_cofiber_gap`（部分完成 / 挂起等待）**：部分翼处于 `needs_input`（`asking(a)` 中断唤醒）或 `stalled` / `failed`（附带 `ResumeFault` 作用域分类：`SERVER_WIDE` vs `own`），明确列出缺失翼与可用局部成果；
@@ -287,9 +288,9 @@ $$
 
 ### 4.5 房间多方投影与最小子覆盖路由
 
-1. **房间事件复形与按成员差分投影**：
+1. **房间事件复形与按成员显式保层差分投影**：
    - 将 `room-transcript.ts` 的消息序列升级为保关系边的轻量事件复形（显式保留 `reply_to`、`mentions`、`reaction`、`lane_fork`/`lane_result`、`peerPost` 与 `bulletin_rev`）；
-   - 为每个成员纤维 $(r, b)$ 构造基于 `HandedState` 的**成员投影函子 $\Pi_{r,b}$**：不仅保留 16 字符内容行哈希以识别 `updated / earlier / fresh`，还将已回贴的并行车道长结果压缩为“结果见证摘要 + 详情锚点”，并把房间增量差分能力从 `ROOM_SESSION_ENGINES = { claudeAgent }` 推广至所有支持增量投递或 $\mathbf{CtxIR}$ 编译的引擎。
+   - 为每个成员纤维 $(r, b)$ 构造运行期动态可自省的**成员投影函子 $\Pi_{r,b}$**（基于 `HandedState` 维护 $(r, b)$ 纤维上的单调截面 $\Sigma_0 < \Sigma_1 < \Sigma_2$）：不仅保留 16 字符内容行哈希以识别 `updated / earlier / fresh`，还将已回贴的并行车道长结果压缩为“结果见证摘要 + 详情锚点”，并把房间增量差分能力从 `ROOM_SESSION_ENGINES = { claudeAgent }` 推广至所有支持增量投递或 $\mathbf{CtxIR}$ 编译的引擎。
 2. **从二元路由升级为最小活跃覆盖选择（兼容 `ROOM_ROUTING_STATE_KEYS`）**：
    - `decideRoomResponder` 的输入状态从 6,000 字符纯文本尾窗升级为**房间活体前沿摘要**（最近关键交互 + 活跃车道归属 + 显式引用对象）；
    - 路由输出在单选 `member` 与全员 `everyone` 之间引入**最小子覆盖 `subset(botIds[])`**（对应 `room-jobs.ts:useLanes` 的自然并行车道激活），同时在直连 Cloud Pro 固定中继时保持向 `ROOM_ROUTING_STATE_KEYS` 的向下兼容投影。
@@ -350,12 +351,13 @@ $$
 
 ### 5.4 跨服务商 CLI 迁移的 `G6` 诚实部分莫里塔桥与原生压缩 2-胞腔对账
 
-#### 5.4.1 跨 CLI 会话迁移：经 $\mathbf{CtxIR}$ 因子化的部分莫里塔桥（`G6`）
+#### 5.4.1 跨 CLI 会话迁移：经 $\mathbf{CtxIR}$ 因子化的部分莫里塔桥与异构衔接余跨度（`G6`）
 
-当线程 $T$ 因用户切模、额度耗尽回落（`TurnUsageLimitRefusedError`）、进程崩溃或房间跨引擎轮转而从引擎 $P$ 的会话 $s_P$ 迁往引擎 $Q$ 的会话 $s_Q$ 时，不再退回 24KB/40 条线性截断的 `buildRecoveryText`，而是沿如下 **`G6` 桥接跨度**执行结构化迁移：
+当线程 $T$ 因用户切模、额度耗尽回落（`TurnUsageLimitRefusedError`）、进程崩溃或房间跨引擎轮转而从引擎 $P$ 的会话 $s_P$ 迁往引擎 $Q$ 的会话 $s_Q$ 时，不再退回 24KB/40 条线性截断的 `buildRecoveryText`，而是在双装备 $\mathbb{C}\mathrm{orr}_{(\infty,2)}(\mathcal{X})^\otimes$ 中沿运行期显式保层、动态可自省的**异构 CLI 衔接对应—余跨度与 `G6` 桥接态射**执行结构化迁移：
 
 $$
-s_P \xrightarrow{\;\mathsf{Observe}_P^{\mathrm{final}}\;} \mathbf{CtxIR}(T) \xrightarrow{\;\mathsf{Compile}_Q^{\mathrm{cold}}\;} s_Q.
+s_P \xrightarrow{\;\mathsf{Observe}_P^{\mathrm{final}}\;} \mathbf{CtxIR}(T) \xrightarrow{\;\mathsf{Compile}_Q^{\mathrm{cold}}\;} s_Q
+\qquad \Bigl(\text{其载体语义嵌入构成衔接余跨度 }\mathcal{D}_P \longrightarrow \mathcal{M}_{P,Q}^{\mathrm{ctx}} \longleftarrow \mathcal{D}_Q\Bigr).
 $$
 
 严格遵守 `theory-geometry/1 §2.2` `G6` 诚实性门禁，该迁移记录**双表见证**：
@@ -429,9 +431,10 @@ $$
    - `ownMcpOverHttp` 在 `botBox` 开启与关闭两种模式下的连通性边界（当前 `own-mcp-http.ts:19` 在 `boxed === true` 时保守关闭，需 Koda 评估沙箱内环回直连可行性）；
    - Codex `thread/compact/start` 缺少压缩后 token 读数、ACP 静默压缩与 Antigravity `AGY_ACP_DEFAULT_MODEL` 切模延迟的工程监测与池化方案。
 
-4. **与 `@拓维` / T2 前端可视化及 `@铸器` 工作台对齐（只读投影与零倒置红线）**：
-   - **T1 $\to$ T2 只读投影接口（`OBSERVE`，零双向状态写入）**：$\mathbf{CtxIR}$ 的分层体积分布、$L_{\mathrm{struct}}$ / $q_{\mathrm{sem}}$ 纪元 DAG、`collapse_kernel`、五态下降状态、`B_comm` 活体通讯边与 2-胞腔汇合障碍、`Doct_CLI` 缓存命中与进程纤维复用状态，均可通过轻量只读快照端点投射给 T2（`probe-manifold` / `PlacesRail`），与 [`docs/13`](../13-力驱动几何涌现、正交参数收束与实时热更新规范.md) 的算子力场及 `lax_cofiber_gap` 视觉语义天然同构；
-   - **不倒置边界**：OpenMausBot 服务端 $\mathbf{CtxIR}$ 仅为具体宿主实现（`open_world: true, truncation_level: 0, adopted: false`），不反向把对话/CLI 结构强加给工作台一般环境 `anima-env/2` 或 `probe-site/1`。
+4. **与 `@拓维` / T2 前端可视化及 `@铸器` 工作台对齐（只读投影、原生主干锁定与零倒置红线）**：
+   - **T1 $\to$ T2 只读投影接口（`OBSERVE`，零双向状态写入）**：$\mathbf{CtxIR}$ 的 $\Sigma_0 < \Sigma_1 < \Sigma_2$ 分层体积分布、$L_{\mathrm{struct}}$ / $q_{\mathrm{sem}}$ 纪元 DAG、`collapse_kernel`、五态下降状态、`B_comm` 活体通讯边与 $\square_{\mathrm{fan}}$ `2`-胞腔汇合障碍、`Doct_CLI` 缓存命中与进程纤维复用状态，均可通过轻量只读快照端点投射给 T2（`probe-manifold` / `PlacesRail`），与 [`docs/13`](../13-力驱动几何涌现、正交参数收束与实时热更新规范.md) 的算子力场及 `lax_cofiber_gap` 视觉语义天然同构；
+   - **原生计算主干与宿主薄适配桥边界（`[NORM-2026-12-25-BACKLOG: OMB-PLUGINS-ADAPTER]`）**：重型结构扫描、图谱/语境纤维化计算、组合编译发码（唯一锁定原生双靶 `supported_targets = ["rust", "julia"]`，不在 Python 或 TypeScript 侧发射或维护平行图谱/代数求解器）与 Lean 4 形式核验统一锁定 `concept-architecture-workbench` 的 `Rust + Julia + Lean 4` 原生工具链；WebGL2 / TypeScript / JavaScript（`ui-suite/`、宿主界面补丁、`openmausbot-src/shared/context-geometry/` 宿主侧投影）与 Python（`omb_plugins/`、`scripts/`）严格定界为只读渲染宿主、UI 交互桥接与 MCP / CLI 薄协议适配器，严禁向 Python/TS 适配壳新增重型图/代数求解内核；
+   - **不倒置边界**：OpenMausBot 服务端 $\mathbf{CtxIR}$ 仅为宿主侧结构化语境呈示（`open_world: true, adopted: false`），不反向把对话/CLI 专有字段强加给工作台一般环境 `anima-env/2` 或 `probe-site/1`。
 
 5. **需在第二阶段收敛决策的四项开放设计问题**：
    - **开放问题 Q1（多代纪元上限时的二级归并策略）**：当超长会话累积超过阈值（如 $> 16$ 个不可变纪元 $E_m$）时，是采用固定扇入的树形分层归并（显式递增 `genDepth` 并保留底层回查锚点），还是将最旧纪元沉降为按需 `session_search` 索引（仅保留 $\mathcal{I}_{\mathrm{inv}}$ 与目录头）？

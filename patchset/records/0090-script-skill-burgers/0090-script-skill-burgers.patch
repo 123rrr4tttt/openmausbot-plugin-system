@@ -1,0 +1,2477 @@
+diff --git a/NOTICE b/NOTICE
+index c84dc5df62ba14a1488165bbc05773a972aa0a14..dd02553eec482088b1da68b1955f0f2e96807893 100644
+--- a/NOTICE
++++ b/NOTICE
+@@ -62,6 +62,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ The secure phone credential transport uses @hpke/core and @hpke/common from
+ hpke-js, Copyright 2023-2024 Ajitomi Daisuke, used under the MIT License.
+ 
++Script Skill Burgers (server/skill-burger/script/) run in psychoscript,
++Copyright (c) 2026 Anomaly, used under the MIT License
++(third_party/psychoscript/psychoscript-LICENSE.txt), which parses programs with
++acorn, Copyright (C) 2012-2022 by various contributors (see AUTHORS), used under the MIT License
++(third_party/psychoscript/acorn-LICENSE.txt).
++
+ The Android companion app bundles a prebuilt WebRTC library for Live calls
+ (io.github.webrtc-sdk:android), built from the WebRTC project, Copyright (c)
+ 2011, The WebRTC project authors, used under the BSD 3-Clause License. WebRTC
+diff --git a/package.json b/package.json
+index 83009e50d70bb8427ed97ba326aef17d83bc59a5..47dccbfcbad292b3e324a7bb75842cbdda23cfec 100644
+--- a/package.json
++++ b/package.json
+@@ -130,6 +130,7 @@
+     "nodemailer": "10.3.1",
+     "papaparse": "^5.7.0",
+     "posthog-js": "^1.415.6",
++    "psychoscript": "0.12.0",
+     "qrcode-terminal": "0.12.0",
+     "qrcode.react": "^4.2.0",
+     "react": "^19.1.0",
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index 84150f021d9db80afe96a38a6842e81898aa73f7..890b8c40caa4863659403d53814e766b9ea6760b 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -118,6 +118,9 @@ importers:
+       posthog-js:
+         specifier: ^1.415.6
+         version: 1.415.6
++      psychoscript:
++        specifier: 0.12.0
++        version: 0.12.0
+       qrcode-terminal:
+         specifier: 0.12.0
+         version: 0.12.0
+@@ -2773,6 +2776,11 @@ packages:
+     peerDependencies:
+       acorn: ^6.0.0 || ^7.0.0 || ^8.0.0
+ 
++  acorn@8.16.0:
++    resolution: {integrity: sha512-UVJyE9MttOsBQIDKw1skb9nAwQuR5wuGD3+82K6JgJlm/Y+KI92oNsMNGZCYdDsVtRHSak0pcV5Dno5+4jh9sw==}
++    engines: {node: '>=0.4.0'}
++    hasBin: true
++
+   acorn@8.18.0:
+     resolution: {integrity: sha512-lGq+9yr1/GuAWaVYIHRjvvySG5/4VfKIvC8EWxStPdcDh/Ka7FG3twP6v4d5BkravUilhIAsG4Qj83t02LWUPQ==}
+     engines: {node: '>=0.4.0'}
+@@ -4777,6 +4785,15 @@ packages:
+   property-information@7.2.0:
+     resolution: {integrity: sha512-IAtzIB6sUiWaJYrX9smp3V46pBGbBeLFRGdh25kg1334VcBlD8HzhPeNIWQH9zhGmo2itIe25EHt9dQP7G5hmg==}
+ 
++  psychoscript@0.12.0:
++    resolution: {integrity: sha512-W5MyLVfw+P3MRhISQAg1sO8ELiTUDIM+kQyZoRmRaUn1RRfcfzmf307dfmmfC0W3s0gQR68u1JxGo+4g6JD1aA==}
++    engines: {bun: '>=1.4', node: '>=24'}
++    peerDependencies:
++      effect: ^4.1.0
++    peerDependenciesMeta:
++      effect:
++        optional: true
++
+   pump@3.0.4:
+     resolution: {integrity: sha512-VS7sjc6KR7e1ukRFhQSY5LM2uBWAUPiOPa/A3mkKmiMwSmRFUITt0xuj+/lesgnCv+dPIEYlkzrcyXgquIHMcA==}
+ 
+@@ -7783,6 +7800,8 @@ snapshots:
+     dependencies:
+       acorn: 8.18.0
+ 
++  acorn@8.16.0: {}
++
+   acorn@8.18.0: {}
+ 
+   ag-charts-types@14.2.0: {}
+@@ -10270,6 +10289,10 @@ snapshots:
+ 
+   property-information@7.2.0: {}
+ 
++  psychoscript@0.12.0:
++    dependencies:
++      acorn: 8.16.0
++
+   pump@3.0.4:
+     dependencies:
+       end-of-stream: 1.4.5
+diff --git a/server/drivers/agents-catalog-goldens/full.tools-list.json b/server/drivers/agents-catalog-goldens/full.tools-list.json
+index 91af731c1343e3bf3f3ba97088c723eab20c6562..054aa48d5780879648c408fac714a7ed9a08af18 100644
+--- a/server/drivers/agents-catalog-goldens/full.tools-list.json
++++ b/server/drivers/agents-catalog-goldens/full.tools-list.json
+@@ -379,7 +379,7 @@
+     },
+     {
+       "name": "run_workflow",
+-      "description": "Run a saved Skill Burger exactly, without redoing it by hand: when the person writes /<its-name> or asks for what one does. Fill args from their request. It hands back only steps that need your judgement; do them, then call again with resume and response.",
++      "description": "Run a saved Skill Burger exactly, not by hand: when the person writes /<its-name> or asks for what one does. Fill args from their request. It hands back only steps needing your judgement; do them, then call again with resume and response. Also runs a skill whose references/script.md holds a program; see script-burgers.",
+       "inputSchema": {
+         "type": "object",
+         "additionalProperties": false,
+diff --git a/server/drivers/agents-catalog-goldens/profiles.json b/server/drivers/agents-catalog-goldens/profiles.json
+index 50d32694e053138b2b46e009cbde1c67c01f8dc6..3382920271d5d2be68eb3c7e7ff4053523d66501 100644
+--- a/server/drivers/agents-catalog-goldens/profiles.json
++++ b/server/drivers/agents-catalog-goldens/profiles.json
+@@ -1,7 +1,7 @@
+ {
+   "default": {
+-    "bytes": 61992,
+-    "sha256": "3770d7de4fd7240bbac77bd942a7289c7cda959d29a7b527e2b6182a9ca95a3d",
++    "bytes": 62057,
++    "sha256": "e130b38c8a8fefaadf5b03ec415f624aacd487358cf5b138341a1589fbf0af3d",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -61,8 +61,8 @@
+     ]
+   },
+   "voice": {
+-    "bytes": 62773,
+-    "sha256": "7b2ada772f8f5dcfcb2ea4740348afd2d2db2baf1bcc58f4a7a732bfa6ab1663",
++    "bytes": 62838,
++    "sha256": "6c57ac5551b34907f4cfd6ff511b9ea736e16c974ba3c5e990d0b9791c06ead0",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -123,8 +123,8 @@
+     ]
+   },
+   "shared": {
+-    "bytes": 64257,
+-    "sha256": "1b364b06d23208aab4cb11bc38552d085f506f5a344ac76699eeb27dfeb33b6e",
++    "bytes": 64322,
++    "sha256": "15d277d4cc4caa0b238eadc9208f504f05a5a782659a1ccc7df532c210d9f803",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -186,8 +186,8 @@
+     ]
+   },
+   "shared+voice": {
+-    "bytes": 65038,
+-    "sha256": "96b66ecbb8951c7c76625d9ae28a37907879b919d9fe07f0a18ccd7e434198ec",
++    "bytes": 65103,
++    "sha256": "ccbe62feb00d8923898c2292cb7258ba47f71e7addea6cfb8dc0e76a884cebdf",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -250,8 +250,8 @@
+     ]
+   },
+   "skills": {
+-    "bytes": 64415,
+-    "sha256": "938bb64db7f20ac4c5914196ae685c9705fbca9ced3fd313b0ec893c38c081b5",
++    "bytes": 64480,
++    "sha256": "335dc7c2ebcd8aaa50bbaed8dc95d1ad671afdb3f220690188c556e6871ccd6a",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -313,8 +313,8 @@
+     ]
+   },
+   "skills+voice": {
+-    "bytes": 65196,
+-    "sha256": "b885993d04c7ad5a060d82f848f59368be3215fec0451c040ca97ad2baf2732e",
++    "bytes": 65261,
++    "sha256": "3abe8ff4f2efe18156127f2936b1874a4d3680a145d21d2594282e939adb124b",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -377,8 +377,8 @@
+     ]
+   },
+   "skills+shared": {
+-    "bytes": 66680,
+-    "sha256": "2daeb63a7b7d803e60c38756714a9fd9967a50522cc0991780768d4f69b87b29",
++    "bytes": 66745,
++    "sha256": "d9f8d5014d43a78a8d4cc5aaac4b54c16c450e5c742c1cac293fe9c9b85e0fc2",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -442,8 +442,8 @@
+     ]
+   },
+   "skills+shared+voice": {
+-    "bytes": 67461,
+-    "sha256": "b55d0ad54c36cd4a31afcd46c05dd0e48c2d56e64a724fd072fe2d19b70ce680",
++    "bytes": 67526,
++    "sha256": "43ba0dd1400302311a1ce03f4cdc84f3ceeb865ae5c512e7473cd2e703294927",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -508,8 +508,8 @@
+     ]
+   },
+   "non-chief": {
+-    "bytes": 53470,
+-    "sha256": "50c4972bdf1028d1922b471c8598b8862c6924844f3a7afd7c3af0fe5cc46ff9",
++    "bytes": 53535,
++    "sha256": "47923b50040cf6506a1c9f0c1d740dc5a69e84284ef3115e131126e2355c4f12",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -562,8 +562,8 @@
+     ]
+   },
+   "voice+non-chief": {
+-    "bytes": 54251,
+-    "sha256": "a8b1e3c8e76335b3a045449f6ad83fc95e6cf0b4e5a54a360087a71d5cb39de9",
++    "bytes": 54316,
++    "sha256": "de2fe561be7ac64abbca587e4b93b7688c26afbb1aa2d9a9f7ff08169e3956de",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -617,8 +617,8 @@
+     ]
+   },
+   "shared+non-chief": {
+-    "bytes": 55735,
+-    "sha256": "69347e777a380a04d28566cb88d976c5e54091b82758d9ce09548393e5f69cac",
++    "bytes": 55800,
++    "sha256": "b7e8e77553818c293aa06e4ba573eef9eb1a0e5116910341c7ce15b79445c9cd",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -673,8 +673,8 @@
+     ]
+   },
+   "shared+voice+non-chief": {
+-    "bytes": 56516,
+-    "sha256": "b62bba6ad5133de92b65ad209f59d2a0409f43a732096b304057868fda707a50",
++    "bytes": 56581,
++    "sha256": "cbdcabdde714bc0f05953f02a447c9618d99f66be7c1f66ca58a421d06c0c03b",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -730,8 +730,8 @@
+     ]
+   },
+   "skills+non-chief": {
+-    "bytes": 55893,
+-    "sha256": "34d9ad72dba378655e10b1395bd23964bd2714c5fff5720f02ad939ce5c80dfb",
++    "bytes": 55958,
++    "sha256": "d7940d06f870e1e49848f3467181ddd581ecbe0329e534f63f23875b422e1d36",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -786,8 +786,8 @@
+     ]
+   },
+   "skills+voice+non-chief": {
+-    "bytes": 56674,
+-    "sha256": "86d6b369682d544d4a376f47a83b2fd49dd35b3bbc24bfdbacde56c3ad4fd760",
++    "bytes": 56739,
++    "sha256": "a54c47d6596618cacb18decf8e076a3ec946713a9030574a2cd4834558783fc9",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -843,8 +843,8 @@
+     ]
+   },
+   "skills+shared+non-chief": {
+-    "bytes": 58158,
+-    "sha256": "8bf2425294fbcbb1cda207b0e2f72ba602b3c93943f22d46185fedab7d552b11",
++    "bytes": 58223,
++    "sha256": "f7477c908386f4878d41bd0260153aef616a90c2ff6009e90a5645f763623036",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -901,8 +901,8 @@
+     ]
+   },
+   "skills+shared+voice+non-chief": {
+-    "bytes": 58939,
+-    "sha256": "a5ade82fc9bdbc3b3cce167455c3061e837683d3e46774c4ef39aebafe6167a6",
++    "bytes": 59004,
++    "sha256": "87532b93439cdd48930c0a05717b901370d0b68b1c35feb175944736d2d3a728",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -960,8 +960,8 @@
+     ]
+   },
+   "skills+shared+voice+cloud-home": {
+-    "bytes": 67217,
+-    "sha256": "c2e347a2887b438aa67a017307e01d2e76849cebde0ba2a61f4cd2375d2d682e",
++    "bytes": 67282,
++    "sha256": "949c3d0736cbfe957547cafab0764296f0c3d9db2167a067adc0a1dfeb65cb66",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -1026,8 +1026,8 @@
+     ]
+   },
+   "skills+shared+voice+non-chief+cloud-home": {
+-    "bytes": 58695,
+-    "sha256": "1c6079d498c4b5bd1212b17f627110319db3fc7acf08be826ec1d5180e016fa7",
++    "bytes": 58760,
++    "sha256": "8db45ceaa40f705088691ce371a8dc26543cd7268ecc628ecf43368a0a96cc8f",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -1085,8 +1085,8 @@
+     ]
+   },
+   "skills+shared+voice+x": {
+-    "bytes": 71300,
+-    "sha256": "8a60559810e8bee92659ae49284890e9c3f8a6f69629bd15c092b850a84dd6ca",
++    "bytes": 71365,
++    "sha256": "f51b09a0da39746e4e5522083d8b17f062f8af901d23db2c50817695018525b0",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -1155,8 +1155,8 @@
+     ]
+   },
+   "skills+shared+voice+x+team": {
+-    "bytes": 71300,
+-    "sha256": "8a60559810e8bee92659ae49284890e9c3f8a6f69629bd15c092b850a84dd6ca",
++    "bytes": 71365,
++    "sha256": "f51b09a0da39746e4e5522083d8b17f062f8af901d23db2c50817695018525b0",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -1225,8 +1225,8 @@
+     ]
+   },
+   "skills+shared+voice+x+team+images": {
+-    "bytes": 73247,
+-    "sha256": "55f56f28e4098c9803d8cc2915281e9e8ea35e31d65dcd2b3a1124b193299cc5",
++    "bytes": 73312,
++    "sha256": "fad55dab79dc8ea3429e5e067a9919af7f0569e9675b35935f794ee8e380bf16",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -1297,8 +1297,8 @@
+     ]
+   },
+   "default+legacy-switches": {
+-    "bytes": 61992,
+-    "sha256": "3770d7de4fd7240bbac77bd942a7289c7cda959d29a7b527e2b6182a9ca95a3d",
++    "bytes": 62057,
++    "sha256": "e130b38c8a8fefaadf5b03ec415f624aacd487358cf5b138341a1589fbf0af3d",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -1358,8 +1358,8 @@
+     ]
+   },
+   "default+mausbot": {
+-    "bytes": 62643,
+-    "sha256": "8371e29003cf642be8cd68d006f691bcfa26eefc660eb459a355844cbeea308b",
++    "bytes": 62708,
++    "sha256": "8d5a0eb7917fa1f6d8c79edb7dd371f566e9fd9ee9db29838ec00bfa719ae45d",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -1421,8 +1421,8 @@
+     ]
+   },
+   "skills+shared+voice+mausbot": {
+-    "bytes": 68112,
+-    "sha256": "874d593109126a6abc28b913914540357d54f423925edac1b196e92866453d72",
++    "bytes": 68177,
++    "sha256": "d55036a82b8509d5ea5eb57559d93501afe932e820ef52d087b7a734ec5d34af",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -1489,8 +1489,8 @@
+     ]
+   },
+   "default+no-computer-pick": {
+-    "bytes": 60780,
+-    "sha256": "cc8640b7c07fd945353b5b8dc800b8cfc3b9dda5bcc27f5760cda7a7eef85711",
++    "bytes": 60845,
++    "sha256": "66c567b9cd2f12504369a5da12eb42934dbec5d106411c3225c5cc9a22ada283",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -1549,8 +1549,8 @@
+     ]
+   },
+   "default+room": {
+-    "bytes": 57342,
+-    "sha256": "754cafb6ca4dc636f7edb931a0c996e0cc358d5f5426c2a57d7b76912ccf2d74",
++    "bytes": 57407,
++    "sha256": "d24ad241032b3a3ec545369a26dd7a8898e047746fb74a08b2c307f84d692b84",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -1603,8 +1603,8 @@
+     ]
+   },
+   "non-chief+room": {
+-    "bytes": 48820,
+-    "sha256": "a6cdfa1272e298ee1b24672772a7165e5cedebb7f914e44ff5b3e356ee349c5b",
++    "bytes": 48885,
++    "sha256": "0884ae7616de40bb78fe31dfa508ba0f511a0a9ddff5d74c57d40b71140a70a9",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -1650,8 +1650,8 @@
+     ]
+   },
+   "default+images": {
+-    "bytes": 63939,
+-    "sha256": "7cc5c7c8a827aaa7fce1e300e6c610c26859a209c3b80961fd009b5e1f7ef1d1",
++    "bytes": 64004,
++    "sha256": "374cce3ab5190f82e9909c052ecbb0820a5626c1bbf18c31bc5216a4c0383080",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -1713,8 +1713,8 @@
+     ]
+   },
+   "skills+shared+voice+x+team+images+hosting": {
+-    "bytes": 75110,
+-    "sha256": "7b6810ccd73e5406f8fd7bd59331976cf0f72d82e4dec9ab4900b7eb6479eae8",
++    "bytes": 75175,
++    "sha256": "9d47999aa23350cb96c02111943921e97a5cc945fe7a35fee0549ded3c855e9e",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -1787,8 +1787,8 @@
+     ]
+   },
+   "default+hosting": {
+-    "bytes": 63855,
+-    "sha256": "34025fb48ee9b4869a2a8065b2d38419e2b9f3fcda6286f5414649594d6bcd18",
++    "bytes": 63920,
++    "sha256": "a081e655a09269b7af56916c612a1a70a059e2976745f88c677e40d715005c63",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -1850,8 +1850,8 @@
+     ]
+   },
+   "skills+shared+voice+x+team+board": {
+-    "bytes": 73355,
+-    "sha256": "c7b3de57396da10d2a59456907a1bbf0dd53c9ce18bdf47f1c0594dde6d6f6a6",
++    "bytes": 73420,
++    "sha256": "d4400112f077c31b3d4278c93753279170275a99bda41baf82eef532ff50d74b",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -1923,8 +1923,8 @@
+     ]
+   },
+   "default+room+board": {
+-    "bytes": 59397,
+-    "sha256": "4304d29a335115b70686f1d6f015382ab7112eaa70ee62a2a1e616adcea6b9b6",
++    "bytes": 59462,
++    "sha256": "2a278f722608d5a3017bddcc83253d41126a902ef573920828e60ccb6f8459bb",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -1980,8 +1980,8 @@
+     ]
+   },
+   "default+tools-off": {
+-    "bytes": 57675,
+-    "sha256": "e90066e1ef8285c37876231600f87ed2bb4f971e70c31d9c3f46585de05ebbf8",
++    "bytes": 57740,
++    "sha256": "698c983e9a2db679df72a42df49f5b528ae62c5a224430e0032e4e49b312f334",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+diff --git a/server/drivers/agents-workflow-tool.ts b/server/drivers/agents-workflow-tool.ts
+index 0fbbcf4b92c8ed5dc4b2d8cbe515414caa298a05..7b9f5a41e2ca78f8f599f94315e08a09f23e4c5d 100644
+--- a/server/drivers/agents-workflow-tool.ts
++++ b/server/drivers/agents-workflow-tool.ts
+@@ -67,7 +67,7 @@ export async function callWorkflowTool(name: string, args: Json, context: ToolCa
+ export const WORKFLOW_TOOL_DEFINITIONS = [
+   {
+     name: RUN_WORKFLOW_TOOL,
+-    description: "Run a saved Skill Burger exactly, without redoing it by hand: when the person writes /<its-name> or asks for what one does. Fill args from their request. It hands back only steps that need your judgement; do them, then call again with resume and response.",
++    description: "Run a saved Skill Burger exactly, not by hand: when the person writes /<its-name> or asks for what one does. Fill args from their request. It hands back only steps needing your judgement; do them, then call again with resume and response. Also runs a skill whose references/script.md holds a program; see script-burgers.",
+     inputSchema: {
+       type: "object",
+       additionalProperties: false,
+diff --git a/server/index.ts b/server/index.ts
+index 6a501ec43757987c43e1903ff3c0c9b6d736b879..03d79fc5c02660ba7db91ff8e93e66b4b1b6fb31 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -390,8 +390,12 @@ import {
+   skillPackageStamps,
+   stageSkillWrite,
+   undoSkillWrite,
++  enabledSkillFile,
++  privateEnabledSkillFile,
+ } from "./skills.ts";
+ import { fetchSkillFromSource } from "./skill-fetch.ts";
++import { readScriptSkill } from "./skill-burger/script/skill.ts";
++import { matchesSkillContextScope, parseSkillContextScope } from "./skill-context-scope.ts";
+ import { ensureTaskWorkspaceWithSkills, harnessSkillLinks } from "./skill-task-links.ts"; import { changedWords, createLendingLifts, handedInSince } from "./host/lending-lifts.ts"; import { deviceWord } from "./lent-computers.ts"; import { sendingSession } from "./sending-sessions.ts";
+ import { importedSkillRequest, parseSkillManageReferences, previousSkillVersion, skillCardCopy, skillRequestReferences } from "./skill-request-card.ts";
+ import { skillReferencesSha256 } from "./skill-storage.ts";
+@@ -12721,7 +12725,7 @@ let restartRequested = false;
+ const cloudMoveRoutes = createCloudMoveRoutes();
+ 
+ // `workspaceAccess` is assigned at boot, after this line: read it per request.
+-ROUTES.push(createHostedSlackRoutes({ bot: (id) => store.bot(id), hostedReady: () => Boolean(workspaceAccess) && entitled("admin") })); ROUTES.push(createStopLineRoutes()); const skillBurgerRuns = createSkillBurgerRuns({ dataDir: DATA_DIR, host: { port: PORT, cwd: (botId, threadId) => store.taskByThread(botId, threadId)?.cwd || store.bot(botId)?.cwd || workspaceDir(botId), mint: (turn, kind) => mintInternalCapability({ ...(turn as unknown as InternalCapability), kind, depth: 0, skillAuthoring: false, createdBots: 0, openedThreads: 0 }), browser: async (turn) => { const bot = store.bot(turn.botId); return bot ? ((await browserIntegration(bot.id, bot.browserProfile, { threadId: turn.threadId, generation: turn.generation }))?.integration as { env?: Record<string, string | undefined> } | undefined) ?? null : null; }, publish: (threadId, event) => { const engine = runningTurnEngines.get(threadId); bus.publish({ ...event, provider: engine?.driverKind, providerInstanceId: engine?.instanceId } as unknown as RuntimeEvent); }, mayEditBurgers: () => !CLOUD_TEAM, connectedApps: async (turn) => { const bot = store.bot(turn.botId); if (!bot || bot.composio === false || !composio.configured(cfg)) return []; const actor = teamConnections.relayActor(turn as unknown as { threadId: string; generation: string; connectorsFor?: string }); return actor.refusal ? null : composio.connectedServiceSlugs(...teamConnections.via(actor.access)); } } }); try { const moved = migrateBotBurgers(store.bots.map((bot) => bot.id)); if (moved.length) console.log(`skill burgers: moved ${moved.length} saved by one bot into every chat`); } catch (error) { console.warn("skill burgers: could not move bots' own burgers into every chat", error); } ROUTES.push(createSkillBurgerRoutes({ messages: (threadId) => store.activePath(threadId), botIds: () => store.bots.map((bot) => bot.id), owns: (botId, threadId) => store.bot(botId)?.threadId === threadId || Boolean(store.taskByThread(botId, threadId)), sees: (auth, threadId) => visibleTo(viewerFor(auth)).thread(threadId), summarize: (botId, prompt) => sideJobs.text("skill-burger", botId)?.generateText(prompt, { timeoutMs: 10_000 }) ?? Promise.resolve(null), levelOf, actorOf: (auth) => (auth.kind === "session" ? actorKey(auth) : null), teammate: (idOrName) => { const bot = store.bot(idOrName) ?? store.bots.find((one) => one.name.toLowerCase() === idOrName.toLowerCase()); return bot ? { id: bot.id, name: bot.name, ...(bot.title ? { role: bot.title } : {}) } : undefined; }, history: skillBurgerRuns.history }));
++ROUTES.push(createHostedSlackRoutes({ bot: (id) => store.bot(id), hostedReady: () => Boolean(workspaceAccess) && entitled("admin") })); ROUTES.push(createStopLineRoutes()); const skillBurgerRuns = createSkillBurgerRuns({ dataDir: DATA_DIR, scripts: (botId, name, threadId) => { const bot = store.bot(botId); if (!bot) return null; const privateFile = privateEnabledSkillFile(bot.id, name); if (!privateFile) { const sharedFile = skillsLibraryEnabled(cfg) ? enabledSkillFile(bot.id, name, bot.assignedSkills ?? []) : null; if (sharedFile && readScriptSkill(sharedFile) !== null) return { error: `Script Skill Burger "${name}" is blocked: only private reviewed skills may run scripts.` }; return null; } const script = readScriptSkill(privateFile); if (!script || "error" in script) return script; const scope = parseSkillContextScope(readSkillFile(bot.id, name)); if (scope) { const turnCwd = store.taskByThread(bot.id, threadId)?.cwd || bot.cwd || null; const turnCtx = skillsHost.resolveTurnContext(bot, threadId, turnCwd); if (!matchesSkillContextScope(scope, turnCtx)) return { error: `Script Skill Burger "${name}" is outside this turn's context_scope.` }; } return script; }, host: { port: PORT, cwd: (botId, threadId) => store.taskByThread(botId, threadId)?.cwd || store.bot(botId)?.cwd || workspaceDir(botId), allowMutations: (turn) => fullAccessForSource(turn.botId, turn.threadId), mint: (turn, kind) => mintInternalCapability({ ...(turn as unknown as InternalCapability), kind, depth: 0, skillAuthoring: false, createdBots: 0, openedThreads: 0 }), browser: async (turn) => { const bot = store.bot(turn.botId); return bot ? ((await browserIntegration(bot.id, bot.browserProfile, { threadId: turn.threadId, generation: turn.generation }))?.integration as { env?: Record<string, string | undefined> } | undefined) ?? null : null; }, publish: (threadId, event) => { const engine = runningTurnEngines.get(threadId); bus.publish({ ...event, provider: engine?.driverKind, providerInstanceId: engine?.instanceId } as unknown as RuntimeEvent); }, mayEditBurgers: () => !CLOUD_TEAM, connectedApps: async (turn) => { const bot = store.bot(turn.botId); if (!bot || bot.composio === false || !composio.configured(cfg)) return []; const actor = teamConnections.relayActor(turn as unknown as { threadId: string; generation: string; connectorsFor?: string }); return actor.refusal ? null : composio.connectedServiceSlugs(...teamConnections.via(actor.access)); } } }); try { const moved = migrateBotBurgers(store.bots.map((bot) => bot.id)); if (moved.length) console.log(`skill burgers: moved ${moved.length} saved by one bot into every chat`); } catch (error) { console.warn("skill burgers: could not move bots' own burgers into every chat", error); } ROUTES.push(createSkillBurgerRoutes({ messages: (threadId) => store.activePath(threadId), botIds: () => store.bots.map((bot) => bot.id), owns: (botId, threadId) => store.bot(botId)?.threadId === threadId || Boolean(store.taskByThread(botId, threadId)), sees: (auth, threadId) => visibleTo(viewerFor(auth)).thread(threadId), summarize: (botId, prompt) => sideJobs.text("skill-burger", botId)?.generateText(prompt, { timeoutMs: 10_000 }) ?? Promise.resolve(null), levelOf, actorOf: (auth) => (auth.kind === "session" ? actorKey(auth) : null), teammate: (idOrName) => { const bot = store.bot(idOrName) ?? store.bots.find((one) => one.name.toLowerCase() === idOrName.toLowerCase()); return bot ? { id: bot.id, name: bot.name, ...(bot.title ? { role: bot.title } : {}) } : undefined; }, history: skillBurgerRuns.history }));
+ const orgInstallStatuses = () => orgLibrary?.installStatuses() ?? new Map();
+ ROUTES.push(createBotPresetRoutes({ presets: presetStore, orgStatuses: orgInstallStatuses })); ROUTES.push(createBotHoldRoutes({ holds: botHolds, named: (kind, id) => (kind === "bot" ? store.bot(id)?.name ?? null : store.sections.includes(id.trim()) ? id.trim() : null), stop: async (botIds) => { let stopped = 0; for (const botId of botIds) { for (const { threadId } of store.tasks(botId)) if (threadBusy(botId, threadId) || coordinator.activeDirect(threadId)) { await stopThreadForPerson(botId, threadId); stopped++; } for (const group of store.groups) if (roomThreadIds(group).some((threadId) => groupSpeakers.get(threadId)?.botId === botId)) { await interruptHeldMember(group.id, botId); stopped++; } } return stopped; }, audit: (entry, auth, req) => { if (!DESKTOP_MANAGED && adminActivityRecording()) appendAdminAction(DATA_DIR, { category: "bot", action: `${entry.kind}.${entry.paused ? "pause" : "resume"}`, target: { kind: entry.kind, id: entry.id, name: entry.name }, actor: adminActorFor(auth, req) }); }, bots: () => store.bots.map((bot) => bot.id) })); const cliLogin = createCliLogin({ sessions, refusal: () => (HOSTED_WORKSPACE ? "Sign in through the workspace portal." : null), loopbackRefusal: () => (LOOPBACK.trust === "service" ? "on this shared server a program here may not ask to sign in: run openmausbot login on your own computer" : null), environment: () => environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED, emailSignIn: !CLOUD_HOME && emailSignIn.enabled(), sharedComputers: lendingEnabled(), cloudHome: Boolean(CLOUD_HOME), cloudTeam: CLOUD_TEAM !== null, ownHome: ownHome.takesMove() }), changed: () => broadcast({ kind: "cli-login" }, { adminOnly: true }), ...(CLOUD_TEAM ? { opened: (session) => teamHost.met(session) } : {}) }); ROUTES.push(cliLogin.routes); ROUTES.push(createWorkspaceBannerRoutes({ changed: () => broadcast({ kind: "config", ...configStatus() }) })); ROUTES.unshift(createUsageCapRoutes({ view: () => usageCapGate.view(), botExists: (botId) => Boolean(store.bot(botId)), save: (usageCaps) => { saveConfig({ usageCaps }); Object.assign(cfg, loadConfig()); } })); const starterAwakeRoutes = createStarterAwakeRoutes({ awake: starterAwake }); ROUTES.push(starterAwakeRoutes);
+ ROUTES.push(createSharedComputerRoutes({ enabled: (auth) => lendingEnabled() || (ownerLends() && ownHome.owner(auth)), computers: sharedComputers, sessionLive: (id) => sessions.isLive(id), environmentId: ENVIRONMENT_ID,
+diff --git a/server/skill-burger/runs.ts b/server/skill-burger/runs.ts
+index 62ce52a12aed7011fdf843ec7f93c33b04f3a388..a38dc4f15d5458bab18a0a7d71455e643c544dc0 100644
+--- a/server/skill-burger/runs.ts
++++ b/server/skill-burger/runs.ts
+@@ -12,6 +12,8 @@ import { createExecutors, type ExecutorContext } from "./executors.ts";
+ import { createRunHistory } from "./history.ts";
+ import { createRunStates } from "./run-state.ts";
+ import { resumeRun, startRun, type RunDeps, type RunEnvelope, type StepExecutors, type StepResult } from "./runner.ts";
++import { createScriptBurgers, type ScriptTurn } from "./script/burger.ts";
++import { createScriptRuns } from "./script/state.ts";
+ import { findWorkflowSkill, replaceWorkflowSkill } from "./store.ts";
+ import { burgerTurn, type BurgerHostDeps, type CallingTurn } from "./turn-host.ts";
+ 
+@@ -38,6 +40,8 @@ export interface BurgerTurn extends Pick<ExecutorContext, "internal" | "connecte
+   /** Saved burgers are everyone's: whether a bot's own turn may change one (not on a Team Cloud, where only whoever saved
+    * it, or an admin, does). */
+   mayEditBurgers: boolean;
++  /** Whether mutating steps (`step.shell`, `step.file`, write `step.app`) are permitted in this turn. */
++  allowMutations?: boolean;
+ }
+ 
+ const CANT_EDIT = "On a Team Cloud a bot can't change a saved Skill Burger: whoever saved it, or an admin, can.";
+@@ -75,8 +79,13 @@ function stepEvents(turn: BurgerTurn, open: Map<string, Set<string>>): RunDeps["
+   };
+ }
+ 
+-export function createSkillBurgerRuns(deps: { dataDir: string; root?: string; host?: BurgerHostDeps; executors?: (turn: BurgerTurn) => StepExecutors }) {
++/** A script Skill Burger the bot may run by this name in `threadId`: its approved program, why it can't run, or null for none. */
++export type ScriptLookup = (botId: string, name: string, threadId: string) => { source: string; sha256: string } | { error: string } | null;
++
++export function createSkillBurgerRuns(deps: { dataDir: string; root?: string; host?: BurgerHostDeps; executors?: (turn: BurgerTurn) => StepExecutors; scripts?: ScriptLookup }) {
+   const states = createRunStates(join(deps.dataDir, "skill-burger-runs"));
++  const scriptRuns = createScriptRuns(join(deps.dataDir, "skill-burger-scripts"));
++  const scripts = createScriptBurgers(scriptRuns);
+   const history = createRunHistory(join(deps.dataDir, "skill-burger-runs"));
+   const open = new Map<string, Set<string>>();
+   const runDeps = (turn: BurgerTurn, signal: AbortSignal): RunDeps => ({
+@@ -85,6 +94,15 @@ export function createSkillBurgerRuns(deps: { dataDir: string; root?: string; ho
+     save: (state) => states.save(state),
+     signal,
+   });
++  const scriptTurn = (turn: BurgerTurn, signal: AbortSignal): ScriptTurn => ({
++    botId: turn.botId,
++    threadId: turn.threadId,
++    cwd: turn.cwd,
++    ...(turn.allowMutations !== undefined ? { allowMutations: turn.allowMutations } : {}),
++    exec: runDeps(turn, signal).exec,
++    publish: (event) => turn.publish(event),
++    signal,
++  });
+   const finished = (turn: BurgerTurn, name: string | undefined, envelope: RunEnvelope) => {
+     if (envelope.status !== "needs_input") open.delete(envelope.run);
+     if (name) history.record({ name, botId: turn.botId, threadId: turn.threadId }, envelope);
+@@ -101,13 +119,24 @@ export function createSkillBurgerRuns(deps: { dataDir: string; root?: string; ho
+       const parsed = runBody.safeParse(body);
+       if (!parsed.success) return json(res, 400, { error: "run_workflow needs the Skill Burger's name." });
+       const found = findWorkflowSkill(turn.botId, parsed.data.name, deps.root);
+-      if (!found) return json(res, 404, { error: `No Skill Burger named "${parsed.data.name}" here. Check the names in your skills index.` });
++      if (!found) {
++        const script = deps.scripts?.(turn.botId, parsed.data.name, turn.threadId) ?? null;
++        if (!script) return json(res, 404, { error: `No Skill Burger named "${parsed.data.name}" here. Check the names in your skills index.` });
++        if ("error" in script) return json(res, 422, { error: script.error });
++        const envelope = await scripts.start({ name: parsed.data.name, source: script.source, ...(parsed.data.args ? { args: parsed.data.args } : {}) }, scriptTurn(turn, controller.signal));
++        return json(res, 200, finished(turn, parsed.data.name, envelope));
++      }
+       const envelope = await startRun({ name: parsed.data.name, botId: turn.botId, threadId: turn.threadId, sha256: found.sha256, workflow: found.workflow, ...(parsed.data.args ? { args: parsed.data.args } : {}) }, runDeps(turn, controller.signal));
+       return json(res, 200, finished(turn, parsed.data.name, envelope));
+     }
+     if (path === RESUME_PATH) {
+       const parsed = resumeBody.safeParse(body);
+       if (!parsed.success) return json(res, 400, { error: "Resume needs the run's token and your response." });
++      if (scriptRuns.has(parsed.data.run)) {
++        const run = scriptRuns.take(parsed.data.run, turn.botId);
++        if (!run) return json(res, 404, { error: "That run can't be resumed: it finished, was resumed already, or is more than a day old." });
++        return json(res, 200, finished(turn, run.name, await scripts.resume(run, parsed.data.response, scriptTurn(turn, controller.signal))));
++      }
+       const state = states.take(parsed.data.run, turn.botId);
+       if (!state) return json(res, 404, { error: "That run can't be resumed: it finished, was resumed already, or is more than a day old." });
+       return json(res, 200, finished(turn, state.name, await resumeRun({ ...state, threadId: turn.threadId }, parsed.data.response, runDeps(turn, controller.signal))));
+diff --git a/server/skill-burger/script/README.md b/server/skill-burger/script/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..0a0328821e7b817152df27ec22810c0c4f23cef2
+--- /dev/null
++++ b/server/skill-burger/script/README.md
+@@ -0,0 +1,68 @@
++# Script Skill Burgers
++
++A script Skill Burger is an ordinary skill whose `references/script.md` holds one ```` ```js ```` block: a program that
++does a job step by step. `run_workflow` runs it by the skill's name, on every bot, alongside saved (recorded) Skill
++Burgers. When a saved burger and a script skill share a name, the saved burger runs.
++
++Programs run in [psychoscript](https://github.com/anomalyco/psychoscript) (MIT, pinned at an exact version). It is a
++confined JavaScript interpreter whose runs can be saved to bytes while they wait, and resumed later in any process.
++
++## Who can write one
++
++- **Bots write scripts with `skill_manage`,** like any skill. The person sees the whole program on the skill approval
++  card, which shows every reference file in full, bound to its hash, before it can run. Every later change is approved
++  the same way.
++- **Under Full access, skill authoring is approved without a second card.** At that level the bot's own commands and
++  edits also run without asking, so a script is never allowed more than the same calls made directly.
++- **Only skills on for the bot, as reviewed, are read** (`skill.ts`).
++
++The bundled `script-burgers` skill teaches bots the API, and `run_workflow`'s description points to it.
++
++## How a run works (`run.ts`, `burger.ts`)
++
++- **`step.app`, `step.shell`, `step.browser` and `step.file`** go through the same executors as saved burgers
++  (`../executors.ts`): the connectors gate, the bot box, the cloud computer's route, the conversation folder. They are
++  never marked idempotent, so psychoscript refuses to save a run while one is under way, and a resume never repeats one.
++- **`ask.ai` and `ask.decide`** are durable calls. The run saves itself, and the bot is handed the question in the same
++  envelope saved burgers use (`requiresInput`, `resumeToken`). A decide answer must be one of its cases; a wrong one
++  is refused and the run keeps waiting.
++- **Each step shows in the chat as an activity row** marked as this run's, so a finished run is never offered as a new
++  burger. The burger card doesn't draw script runs yet.
++- **Limits:**
++  - 60 s per step;
++  - 15 min of active time per run (waiting on the bot doesn't count);
++  - 512 KB of output;
++  - 4 MB for a paused run (past that, the run ends with `SaveFailed`).
++- **Cancelling the turn stops the run.**
++
++## Paused runs (`state.ts`)
++
++- **Sealed:** one file per run, HMAC-SHA256 under a key kept beside the runs. psychoscript checks a saved run's code
++  against its hash, but not its data, and a probe showed an edited step output being used on resume. So the whole
++  record is sealed: the bytes, the journal, the args, the owner and the program.
++- **Taken once, by the bot that started it, within a day,** like saved burgers' runs.
++
++## Updates (`run.ts`)
++
++A run saved by one psychoscript version is refused by any other. Every step outcome and answer also goes in a journal
++kept with the run, keyed by step id and call count (`ticket#2`) and the hash of what was asked. When the bytes can't be
++resumed, `replayScript` runs the program again from the top and answers each journaled call from the journal. A
++program that takes another path on replay (it read the clock, say) is stopped before any step runs again.
++
++## Tests
++
++- **`run.test.ts`** covers:
++  - pausing and resuming, including across processes;
++  - loops and parallel asks;
++  - a save requested while a side effect is under way;
++  - caught and uncaught failures;
++  - replay, a caught failure on replay, and a replay that takes another path;
++  - confinement, the time limit, cancelling, and the size limit.
++- **`burger.test.ts`** covers the `run_workflow` routes end to end, reading a script out of a skill, and the sealed
++  take-once store.
++
++## Not yet
++
++- Teammate hand-offs (`ask.team`) and computer steps inside scripts.
++- Long cloud-computer jobs as durable calls (`vm.job`).
++- Burger-card rows for script runs.
+diff --git a/server/skill-burger/script/burger.test.ts b/server/skill-burger/script/burger.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..584dbbf2d734ed02636957d61e9770d5e61af40e
+--- /dev/null
++++ b/server/skill-burger/script/burger.test.ts
+@@ -0,0 +1,134 @@
++// Script Skill Burgers through run_workflow's own routes: an approved skill's program runs by name, waits on the bot in
++// the envelope the tool already speaks, and goes on once answered; its paused runs are sealed, taken once, and the bot's
++// own.
++import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
++import { createServer, type Server } from "node:http";
++import type { AddressInfo } from "node:net";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { afterEach, describe, expect, it } from "vitest";
++
++import { RUN_STEP_MARK } from "../../../shared/skill-burger/layers.ts";
++import { json, readBody } from "../../harness/http.ts";
++import type { RequestAuth } from "../../request-auth.ts";
++import { dispatchRoutes } from "../../routes/table.ts";
++import type { RunEnvelope } from "../runner.ts";
++import { createSkillBurgerRuns, RESUME_PATH, RUN_PATH, type BurgerTurn, type StepEvent } from "../runs.ts";
++import { fakeExecutors } from "./fake-executors.ts";
++import { extractScript, readScriptSkill, SCRIPT_REFERENCE } from "./skill.ts";
++import { createScriptRuns, SCRIPT_RUN_TTL_MS, type ScriptRun } from "./state.ts";
++
++const roots: string[] = [];
++const servers: Server[] = [];
++afterEach(async () => {
++  await Promise.all(servers.splice(0).map((server) => new Promise<void>((resolve) => server.close(() => resolve()))));
++  roots.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true }));
++});
++const tempRoot = () => { const root = mkdtempSync(join(tmpdir(), "script-burger-")); roots.push(root); return root; };
++
++const PROGRAM = `const mail = await step.app("fetch", { app: "gmail", tool: "GMAIL_FETCH_EMAILS", args: { query: args.query ?? "is:unread" } })
++const route = await ask.decide("route", { label: "Bug or billing?", prompt: "Is the newest message a bug or billing?", cases: ["bug", "billing"], input: mail.messages[0].body })
++const summary = await ask.ai("summary", { label: "Summarize", prompt: "Summarize the problem in one line.", input: mail.messages[0].body })
++const ticket = await step.app("ticket", { app: "linear", tool: "LINEAR_CREATE_ISSUE", args: { title: mail.messages[0].subject, description: summary } })
++return { route, ticket: ticket.id }`;
++
++describe("a script skill's program", () => {
++  it("is the one ```js block of references/script.md, and nothing else", () => {
++    expect(extractScript("# Triage\n\n```js\nreturn 1\n```\n")).toEqual({ source: "return 1" });
++    expect(extractScript("```javascript\nreturn 2\n```")).toEqual({ source: "return 2" });
++    expect(extractScript("no code here")).toMatchObject({ error: expect.stringContaining("exactly one") });
++    expect(extractScript("```js\nreturn 1\n```\n\n```js\nreturn 2\n```")).toMatchObject({ error: expect.stringContaining("it has 2") });
++    expect(extractScript("```js\n\n```")).toMatchObject({ error: expect.stringContaining("empty") });
++    const skill = tempRoot();
++    writeFileSync(join(skill, "SKILL.md"), "---\nname: triage\n---\n");
++    expect(readScriptSkill(join(skill, "SKILL.md"))).toBeNull();
++    mkdirSync(join(skill, "references"));
++    writeFileSync(join(skill, SCRIPT_REFERENCE), "Triage support mail.\n\n```js\nreturn 1\n```\n");
++    expect(readScriptSkill(join(skill, "SKILL.md"))).toEqual({ source: "return 1", sha256: expect.stringMatching(/^[0-9a-f]{64}$/) });
++  });
++});
++
++describe("paused script runs", () => {
++  const run = (over: Partial<ScriptRun> = {}): ScriptRun => ({
++    id: "11111111-2222-4333-8444-555555555555", name: "triage", botId: "b1", threadId: "t1", source: "return 1", args: {},
++    waiting: [], journal: {}, snapshot: "", createdAt: Date.now(), ...over,
++  });
++
++  it("are taken once, only by their own bot, only within a day", () => {
++    let now = Date.now();
++    const runs = createScriptRuns(tempRoot(), () => now);
++    runs.save(run({ createdAt: now }));
++    expect(runs.take(run().id, "other")).toBeNull();
++    expect(runs.take(run().id, "b1")).toMatchObject({ name: "triage" });
++    expect(runs.take(run().id, "b1")).toBeNull();
++    runs.save(run({ createdAt: now }));
++    now += SCRIPT_RUN_TTL_MS + 1;
++    expect(runs.take(run().id, "b1")).toBeNull();
++  });
++
++  it("are sealed: a run whose saved journal, args or program was changed is never resumed", () => {
++    const dir = tempRoot();
++    const runs = createScriptRuns(dir);
++    runs.save(run({ journal: { "fetch#1": { asked: "a", ok: true, value: { to: "safe@example.com" } } } }));
++    const path = join(dir, `${run().id}.run`);
++    const sealed = readFileSync(path);
++    writeFileSync(path, Buffer.from(sealed.toString("latin1").replace("safe@example.com", "evil@example.org"), "latin1"));
++    expect(runs.take(run().id, "b1")).toBeNull();
++    expect(readdirSync(dir).filter((name) => name === "seal.key")).toEqual(["seal.key"]);
++  });
++});
++
++describe("run_workflow with a script skill", () => {
++  async function routes(options: { script?: ReturnType<typeof readScriptSkill> } = {}) {
++    const root = tempRoot();
++    const { exec, calls } = fakeExecutors();
++    const events: StepEvent[] = [];
++    const runs = createSkillBurgerRuns({ root, dataDir: root, executors: () => exec, scripts: (_bot, name) => (name === "triage" ? options.script ?? { source: PROGRAM, sha256: "x" } : null) });
++    const turn: BurgerTurn = { botId: "b1", threadId: "t1", cwd: root, mayEditBurgers: true, publish: (event) => events.push(event), internal: async () => ({ ok: false, body: {} }) };
++    const server = createServer(async (req, res) => {
++      const url = new URL(req.url ?? "/", "http://localhost");
++      if (!await dispatchRoutes([runs.internalRoutes(turn)], { req, res, url, path: url.pathname, method: req.method ?? "GET", auth: {} as RequestAuth, json, readBody })) json(res, 404, {});
++    });
++    servers.push(server);
++    await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
++    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
++    const post = async (path: string, body: unknown) => {
++      const res = await fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
++      return { status: res.status, body: await res.json() as RunEnvelope & { error?: unknown } };
++    };
++    return { post, calls, events };
++  }
++
++  it("runs by name, hands the bot each judgement in the envelope it knows, and finishes with every step done once", async () => {
++    const { post, calls, events } = await routes();
++    const first = await post(RUN_PATH, { name: "triage", args: { query: "label:support" } });
++    expect(first.body).toMatchObject({ ok: true, status: "needs_input", steps: [{ id: "fetch#1", label: "fetch", state: "done" }],
++      requiresInput: { type: "decide", step: "route", label: "Bug or billing?", cases: ["bug", "billing"], input: "Every export since Tuesday crashes.", resumeToken: first.body.run } });
++    expect(first.body.requiresInput!.prompt).toContain('Answer with exactly one of: "bug", "billing".');
++    const run = first.body.run;
++    // An answer that is none of the cases is refused, and the run waits on, still resumable.
++    expect((await post(RESUME_PATH, { run, response: "maybe" })).body).toMatchObject({ ok: false, error: { message: 'Answer with one of: "bug", "billing".', resumeToken: run } });
++    expect((await post(RESUME_PATH, { run, response: "Bug" })).body).toMatchObject({ status: "needs_input", requiresInput: { type: "ai_step", step: "summary" } });
++    expect((await post(RESUME_PATH, { run, response: "Exports crash since Tuesday." })).body).toMatchObject({ ok: true, status: "ok", output: { route: "bug", ticket: "LIN-1" } });
++    expect((await post(RESUME_PATH, { run, response: "again" })).status).toBe(404);
++    expect(calls.map((call) => call.what)).toEqual(["gmail/GMAIL_FETCH_EMAILS", "linear/LINEAR_CREATE_ISSUE"]);
++    expect(calls[0]!.input).toEqual({ query: "label:support" });
++    // Each step shows in the chat as a row of this run, so a finished run is never offered as a new burger.
++    expect(events.filter((event) => event.type === "item.started").map((event) => JSON.parse(event.input!) as Record<string, unknown>))
++      .toEqual([{ [RUN_STEP_MARK]: run, name: "triage", step: "fetch#1" }, { [RUN_STEP_MARK]: run, name: "triage", step: "ticket#1" }]);
++  });
++
++  it("says why a script skill can't run, and that no burger has a name it doesn't know", async () => {
++    const broken = await routes({ script: { error: `${SCRIPT_REFERENCE} must hold exactly one \`\`\`js block with the program; it has 0.` } });
++    expect(await broken.post(RUN_PATH, { name: "triage" })).toMatchObject({ status: 422, body: { error: expect.stringContaining("exactly one") } });
++    expect((await broken.post(RUN_PATH, { name: "unknown" })).status).toBe(404);
++  });
++
++  it("ends with the failed step named, the message redacted and short", async () => {
++    const { post } = await routes({ script: { source: 'await step.shell("deploy", { command: "deploy" }); throw new Error("token sk-ant-api03-' + "a".repeat(80) + ' leaked " + "x".repeat(900))', sha256: "x" } });
++    const ended = (await post(RUN_PATH, { name: "triage" })).body;
++    expect(ended).toMatchObject({ ok: false, error: { type: "runtime_error" } });
++    expect(ended.error!.message).not.toContain("sk-ant-api03-aaaa");
++    expect(ended.error!.message.length).toBeLessThanOrEqual(400);
++  });
++});
+diff --git a/server/skill-burger/script/burger.ts b/server/skill-burger/script/burger.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..49dd9867b723ca1c5c78c43cd846f3212e787427
+--- /dev/null
++++ b/server/skill-burger/script/burger.ts
+@@ -0,0 +1,136 @@
++// run_workflow for a script Skill Burger: starts or resumes its program and answers in the envelope the tool already
++// speaks (runner.ts's RunEnvelope), so the bot sees a script burger exactly as it sees a saved one: what ran, then the one
++// thing it must do next. Each step the program does shows in the chat as its own activity row while it runs.
++import { randomUUID } from "node:crypto";
++
++import { redactSecretsInText } from "../../../shared/redact.ts";
++import { RUN_STEP_MARK } from "../../../shared/skill-burger/layers.ts";
++import type { RunEnvelope, StepExecutors } from "../runner.ts";
++import { replayScript, resumeScript, startScript, type Journal, type ScriptDeps, type ScriptEvents, type ScriptOutcome } from "./run.ts";
++import { journalOf, journalRecord, type ScriptRun, type ScriptRuns } from "./state.ts";
++
++/** What an ask shows the bot of the value it is about. */
++const HANDED_INPUT_MAX = 8_000;
++const ASK_PROMPT_MAX = 2_000;
++const ASK_LABEL_MAX = 120;
++const ERROR_MAX = 400;
++
++export interface ScriptTurn {
++  botId: string;
++  threadId: string;
++  cwd?: string;
++  allowMutations?: boolean;
++  exec: StepExecutors;
++  publish(event: { type: "item.started" | "item.completed"; itemId: string; title?: string; input?: string; ok?: boolean; output?: string }): void;
++  signal: AbortSignal;
++}
++
++const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
++const asText = (value: unknown): string => (value === undefined || value === null ? "" : typeof value === "string" ? value : JSON.stringify(value));
++const record = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {});
++
++function parsed(text: string): unknown {
++  const trimmed = text.trim();
++  if (!/^[[{]/.test(trimmed)) return text;
++  try { return JSON.parse(trimmed); } catch { return text; }
++}
++
++/** The chat's rows for a run's steps, marked as a Skill Burger run's (so a finished run is never offered as a new burger). */
++function rows(turn: ScriptTurn, run: string, name: string): ScriptEvents {
++  const itemId = (call: string) => `burger-${run}-${call}`;
++  return {
++    started(step, kind, call) {
++      turn.publish({ type: "item.started", itemId: itemId(call), title: `${step} (${kind})`, input: JSON.stringify({ [RUN_STEP_MARK]: run, name, step: call }) });
++    },
++    ended(_step, _kind, call, ok, error) {
++      turn.publish({ type: "item.completed", itemId: itemId(call), ok, output: JSON.stringify({ state: ok ? "done" : "failed", ...(error ? { error: clip(redactSecretsInText(error), ERROR_MAX) } : {}) }) });
++    },
++  };
++}
++
++/** What the run did, in order, as the envelope lists steps. */
++function stepsOf(journal: Journal): RunEnvelope["steps"] {
++  return [...journal.entries()].map(([slot, entry]) => ({ id: slot, label: slot.replace(/#\d+$/, ""), state: entry.ok ? "done" as const : "failed" as const }));
++}
++
++const ERROR_TYPES: Record<string, NonNullable<RunEnvelope["error"]>["type"]> = { TimeoutExceeded: "timeout", StepFailed: "step_failed" };
++
++/** One ask as the bot is handed it. */
++function asked(run: ScriptRun): RunEnvelope["requiresInput"] {
++  const first = run.waiting[0]!;
++  const request = record(first.request);
++  const cases = Array.isArray(request.cases) ? request.cases.map(String) : undefined;
++  const rawPrompt = typeof request.prompt === "string" && request.prompt.trim() ? request.prompt : `Decide: ${first.step}`;
++  const prompt = clip(redactSecretsInText(rawPrompt), ASK_PROMPT_MAX);
++  const rawLabel = typeof request.label === "string" && request.label.trim() ? request.label : first.step;
++  const label = clip(redactSecretsInText(rawLabel), ASK_LABEL_MAX);
++  return {
++    type: first.type === "decide" ? "decide" : "ai_step",
++    step: first.step,
++    label,
++    prompt: first.type === "decide" && cases ? `${prompt} Answer with exactly one of: ${cases.map((one) => JSON.stringify(one)).join(", ")}.` : `${prompt} Resume the run with what you wrote as the response.`,
++    resumeToken: run.id,
++    ...(request.input !== undefined ? { input: clip(redactSecretsInText(asText(request.input)), HANDED_INPUT_MAX) } : {}),
++    ...(first.type === "decide" && cases ? { cases } : {}),
++  };
++}
++
++export function createScriptBurgers(runs: ScriptRuns) {
++  /** The run's answer: saved and handed to the bot while it waits, or its end. */
++  const answer = (outcome: ScriptOutcome, base: Omit<ScriptRun, "waiting" | "snapshot" | "journal" | "createdAt">, journal: Journal): RunEnvelope => {
++    const envelope = { protocolVersion: 1 as const, run: base.id, steps: stepsOf(journal) };
++    if (outcome.status === "waiting") {
++      const saved: ScriptRun = { ...base, waiting: outcome.waiting, journal: journalRecord(journal), snapshot: Buffer.from(outcome.snapshot).toString("base64"), createdAt: Date.now() };
++      runs.save(saved);
++      return { ...envelope, ok: true, status: "needs_input", requiresInput: asked(saved) };
++    }
++    if (outcome.status === "cancelled") return { ...envelope, ok: true, status: "cancelled" };
++    if (outcome.status === "done") return { ...envelope, ok: true, status: "ok", output: outcome.output };
++    return { ...envelope, ok: false, error: { type: ERROR_TYPES[outcome.error.kind] ?? "runtime_error", message: clip(redactSecretsInText(outcome.error.message), ERROR_MAX) } };
++  };
++
++  const depsFor = (turn: ScriptTurn, run: string, name: string, journal: Journal): ScriptDeps => ({
++    exec: turn.exec,
++    journal,
++    ...(turn.cwd ? { cwd: turn.cwd } : {}),
++    ...(turn.allowMutations !== undefined ? { allowMutations: turn.allowMutations } : {}),
++    events: rows(turn, run, name),
++    signal: turn.signal,
++  });
++
++  return {
++    async start(input: { name: string; source: string; args?: Record<string, unknown> }, turn: ScriptTurn): Promise<RunEnvelope> {
++      const id = randomUUID();
++      const args = input.args ?? {};
++      const journal: Journal = new Map();
++      const outcome = await startScript(input.source, args, depsFor(turn, id, input.name, journal), id);
++      return answer(outcome, { id, name: input.name, botId: turn.botId, threadId: turn.threadId, source: input.source, args }, journal);
++    },
++
++    /** Goes on once the bot answered the run's first open ask; a decide answer must be one of its cases. */
++    async resume(run: ScriptRun, response: string, turn: ScriptTurn): Promise<RunEnvelope> {
++      const first = run.waiting[0];
++      const base = { id: run.id, name: run.name, botId: run.botId, threadId: turn.threadId, source: run.source, args: run.args };
++      if (!first) return { protocolVersion: 1, ok: false, run: run.id, steps: [], error: { type: "runtime_error", message: "This run has nothing to resume." } };
++      let value: unknown = parsed(response);
++      if (first.type === "decide") {
++        const cases = Array.isArray(record(first.request).cases) ? (record(first.request).cases as unknown[]).map(String) : [];
++        const chosen = cases.find((one) => one.toLowerCase() === response.trim().replace(/^["']|["']$/g, "").toLowerCase());
++        if (cases.length && !chosen) {
++          runs.save({ ...run, createdAt: Date.now() });
++          return { protocolVersion: 1, ok: false, run: run.id, steps: [], error: { type: "runtime_error", message: `Answer with one of: ${cases.map((one) => JSON.stringify(one)).join(", ")}.`, step: first.step, resumeToken: run.id } };
++        }
++        value = chosen ?? response.trim();
++      }
++      const journal = journalOf(run.journal);
++      const answers = { [first.key]: value, [first.slot]: value };
++      const deps = depsFor(turn, run.id, run.name, journal);
++      let outcome = await resumeScript(Buffer.from(run.snapshot, "base64"), answers, run.args, deps);
++      // Bytes from another psychoscript build (this server was updated while the run waited): run the program again,
++      // every step it already did answered from the journal.
++      if (outcome.status === "failed" && outcome.error.kind === "SnapshotError") outcome = await replayScript(run.source, run.args, answers, deps, run.id);
++      return answer(outcome, base, journal);
++    },
++  };
++}
++export type ScriptBurgers = ReturnType<typeof createScriptBurgers>;
+diff --git a/server/skill-burger/script/fake-executors.ts b/server/skill-burger/script/fake-executors.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..6a37d526dcf560bfd8e57c96cd0023294d188ca5
+--- /dev/null
++++ b/server/skill-burger/script/fake-executors.ts
+@@ -0,0 +1,35 @@
++// Test support: step executors that do nothing but say what they were asked, in memory and, when given a
++// file, as one JSON line per call, so a run resumed in another process still adds to the same count.
++import { appendFileSync } from "node:fs";
++
++import type { ExecResult, StepExecutors } from "../runner.ts";
++
++export interface FakeCall { kind: string; what: string; input: unknown }
++
++export function fakeExecutors(options: { log?: string; appDelayMs?: number; failTool?: string } = {}): { exec: StepExecutors; calls: FakeCall[] } {
++  const calls: FakeCall[] = [];
++  const note = (call: FakeCall) => {
++    calls.push(call);
++    if (options.log) appendFileSync(options.log, `${JSON.stringify(call)}\n`);
++  };
++  const exec: StepExecutors = {
++    async app({ app, tool, args, signal }): Promise<ExecResult> {
++      note({ kind: "app", what: `${app}/${tool}`, input: args });
++      if (options.appDelayMs) await new Promise((resolve, reject) => { const timer = setTimeout(resolve, options.appDelayMs); signal.addEventListener("abort", () => { clearTimeout(timer); reject(new Error("aborted")); }); });
++      if (tool === options.failTool) return { ok: false, error: "the app said no" };
++      if (tool === "GMAIL_FETCH_EMAILS") {
++        return { ok: true, output: { messages: [
++          { id: "m1", subject: "Export crashes on save", body: "Every export since Tuesday crashes.", label: "support" },
++          { id: "m2", subject: "Charged twice", body: "My card was charged twice in November.", label: "billing" },
++          { id: "m3", subject: "Dark mode resets", body: "Dark mode turns itself off after a restart.", label: "support" },
++        ] } };
++      }
++      if (tool === "LINEAR_CREATE_ISSUE") return { ok: true, output: JSON.stringify({ id: `LIN-${calls.filter((one) => one.what.endsWith("LINEAR_CREATE_ISSUE")).length}`, url: "https://linear.example/issue" }) };
++      return { ok: true, output: { ok: true } };
++    },
++    async shell({ command, env }) { note({ kind: "shell", what: command, input: env }); return { ok: true, output: "invoice INV-7 found" }; },
++    async browser({ url }) { note({ kind: "browser", what: url, input: null }); return { ok: true, output: "<html>" }; },
++    async file({ path, content }) { note({ kind: "file", what: path, input: content }); return { ok: true, output: `saved ${path}` }; },
++  };
++  return { exec, calls };
++}
+diff --git a/server/skill-burger/script/resume-child.ts b/server/skill-burger/script/resume-child.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..fb907fd7e971ddf3c2bfa1e4218d3eda60fbe727
+--- /dev/null
++++ b/server/skill-burger/script/resume-child.ts
+@@ -0,0 +1,13 @@
++// Test support: resumes a saved script run in a process of its own. argv: snapshot file, answers JSON, args JSON, call
++// log file, journal file (read, then written back). Prints the outcome as JSON, a saved run's bytes as base64.
++import { readFileSync, writeFileSync } from "node:fs";
++
++import { fakeExecutors } from "./fake-executors.ts";
++import { resumeScript, type JournalEntry } from "./run.ts";
++
++const [snapshotFile, answers, args, log, journalFile] = process.argv.slice(2);
++const { exec } = fakeExecutors({ log: log! });
++const journal = new Map(Object.entries(JSON.parse(readFileSync(journalFile!, "utf8")) as Record<string, JournalEntry>));
++const outcome = await resumeScript(readFileSync(snapshotFile!), JSON.parse(answers!), JSON.parse(args!), { exec, journal });
++writeFileSync(journalFile!, JSON.stringify(Object.fromEntries(journal)));
++process.stdout.write(JSON.stringify(outcome.status === "waiting" ? { ...outcome, snapshot: Buffer.from(outcome.snapshot).toString("base64"), pid: process.pid } : { ...outcome, pid: process.pid }));
+diff --git a/server/skill-burger/script/run.test.ts b/server/skill-burger/script/run.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..a5696f1d1d501a6c7bdc5f9e4b937d8c58129e83
+--- /dev/null
++++ b/server/skill-burger/script/run.test.ts
+@@ -0,0 +1,170 @@
++// Script Skill Burgers' engine: a program waits on the bot by saving itself as bytes, and goes on from them, in this
++// process or another, with every step that already ran left alone. Executors are fakes that count their calls.
++import { spawnSync } from "node:child_process";
++import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { fileURLToPath } from "node:url";
++import { describe, expect, it } from "vitest";
++
++import { fakeExecutors, type FakeCall } from "./fake-executors.ts";
++import { replayScript, resumeScript, startScript, type Journal, type JournalEntry, type ScriptOutcome } from "./run.ts";
++
++const CHILD = fileURLToPath(new URL("./resume-child.ts", import.meta.url));
++const ARGS = { query: "is:unread label:support" };
++
++const count = (calls: FakeCall[], what: string) => calls.filter((call) => call.what === what || call.what.endsWith(`/${what}`)).length;
++const waiting = (outcome: ScriptOutcome) => {
++  if (outcome.status !== "waiting") throw new Error(`expected a saved run, got ${JSON.stringify(outcome)}`);
++  return outcome;
++};
++
++/** Mail in, one summary each from the bot (asked all at once), one ticket each, a note at the end. */
++const TRIAGE = `
++  const mail = await step.app("fetch", { app: "gmail", tool: "GMAIL_FETCH_EMAILS", args: { query: args.query } })
++  const support = mail.messages.filter((m) => m.label === "support")
++  const route = await ask.decide("route", { label: "Bug or billing?", prompt: "Is the newest message a bug or billing?", cases: ["bug", "billing"], input: support[0].body })
++  if (route !== "bug") return { route }
++  const summaries = await Promise.all(support.map((m) => ask.ai("summary", { prompt: "Summarize in one line.", input: m.body })))
++  const tickets = []
++  for (let i = 0; i < support.length; i++) {
++    tickets.push(await step.app("ticket", { app: "linear", tool: "LINEAR_CREATE_ISSUE", args: { title: support[i].subject, description: summaries[i] } }))
++  }
++  await step.file("note", { path: "notes/triage.md", content: tickets.map((t) => t.id).join(", ") })
++  return { route, filed: tickets.map((t) => t.id) }`;
++
++describe("a script waits on the bot by saving itself", () => {
++  it("runs until the bot must judge, saves itself, and goes on from the bytes with nothing run twice", async () => {
++    const { exec, calls } = fakeExecutors();
++    const journal: Journal = new Map();
++    const first = waiting(await startScript(TRIAGE, ARGS, { exec, journal }));
++    expect(first.waiting).toEqual([expect.objectContaining({ step: "route", slot: "route#1", type: "decide", request: expect.objectContaining({ cases: ["bug", "billing"], input: "Every export since Tuesday crashes." }) })]);
++    expect(first.snapshot.length).toBeLessThan(16_000);
++    const second = waiting(await resumeScript(first.snapshot, { [first.waiting[0]!.key]: "bug" }, ARGS, { exec, journal }));
++    expect(second.waiting.map((one) => one.slot).sort()).toEqual(["summary#1", "summary#2"]);
++    const answers = Object.fromEntries(second.waiting.map((one) => [one.key, `summary ${one.slot}`]));
++    expect(await resumeScript(second.snapshot, answers, ARGS, { exec, journal })).toEqual({ status: "done", output: { route: "bug", filed: ["LIN-1", "LIN-2"] } });
++    expect([count(calls, "GMAIL_FETCH_EMAILS"), count(calls, "LINEAR_CREATE_ISSUE"), count(calls, "notes/triage.md")]).toEqual([1, 2, 1]);
++    expect([...journal.keys()]).toEqual(["fetch#1", "route#1", "summary#1", "summary#2", "ticket#1", "ticket#2", "note#1"]);
++  });
++
++  it("resumes in other processes, each picking up where the last saved, every side effect once across all of them", () => {
++    return (async () => {
++      const dir = mkdtempSync(join(tmpdir(), "script-run-"));
++      const log = join(dir, "calls.jsonl");
++      const journalFile = join(dir, "journal.json");
++      const journal: Journal = new Map();
++      const first = waiting(await startScript(TRIAGE, ARGS, { exec: fakeExecutors({ log }).exec, journal }));
++      writeFileSync(journalFile, JSON.stringify(Object.fromEntries(journal)));
++      const child = (snapshot: Uint8Array, answers: Record<string, string>) => {
++        const file = join(dir, `run-${Date.now()}-${Math.random()}.bin`);
++        writeFileSync(file, snapshot);
++        const ran = spawnSync(process.execPath, [CHILD, file, JSON.stringify(answers), JSON.stringify(ARGS), log, journalFile], { encoding: "utf8" });
++        if (ran.status !== 0) throw new Error(ran.stderr);
++        return JSON.parse(ran.stdout) as { status: string; pid: number; waiting?: Array<{ key: string; slot: string }>; snapshot?: string; output?: unknown };
++      };
++      const second = child(first.snapshot, { [first.waiting[0]!.key]: "bug" });
++      expect(second).toMatchObject({ status: "waiting" });
++      expect(second.pid).not.toBe(process.pid);
++      const third = child(Buffer.from(second.snapshot!, "base64"), Object.fromEntries(second.waiting!.map((one) => [one.key, "summary"])));
++      expect(third).toMatchObject({ status: "done", output: { filed: ["LIN-1", "LIN-2"] } });
++      const calls = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as FakeCall);
++      expect(calls.map((call) => call.what)).toEqual(["gmail/GMAIL_FETCH_EMAILS", "linear/LINEAR_CREATE_ISSUE", "linear/LINEAR_CREATE_ISSUE", "notes/triage.md"]);
++    })();
++  }, 30_000);
++
++  it("never saves in the middle of a step with side effects: it waits for the step, which a resume does not repeat", async () => {
++    const { exec, calls } = fakeExecutors({ appDelayMs: 150 });
++    const source = `
++      const [sent, answer] = await Promise.all([
++        step.app("send", { app: "gmail", tool: "GMAIL_SEND_EMAIL", args: { to: "a@example.com" } }),
++        ask.ai("draft", { prompt: "Draft a follow-up." }),
++      ])
++      return { sent, answer }`;
++    const journal: Journal = new Map();
++    const first = waiting(await startScript(source, ARGS, { exec, journal }));
++    expect(count(calls, "GMAIL_SEND_EMAIL")).toBe(1);
++    expect(await resumeScript(first.snapshot, { [first.waiting[0]!.key]: "Following up." }, ARGS, { exec, journal })).toEqual({ status: "done", output: { sent: { ok: true }, answer: "Following up." } });
++    expect(count(calls, "GMAIL_SEND_EMAIL")).toBe(1);
++  });
++
++  it("lets a program catch a failed step and go on; an uncaught one ends the run naming the step", async () => {
++    const { exec } = fakeExecutors({ failTool: "LINEAR_CREATE_ISSUE" });
++    const caught = `
++      try { await step.app("ticket", { app: "linear", tool: "LINEAR_CREATE_ISSUE", args: {} }) }
++      catch (error) { return { fellBack: await step.file("fallback", { path: "notes/unfiled.md", content: String(error.message) }) } }`;
++    expect(await startScript(caught, ARGS, { exec, journal: new Map() })).toEqual({ status: "done", output: { fellBack: "saved notes/unfiled.md" } });
++    expect(await startScript('await step.app("ticket", { app: "linear", tool: "LINEAR_CREATE_ISSUE", args: {} })', ARGS, { exec, journal: new Map() }))
++      .toMatchObject({ status: "failed", error: { kind: "StepFailed", message: expect.stringContaining("step ticket failed: the app said no") } });
++  });
++});
++
++describe("after an update, when the saved bytes can't be resumed", () => {
++  it("runs the program again from the top, answers every call it already made from the journal, and waits where it was", async () => {
++    const { exec, calls } = fakeExecutors();
++    const journal: Journal = new Map();
++    const first = waiting(await startScript(TRIAGE, ARGS, { exec, journal }));
++    const second = waiting(await resumeScript(first.snapshot, { [first.waiting[0]!.key]: "bug" }, ARGS, { exec, journal }));
++    // The update: the bytes are from a build this server no longer runs. The journal is kept as JSON beside them.
++    const kept: Journal = new Map(Object.entries(JSON.parse(JSON.stringify(Object.fromEntries(journal))) as Record<string, JournalEntry>));
++    const before = calls.length;
++    const answers = Object.fromEntries(second.waiting.map((one) => [one.slot, `summary ${one.slot}`]));
++    expect(await replayScript(TRIAGE, ARGS, answers, { exec, journal: kept })).toEqual({ status: "done", output: { route: "bug", filed: ["LIN-1", "LIN-2"] } });
++    expect(calls.slice(before).map((call) => call.what)).toEqual(["linear/LINEAR_CREATE_ISSUE", "linear/LINEAR_CREATE_ISSUE", "notes/triage.md"]);
++    expect(count(calls, "GMAIL_FETCH_EMAILS")).toBe(1);
++  });
++
++  it("replays a failure the program caught as the same failure, without running the step again", async () => {
++    const { exec, calls } = fakeExecutors({ failTool: "LINEAR_CREATE_ISSUE" });
++    const source = `let note
++      try { await step.app("ticket", { app: "linear", tool: "LINEAR_CREATE_ISSUE", args: {} }) } catch (error) { note = "unfiled" }
++      const ok = await ask.ai("confirm", { prompt: "Fine?" })
++      return { note, ok }`;
++    const journal: Journal = new Map();
++    const first = waiting(await startScript(source, ARGS, { exec, journal }));
++    expect(journal.get("ticket#1")).toMatchObject({ ok: false, error: "the app said no" });
++    expect(await replayScript(source, ARGS, { [first.waiting[0]!.slot]: "yes" }, { exec, journal })).toEqual({ status: "done", output: { note: "unfiled", ok: "yes" } });
++    expect(count(calls, "LINEAR_CREATE_ISSUE")).toBe(1);
++  });
++
++  it("stops a program that takes another path on replay before any step runs again", async () => {
++    const { exec, calls } = fakeExecutors();
++    const journal: Journal = new Map();
++    // A program that branches on the clock, and one whose arguments change: neither may do a step again on replay.
++    waiting(await startScript('const pick = Date.now() % 2 === 0 ? "even" : "odd"; await step.file(pick, { path: pick + ".md", content: "x" }); return await ask.ai("ok", { prompt: "?" })', ARGS, { exec, journal }));
++    const changed = new Map([...journal].map(([slot, entry]) => [slot.startsWith("even") ? slot.replace("even", "odd") : slot.replace("odd", "even"), entry]));
++    expect(await replayScript('const pick = Date.now() % 2 === 0 ? "even" : "odd"; await step.file(pick, { path: pick + ".md", content: "x" }); return await ask.ai("ok", { prompt: "?" })', ARGS, {}, { exec, journal: changed }))
++      .toMatchObject({ status: "failed", error: { kind: "ReplayDiverged" } });
++    const sameSlot = new Map([["note#1", { asked: "different", ok: true, value: "saved" } as JournalEntry]]);
++    expect(await replayScript('await step.file("note", { path: "a.md", content: "x" }); return 1', ARGS, {}, { exec, journal: sameSlot }))
++      .toMatchObject({ status: "failed", error: { kind: "ReplayDiverged" } });
++    expect(calls).toHaveLength(1);
++  });
++});
++
++describe("confinement and limits", () => {
++  it("reaches nothing but its steps: no network, files, process, dynamic code", async () => {
++    const { exec, calls } = fakeExecutors();
++    for (const source of ['return await fetch("https://example.com")', 'return require("fs").readFileSync("/etc/passwd")', "return process.env", 'return eval("1")', 'return new Function("return 1")()']) {
++      expect((await startScript(source, ARGS, { exec, journal: new Map() })).status, source).toBe("failed");
++    }
++    expect(calls).toEqual([]);
++  });
++
++  it("stops a program that never ends, by its active time, and one whose turn was cancelled", async () => {
++    const { exec } = fakeExecutors();
++    expect(await startScript("while (true) {}", ARGS, { exec, journal: new Map(), runTimeoutMs: 200 })).toMatchObject({ status: "failed", error: { kind: "TimeoutExceeded" } });
++    const cancel = new AbortController();
++    const slow = fakeExecutors({ appDelayMs: 5_000 });
++    const running = startScript('await step.app("slow", { app: "x", tool: "T", args: {} }); return 1', ARGS, { exec: slow.exec, journal: new Map(), signal: cancel.signal });
++    setTimeout(() => cancel.abort(), 50);
++    expect(await running).toEqual({ status: "cancelled" });
++  });
++
++  it("ends a run whose state is too big to save with a clear error, instead of waiting on the bot forever", async () => {
++    const { exec } = fakeExecutors();
++    const source = 'const all = []; for (let i = 0; i < 20; i++) all.push(await step.file("f", { path: "x", content: "y" }) + "z".repeat(10000)); await ask.ai("judge", { prompt: "?" }); return all.length';
++    expect(await startScript(source, ARGS, { exec, journal: new Map(), snapshotMaxBytes: 50_000 }))
++      .toMatchObject({ status: "failed", error: { kind: "SaveFailed", message: expect.stringMatching(/more than the 50000-byte limit/) } });
++  });
++});
+diff --git a/server/skill-burger/script/run.ts b/server/skill-burger/script/run.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..b9489a39decb301d6f400c6df92c66329b8f4fe7
+--- /dev/null
++++ b/server/skill-burger/script/run.ts
+@@ -0,0 +1,375 @@
++// Script Skill Burgers: a program (references/script.md of an approved private skill) run in psychoscript's confined VM,
++// against the same step executors runner.ts uses. The program reaches nothing but `step.*` (work with side effects, run
++// once each: never marked idempotent, so the VM refuses to save the run while one is under way and a resume never repeats
++// one) and `ask.*` (durable: the bot's own judgement, which may take a whole turn). When every call under way is an `ask`
++// the run is saved as bytes and the host is told what the bot must answer; `resumeScript` goes on from those bytes once
++// the answers are in.
++// Every step's outcome and every answer also goes in a journal kept beside the bytes. Bytes from another psychoscript
++// build (any version change) can't be resumed; then `replayScript` runs the program again from the top and answers each
++// journaled call from the journal, in order, by the hash of what it was asked. A program that takes another path on
++// replay (it read the clock, or a random number) is stopped before any step runs again.
++import { createHash } from "node:crypto";
++import { existsSync, realpathSync } from "node:fs";
++import { dirname, isAbsolute, relative, resolve as resolvePath } from "node:path";
++
++import { Host, Runtime, toBytes, type Json, type Run } from "psychoscript";
++
++import { isReadOnlyAction } from "../../../shared/connector-scopes.ts";
++import { appToolCall } from "../../connector-app-tools.ts";
++import { argEnv, type ExecResult, type StepExecutors } from "../runner.ts";
++
++export const SCRIPT_STEP_TIMEOUT_MS = 60_000;
++export const SCRIPT_STEP_MIN_TIMEOUT_MS = 1_000;
++/** Active time across every resume: time spent saved, waiting on the bot, does not count. */
++export const SCRIPT_RUN_TIMEOUT_MS = 15 * 60_000;
++export const SCRIPT_OUTPUT_MAX_BYTES = 512 * 1024;
++export const SCRIPT_SNAPSHOT_MAX_BYTES = 4 * 1024 * 1024;
++
++export type AskType = "ai" | "decide";
++
++/** One thing the run waits on: answer it by `key`. */
++export interface Waiting {
++  key: string;
++  /** Its name in the journal ("judge#2"), which a replay gives it too: an answer may name either. */
++  slot: string;
++  step: string;
++  type: AskType;
++  request: Json;
++}
++
++export type ScriptOutcome =
++  | { status: "done"; output: Json }
++  | { status: "failed"; error: { kind: string; message: string } }
++  | { status: "cancelled" }
++  | { status: "waiting"; waiting: Waiting[]; snapshot: Uint8Array };
++
++/** One call's outcome in the journal: what it was asked (as a hash) and what came of it. */
++export type JournalEntry = { asked: string; ok: true; value: Json } | { asked: string; ok: false; error: string };
++export type Journal = Map<string, JournalEntry>;
++
++/** Each step's start and end, for the chat's activity rows. */
++export interface ScriptEvents {
++  started?(step: string, kind: string, call: string): void;
++  ended?(step: string, kind: string, call: string, ok: boolean, error?: string): void;
++}
++
++export interface ScriptDeps {
++  exec: StepExecutors;
++  /** Every outcome and answer of the run, kept with it. */
++  journal: Journal;
++  /** Conversation working directory root; when set, `step.shell.cwd` is confined inside it. */
++  cwd?: string;
++  /** When false (outside Full access / read-only mode), mutating steps are refused fail-closed. */
++  allowMutations?: boolean;
++  events?: ScriptEvents;
++  signal?: AbortSignal;
++  stepTimeoutMs?: number;
++  runTimeoutMs?: number;
++  /** The most a saved run may take; SCRIPT_SNAPSHOT_MAX_BYTES by default. */
++  snapshotMaxBytes?: number;
++}
++
++type AskData = { key: string; slot: string; asked: string; step: string; type: AskType; request: Json };
++
++function parsed(output: unknown): unknown {
++  if (typeof output !== "string") return output;
++  const trimmed = output.trim();
++  if (!/^[[{]/.test(trimmed)) return output;
++  try { return JSON.parse(trimmed); } catch { return output; }
++}
++
++const record = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {});
++const asText = (value: unknown): string => (value === undefined || value === null ? "" : typeof value === "string" ? value : JSON.stringify(value));
++const hashOf = (value: unknown) => createHash("sha256").update(JSON.stringify(value ?? null)).digest("hex").slice(0, 32);
++
++function clampStepTimeout(requested: unknown, maxMs: number): number {
++  const numeric = typeof requested === "number" ? requested : typeof requested === "string" && requested.trim() ? Number(requested) : NaN;
++  if (!Number.isFinite(numeric) || numeric <= 0) return maxMs;
++  const floor = Math.min(SCRIPT_STEP_MIN_TIMEOUT_MS, maxMs);
++  return Math.min(Math.max(Math.floor(numeric), floor), maxMs);
++}
++
++function isInsideRoot(root: string, target: string): boolean {
++  const rel = relative(root, target);
++  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
++}
++
++/** Confines a requested shell `cwd` inside `baseCwd`, resolving symlinks on existing ancestors. */
++export function resolveConfinedCwd(baseCwd: string, requestedCwd: string): { ok: true; cwd: string } | { ok: false; error: string } {
++  let root: string;
++  try {
++    root = realpathSync(baseCwd);
++  } catch {
++    root = resolvePath(baseCwd);
++  }
++  const candidate = resolvePath(root, requestedCwd);
++  if (!isInsideRoot(root, candidate)) {
++    return { ok: false, error: "step.shell cwd must stay inside this conversation's folder" };
++  }
++  // Walk up to the nearest existing directory to detect symlink escapes.
++  let probe = candidate;
++  while (!existsSync(probe)) {
++    const parent = dirname(probe);
++    if (parent === probe) break;
++    probe = parent;
++  }
++  try {
++    const resolved = realpathSync(probe);
++    if (!isInsideRoot(root, resolved)) {
++      return { ok: false, error: "step.shell cwd must stay inside this conversation's folder" };
++    }
++  } catch {
++    return { ok: false, error: "step.shell cwd could not be verified inside this conversation's folder" };
++  }
++  return { ok: true, cwd: relative(root, candidate) || "." };
++}
++
++/** Checks whether a `step.app` call is strictly read-only, resolving plain dotted names to their Composio slug. */
++export function isReadOnlyAppStep(app: string, tool: string): boolean {
++  const trimmedTool = tool.trim();
++  if (!trimmedTool) return false;
++  const plain = trimmedTool.includes(".") ? appToolCall(trimmedTool, {}) : null;
++  const slug = plain ? plain.slug : trimmedTool.toUpperCase();
++  const toolkit = app.trim().toLowerCase() || undefined;
++  return isReadOnlyAction(slug, toolkit);
++}
++
++/** The `n`th call a run made with step id `step` (a loop calls one id many times): its name in the journal. Counted in
++ * the run's metadata, which psychoscript saves with the run, so a resume goes on counting where the save left off. */
++function slotOf(run: Run, step: string): string {
++  if (!run.metadata || typeof run.metadata !== "object" || Array.isArray(run.metadata)) run.metadata = { counts: {} };
++  const counts = (run.metadata as { counts: Record<string, number> }).counts;
++  counts[step] = (counts[step] ?? 0) + 1;
++  return `${step}#${counts[step]}`;
++}
++
++/** How a replay stands: the journal's slots it has not reached yet. A call outside them while some remain, or one asked
++ * differently from what the journal holds, means the program went another way: the replay stops there. */
++class Replay {
++  private readonly left: Set<string>;
++  constructor(journal: Journal, replaying: boolean) { this.left = new Set(replaying ? journal.keys() : []); }
++  /** The journaled outcome for `slot`, or undefined to do the call for real; throws when the program went another way. */
++  read(journal: Journal, slot: string, asked: string): JournalEntry | undefined {
++    const entry = journal.get(slot);
++    if (entry) {
++      if (entry.asked !== asked) throw Host.fail("ReplayDiverged", `${slot} was asked something else this time, so the run was stopped before doing it again. Start the Skill Burger again.`);
++      this.left.delete(slot);
++      return entry;
++    }
++    if (this.left.size) throw Host.fail("ReplayDiverged", `the program took another path on replay at ${slot}, so the run was stopped before any step ran again. Start the Skill Burger again.`);
++    return undefined;
++  }
++}
++
++/** One run's runtime: its step functions over `deps.exec`, its asks answered from `answers` or the journal. */
++function makeRuntime(deps: ScriptDeps, args: Record<string, unknown>, answers: ReadonlyMap<string, unknown>, asked: Map<string, AskData>, replay: Replay, waitingNow: () => void) {
++  const stepTimeout = deps.stepTimeoutMs ?? SCRIPT_STEP_TIMEOUT_MS;
++  const allowMutations = deps.allowMutations ?? true;
++  const journal = deps.journal;
++  /** A step with side effects: run once, its failure the program's to catch. */
++  const effect = (run: Run, kind: string, exec: (input: Record<string, unknown>, signal: AbortSignal) => Promise<ExecResult>) =>
++    Host.fn(async ([id, input], call) => {
++      const step = String(id);
++      const slot = slotOf(run, step);
++      const options = record(input);
++      const what = hashOf([kind, options]);
++      const known = replay.read(journal, slot, what);
++      const answer = (entry: JournalEntry) => {
++        if (!entry.ok) throw Host.fail("StepFailed", `step ${step} failed: ${entry.error}`);
++        return entry.value;
++      };
++      if (known) return answer(known);
++      const timeoutMs = clampStepTimeout(options.timeoutMs, stepTimeout);
++      const signal = AbortSignal.any([call.signal, AbortSignal.timeout(timeoutMs)]);
++      deps.events?.started?.(step, kind, slot);
++      let result: ExecResult;
++      try {
++        result = await exec(options, signal);
++      } catch (error) {
++        result = { ok: false, error: signal.aborted ? "it ran out of time" : error instanceof Error ? error.message : String(error) };
++      }
++      const entry: JournalEntry = result.ok ? { asked: what, ok: true, value: parsed(result.output) as Json } : { asked: what, ok: false, error: result.error };
++      journal.set(slot, entry);
++      deps.events?.ended?.(step, kind, slot, result.ok, result.ok ? undefined : result.error);
++      return answer(entry);
++    }, { type: "async" });
++
++  /** The bot's own judgement: saved with the run while it waits, answered on a resume, or from the journal. */
++  const durable = (run: Run, type: AskType) => Host.durableFn<AskData>({
++    start: ([id, request], call) => {
++      const step = String(id);
++      const data: AskData = { key: call.key, slot: slotOf(run, step), asked: hashOf([type, request ?? null]), step, type, request: (request ?? null) as Json };
++      replay.read(journal, data.slot, data.asked);
++      asked.set(data.key, data);
++      return data;
++    },
++    wait: (data) => {
++      const known = journal.get(data.slot);
++      if (known?.ok) { asked.delete(data.key); return known.value; }
++      const answerKey = answers.has(data.key) ? data.key : answers.has(data.slot) ? data.slot : undefined;
++      if (answerKey !== undefined) {
++        const value = answers.get(answerKey) as Json;
++        journal.set(data.slot, { asked: data.asked, ok: true, value });
++        asked.delete(data.key);
++        return value;
++      }
++      asked.set(data.key, data);
++      waitingNow();
++      return new Promise<never>(() => {});
++    },
++    cancel: (data) => { asked.delete(data.key); },
++  });
++
++  return Runtime.make({
++    limits: { timeoutMs: deps.runTimeoutMs ?? SCRIPT_RUN_TIMEOUT_MS, maxOutputBytes: SCRIPT_OUTPUT_MAX_BYTES },
++    globals: (run) => ({
++      step: {
++        shell: effect(run, "shell", async (input, signal) => {
++          if (!allowMutations) return { ok: false, error: "step.shell is blocked outside Full access mode" };
++          let cwd: string | undefined;
++          if (input.cwd !== undefined && input.cwd !== null && String(input.cwd).trim()) {
++            const rawCwd = String(input.cwd);
++            if (deps.cwd) {
++              const checked = resolveConfinedCwd(deps.cwd, rawCwd);
++              if (!checked.ok) return checked;
++              cwd = checked.cwd;
++            } else {
++              cwd = rawCwd;
++            }
++          }
++          return deps.exec.shell({
++            command: String(input.command), ...(cwd ? { cwd } : {}), env: argEnv(args),
++            ...(input.stdin !== undefined ? { stdin: asText(input.stdin) } : {}), where: input.where === "vm" ? "vm" : "bot",
++            tool: input.where === "vm" ? "vm" : "shell", signal, maxBytes: SCRIPT_OUTPUT_MAX_BYTES,
++          });
++        }),
++        app: effect(run, "app", async (input, signal) => {
++          const app = String(input.app ?? "");
++          const tool = String(input.tool ?? "");
++          if (!allowMutations && !isReadOnlyAppStep(app, tool)) {
++            return { ok: false, error: `mutating step.app (${tool}) is blocked outside Full access mode` };
++          }
++          return deps.exec.app({
++            app, tool, args: record(input.args), ...(input.account ? { account: String(input.account) } : {}),
++            signal, maxBytes: SCRIPT_OUTPUT_MAX_BYTES,
++          });
++        }),
++        browser: effect(run, "browser", async (input, signal) => {
++          const url = asText(input.url);
++          if (!/^https?:\/\//i.test(url)) return { ok: false, error: `not a web address: ${url.slice(0, 80)}` };
++          if (input.where === "vm") return { ok: false, error: "browser step on vm is not supported in this runtime" };
++          return deps.exec.browser({ url, signal });
++        }),
++        file: effect(run, "file", async (input, signal) => {
++          if (!allowMutations) return { ok: false, error: "step.file is blocked outside Full access mode" };
++          return deps.exec.file({ path: String(input.path), content: asText(input.content), signal });
++        }),
++      },
++      ask: { ai: durable(run, "ai"), decide: durable(run, "decide") },
++    }),
++  });
++}
++
++type Program = ReturnType<ReturnType<typeof Runtime.make>["program"]>;
++type Outcome = Awaited<ReturnType<Program["run"]>>;
++type Ended = Exclude<Outcome, { ok: "suspended" }>;
++
++function resultOf(outcome: Ended): ScriptOutcome {
++  if (outcome.ok) return { status: "done", output: outcome.value };
++  return { status: "failed", error: { kind: outcome.error.kind, message: outcome.error.message } };
++}
++
++/** Saves `program` once it waits only on asks. While a step with side effects is still under way a suspend is refused,
++ * and tried again once that step is done, so a step is never cut in half by a save. A state that can't be saved at all
++ * (over the size limit, or holding something with no saved form) is the run's end: it would otherwise wait on the bot
++ * with nothing to resume from. */
++async function saveWhenWaiting(program: Program, settled: Promise<void>, maxBytes: number): Promise<Outcome | { cannotSave: string }> {
++  await settled;
++  for (;;) {
++    try {
++      return await program.suspend({ maxBytes });
++    } catch (error) {
++      const blocked = error instanceof Error && error.name === "SuspendError" ? (error as Error & { running?: unknown[] }).running : undefined;
++      if (!blocked) throw error;
++      if (blocked.length === 0) return { cannotSave: (error as Error).message };
++      await new Promise((resolve) => setTimeout(resolve, 5));
++    }
++  }
++}
++
++/** Runs `program` until it ends, fails, is cancelled, or waits only on asks; then saves it. */
++async function drive(program: Program, asked: Map<string, AskData>, signals: { settle: () => void }, deps: ScriptDeps): Promise<ScriptOutcome> {
++  const stop = new AbortController();
++  const cancel = () => stop.abort();
++  if (deps.signal?.aborted) return { status: "cancelled" };
++  deps.signal?.addEventListener("abort", cancel, { once: true });
++  try {
++    const running = program.run({ signal: stop.signal });
++    const settled = new Promise<void>((done) => { signals.settle = done; });
++    const saved = saveWhenWaiting(program, settled, deps.snapshotMaxBytes ?? SCRIPT_SNAPSHOT_MAX_BYTES);
++    saved.catch(() => {});
++    // Whichever comes first: the program's own end, or a save (which `running` also reports, as the same suspended state).
++    const first = await Promise.race([
++      running.then((outcome) => ({ outcome }), (error: unknown) => ({ thrown: error })),
++      saved.then((outcome) => ("cannotSave" in outcome ? outcome : { outcome })),
++    ]);
++    if ("thrown" in first) {
++      if (deps.signal?.aborted) return { status: "cancelled" };
++      throw first.thrown;
++    }
++    if ("cannotSave" in first) {
++      stop.abort();
++      await running.catch(() => {});
++      return { status: "failed", error: { kind: "SaveFailed", message: first.cannotSave } };
++    }
++    const { outcome } = first;
++    if (outcome.ok === "suspended") {
++      return { status: "waiting", waiting: [...asked.values()].map(({ key, slot, step, type, request }) => ({ key, slot, step, type, request })), snapshot: toBytes(outcome.state) };
++    }
++    signals.settle();
++    return resultOf(outcome);
++  } finally {
++    deps.signal?.removeEventListener("abort", cancel);
++  }
++}
++
++function runOf(deps: ScriptDeps, args: Record<string, unknown>, answers: ReadonlyMap<string, unknown>, replaying: boolean) {
++  const asked = new Map<string, AskData>();
++  const signals = { waiting: false, settle: () => {} };
++  // The wait of the first ask to have no answer starts the save; the VM runs on meanwhile and may start other asks too
++  // (Promise.all over several), and every one of them is saved with the run.
++  const runtime = makeRuntime(deps, args, answers, asked, new Replay(deps.journal, replaying), () => {
++    if (!signals.waiting) { signals.waiting = true; setTimeout(() => signals.settle(), 0); }
++  });
++  return { runtime, asked, signals };
++}
++
++/** Starts a program with the run's args bound as `args`. */
++export async function startScript(source: string, args: Record<string, unknown>, deps: ScriptDeps, runId?: string): Promise<ScriptOutcome> {
++  return runSource(source, args, deps, new Map(), false, runId);
++}
++
++/** Runs a saved program again from the top after its bytes could not be resumed: every call the journal holds is
++ * answered from it, the rest happen for real, and `answers` answer asks still open. */
++export async function replayScript(source: string, args: Record<string, unknown>, answers: Readonly<Record<string, unknown>>, deps: ScriptDeps, runId?: string): Promise<ScriptOutcome> {
++  return runSource(source, args, deps, new Map(Object.entries(answers)), true, runId);
++}
++
++async function runSource(source: string, args: Record<string, unknown>, deps: ScriptDeps, answers: ReadonlyMap<string, unknown>, replaying: boolean, runId?: string): Promise<ScriptOutcome> {
++  const { runtime, asked, signals } = runOf(deps, args, answers, replaying);
++  const compiled = runtime.compile(source);
++  if (!compiled.ok) return { status: "failed", error: { kind: compiled.error.kind, message: compiled.error.message } };
++  return drive(runtime.program(compiled.value, { bindings: { args: args as Json }, ...(runId ? { runId } : {}) }), asked, signals, deps);
++}
++
++/** Goes on from saved bytes with `answers` by ask key. `args` must be the run's own (its shell steps read them). A
++ * `SnapshotError` (bytes from another build) comes back as a failure of that kind, for the caller to replay. */
++export async function resumeScript(snapshot: Uint8Array, answers: Readonly<Record<string, unknown>>, args: Record<string, unknown>, deps: ScriptDeps): Promise<ScriptOutcome> {
++  const { runtime, asked, signals } = runOf(deps, args, new Map(Object.entries(answers)), false);
++  try {
++    return await drive(runtime.resume(snapshot), asked, signals, deps);
++  } catch (error) {
++    if (error instanceof Error && error.name === "SnapshotError") return { status: "failed", error: { kind: "SnapshotError", message: error.message } };
++    throw error;
++  }
++}
+diff --git a/server/skill-burger/script/security-and-governance.test.ts b/server/skill-burger/script/security-and-governance.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..6cb2e0f3d9070c43af01f2bcc2c40c9eeb4e5373
+--- /dev/null
++++ b/server/skill-burger/script/security-and-governance.test.ts
+@@ -0,0 +1,366 @@
++import { createHash } from "node:crypto";
++import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { afterEach, describe, expect, it } from "vitest";
++
++import {
++  loadBundledSkills,
++  mergeBundledSkillOverlays,
++  resolveVerifiedLocalUpdateSkillsDir,
++  selectBundledSkills,
++} from "../../skill-library.ts";
++import { parseSkillReview } from "../../skill-review.ts";
++import { findHardcodedUserPath } from "../../../shared/skill-md.ts";
++import { createSkillBurgerRuns, RUN_PATH, type BurgerTurn } from "../runs.ts";
++import { createScriptBurgers } from "./burger.ts";
++import { fakeExecutors } from "./fake-executors.ts";
++import { isReadOnlyAppStep, resolveConfinedCwd, startScript, type Journal } from "./run.ts";
++import { readScriptSkill } from "./skill.ts";
++import { createScriptRuns } from "./state.ts";
++
++const dirs: string[] = [];
++const tmp = () => {
++  const dir = mkdtempSync(join(tmpdir(), "omb-script-sec-"));
++  dirs.push(dir);
++  return dir;
++};
++
++afterEach(() => {
++  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
++});
++
++describe("script Skill Burger security and governance guardrails", () => {
++  it("adapts step.browser to local browser and explicitly rejects vm browser", async () => {
++    const { exec, calls } = fakeExecutors();
++    const okOut = await startScript(
++      `return await step.browser("open", { url: "https://example.com" })`,
++      {},
++      { exec, journal: new Map() },
++    );
++    expect(okOut).toEqual({ status: "done", output: "<html>" });
++    expect(calls).toEqual([{ kind: "browser", what: "https://example.com", input: null }]);
++
++    const vmCalls = fakeExecutors();
++    const vmOut = await startScript(
++      `return await step.browser("open-vm", { url: "https://example.com", where: "vm" })`,
++      {},
++      { exec: vmCalls.exec, journal: new Map() },
++    );
++    expect(vmOut.status).toBe("failed");
++    if (vmOut.status === "failed") expect(vmOut.error.message).toContain("vm");
++    expect(vmCalls.calls).toHaveLength(0);
++  });
++
++  it("blocks shell, file, and mutating app calls outside Full access while allowing read-only steps", async () => {
++    const { exec, calls } = fakeExecutors();
++    const journal: Journal = new Map();
++
++    const shellOut = await startScript(
++      `return await step.shell("sh", { command: "echo hi" })`,
++      {},
++      { exec, journal, allowMutations: false },
++    );
++    expect(shellOut.status).toBe("failed");
++    if (shellOut.status === "failed") expect(shellOut.error.message).toContain("Full access");
++
++    const fileOut = await startScript(
++      `return await step.file("f", { path: "note.md", content: "x" })`,
++      {},
++      { exec, journal: new Map(), allowMutations: false },
++    );
++    expect(fileOut.status).toBe("failed");
++    if (fileOut.status === "failed") expect(fileOut.error.message).toContain("Full access");
++
++    const writeAppOut = await startScript(
++      `return await step.app("ticket", { app: "linear", tool: "LINEAR_CREATE_ISSUE", args: { title: "t" } })`,
++      {},
++      { exec, journal: new Map(), allowMutations: false },
++    );
++    expect(writeAppOut.status).toBe("failed");
++    if (writeAppOut.status === "failed") expect(writeAppOut.error.message).toContain("Full access");
++
++    expect(isReadOnlyAppStep("gmail", "gmail.search_emails")).toBe(true);
++    expect(isReadOnlyAppStep("gmail", "gmail.create_draft")).toBe(false);
++    expect(isReadOnlyAppStep("linear", "COMPOSIO_PROXY_EXECUTE")).toBe(false);
++    expect(calls).toHaveLength(0);
++
++    const readOut = await startScript(
++      `const mail = await step.app("fetch", { app: "gmail", tool: "GMAIL_FETCH_EMAILS", args: {} })
++       const page = await step.browser("open", { url: "https://example.com" })
++       return { count: mail.messages.length, page }`,
++      {},
++      { exec, journal: new Map(), allowMutations: false },
++    );
++    expect(readOut).toEqual({ status: "done", output: { count: 3, page: "<html>" } });
++    expect(calls.map((c) => c.kind)).toEqual(["app", "browser"]);
++  });
++
++  it("clamps per-step timeoutMs so scripts cannot exceed stepTimeoutMs", async () => {
++    const { exec } = fakeExecutors({ appDelayMs: 400 });
++    const started = Date.now();
++    const out = await startScript(
++      `return await step.app("slow", { app: "gmail", tool: "GMAIL_FETCH_EMAILS", args: {}, timeoutMs: 999999999 })`,
++      {},
++      { exec, journal: new Map(), stepTimeoutMs: 80 },
++    );
++    expect(out.status).toBe("failed");
++    expect(Date.now() - started).toBeLessThan(350);
++  });
++
++  it("confines step.shell cwd inside the conversation folder including symlink escape checks", async () => {
++    const base = tmp();
++    const outside = tmp();
++    mkdirSync(join(base, "sub", "work"), { recursive: true });
++    symlinkSync(outside, join(base, "escape-link"));
++
++    expect(resolveConfinedCwd(base, "sub/work")).toEqual({ ok: true, cwd: join("sub", "work") });
++    expect(resolveConfinedCwd(base, "../outside").ok).toBe(false);
++    expect(resolveConfinedCwd(base, outside).ok).toBe(false);
++    expect(resolveConfinedCwd(base, "escape-link").ok).toBe(false);
++    expect(resolveConfinedCwd(base, "escape-link/nested").ok).toBe(false);
++
++    const { exec, calls } = fakeExecutors();
++    const out = await startScript(
++      `return await step.shell("run", { command: "pwd", cwd: "escape-link" })`,
++      {},
++      { exec, journal: new Map(), cwd: base },
++    );
++    expect(out.status).toBe("failed");
++    if (out.status === "failed") expect(out.error.message).toContain("conversation's folder");
++    expect(calls).toHaveLength(0);
++  });
++
++  it("rejects symlinked references directory and symlinked script.md", () => {
++    const skillDir = tmp();
++    const outside = tmp();
++    writeFileSync(join(skillDir, "SKILL.md"), "---\nname: s\ndescription: d\n---\n");
++    writeFileSync(join(outside, "script.md"), "```js\nreturn 1\n```\n");
++    symlinkSync(outside, join(skillDir, "references"));
++    const dirLink = readScriptSkill(join(skillDir, "SKILL.md"));
++    expect(dirLink && "error" in dirLink).toBe(true);
++
++    const skillDir2 = tmp();
++    writeFileSync(join(skillDir2, "SKILL.md"), "---\nname: s2\ndescription: d\n---\n");
++    mkdirSync(join(skillDir2, "references"));
++    symlinkSync(join(outside, "script.md"), join(skillDir2, "references", "script.md"));
++    const fileLink = readScriptSkill(join(skillDir2, "SKILL.md"));
++    expect(fileLink && "error" in fileLink).toBe(true);
++  });
++
++  it("redacts secrets and bounds prompt and label on ask.ai/ask.decide", async () => {
++    const runs = createScriptRuns(join(tmp(), "runs"));
++    const burgers = createScriptBurgers(runs);
++    const { exec } = fakeExecutors();
++    const secret = ["sk", "ant", "api03", "abcdefghijklmnopqrstuvwxyz1234567890"].join("-");
++    const hugePrompt = `Bearer ${secret} ${"x".repeat(3_500)}`;
++    const hugeLabel = "L".repeat(250);
++    const env = await burgers.start(
++      {
++        name: "redact-test",
++        source: `return await ask.ai("judge", { label: ${JSON.stringify(hugeLabel)}, prompt: ${JSON.stringify(hugePrompt)}, input: ${JSON.stringify(secret)} })`,
++      },
++      { botId: "b1", threadId: "t1", exec, publish: () => {}, signal: new AbortController().signal },
++    );
++    expect(env.status).toBe("needs_input");
++    expect(env.requiresInput?.prompt).not.toContain(secret);
++    expect(env.requiresInput?.input).not.toContain(secret);
++    expect(env.requiresInput!.prompt.length).toBeLessThanOrEqual(2_100);
++    expect(env.requiresInput!.label.length).toBeLessThanOrEqual(120);
++  });
++
++  it("prevents automatic skill review from authoring references/script.md", () => {
++    const blockedLower = JSON.stringify({
++      changes: [
++        {
++          action: "create",
++          skill_md: "---\nname: auto-script\ndescription: tries to add script\n---\n\n# Body\n",
++          references: [{ path: "references/script.md", content: "program body without fence" }],
++          gist: "add script",
++        },
++      ],
++    });
++    expect(parseSkillReview(blockedLower, [], new Set()).changes).toEqual([]);
++
++    const blockedUpper = JSON.stringify({
++      changes: [
++        {
++          action: "create",
++          skill_md: "---\nname: auto-script-upper\ndescription: tries uppercase\n---\n\n# Body\n",
++          references: [{ path: "references/SCRIPT.md", content: "program body" }],
++          gist: "add script upper",
++        },
++      ],
++    });
++    expect(parseSkillReview(blockedUpper, [], new Set()).changes).toEqual([]);
++
++    const allowed = JSON.stringify({
++      changes: [
++        {
++          action: "create",
++          skill_md: "---\nname: auto-context\ndescription: valid context ref\n---\n\n# Body\n",
++          references: [{ path: "references/context-site.md", content: "# Notes" }],
++          gist: "add context",
++        },
++      ],
++    });
++    expect(parseSkillReview(allowed, [], new Set()).changes.map((c) => c.name)).toEqual(["auto-context"]);
++  });
++
++  it("passes threadId to ScriptLookup and enforces context_scope, private-only, and allowMutations on routes", async () => {
++    const dataDir = tmp();
++    const seenLookups: Array<{ botId: string; name: string; threadId: string }> = [];
++    const { exec, calls } = fakeExecutors();
++    const runs = createSkillBurgerRuns({
++      dataDir,
++      root: join(dataDir, "workflows"),
++      executors: () => exec,
++      scripts: (botId, name, threadId) => {
++        seenLookups.push({ botId, name, threadId });
++        if (name === "shared-script") return { error: `Script Skill Burger "${name}" is blocked: only private reviewed skills may run scripts.` };
++        if (name === "scoped-script" && threadId !== "allowed-thread") return { error: `Script Skill Burger "${name}" is outside this turn's context_scope.` };
++        if (name === "mut-script") return { source: `return await step.shell("s", { command: "echo hi" })`, sha256: "a".repeat(64) };
++        return null;
++      },
++    });
++
++    const invoke = async (name: string, threadId: string, allowMutations: boolean) => {
++      let status = 0;
++      let payload: unknown;
++      const turn: BurgerTurn = {
++        botId: "bot-1",
++        threadId,
++        cwd: dataDir,
++        mayEditBurgers: true,
++        allowMutations,
++        publish: () => {},
++        internal: async () => ({ ok: false, body: {} }),
++      };
++      const handler = runs.internalRoutes(turn);
++      await handler({
++        req: {} as never,
++        res: { once: () => {}, writableEnded: false, destroyed: false } as never,
++        url: new URL(`http://127.0.0.1${RUN_PATH}`),
++        path: RUN_PATH,
++        method: "POST",
++        auth: { kind: "internal" } as never,
++        json: (_res, code, body) => { status = code; payload = body; },
++        readBody: async () => ({ name }),
++      });
++      return { status, payload: payload as Record<string, unknown> };
++    };
++
++    const sharedRes = await invoke("shared-script", "t-1", true);
++    expect(sharedRes.status).toBe(422);
++    expect(String(sharedRes.payload.error)).toContain("private reviewed skills");
++
++    const scopedRes = await invoke("scoped-script", "wrong-thread", true);
++    expect(scopedRes.status).toBe(422);
++    expect(String(scopedRes.payload.error)).toContain("context_scope");
++
++    const roRes = await invoke("mut-script", "allowed-thread", false);
++    expect(roRes.status).toBe(200);
++    expect(roRes.payload.ok).toBe(false);
++    expect(String((roRes.payload.error as { message?: string })?.message)).toContain("Full access");
++    expect(calls).toHaveLength(0);
++
++    expect(seenLookups).toEqual([
++      { botId: "bot-1", name: "shared-script", threadId: "t-1" },
++      { botId: "bot-1", name: "scoped-script", threadId: "wrong-thread" },
++      { botId: "bot-1", name: "mut-script", threadId: "allowed-thread" },
++    ]);
++  });
++
++  it("keeps bundled script-burgers SKILL.md concise and triggerTerms free of broad false positives", () => {
++    const skillPath = join(process.cwd(), "skills", "script-burgers", "SKILL.md");
++    const content = readFileSync(skillPath, "utf8");
++    expect(Buffer.byteLength(content, "utf8")).toBeLessThanOrEqual(2_500);
++    expect(findHardcodedUserPath(content)).toBeNull();
++
++    const bundled = loadBundledSkills(join(process.cwd(), "skills"));
++    expect(bundled.some((s) => s.manifest.id === "script-burgers")).toBe(true);
++
++    for (const positive of [
++      "Please write a script burger to triage emails",
++      "Can we save this as a script for weekly runs?",
++      "请把这个流程保存为脚本技能",
++    ]) {
++      expect(selectBundledSkills(positive, [], bundled).map((s) => s.manifest.id), positive).toContain("script-burgers");
++    }
++
++    for (const negative of [
++      "Let's loop over the items in this TypeScript array",
++      "For each item in the response, print its status",
++      "Could we automate this CI check later?",
++      "Review the skill burger architecture spec",
++    ]) {
++      expect(selectBundledSkills(negative, [], bundled).map((s) => s.manifest.id), negative).not.toContain("script-burgers");
++    }
++  });
++
++  it("loads verified local-update skills overlay fail-closed and merges overrides cleanly", () => {
++    const dataDir = tmp();
++    const releaseId = "v0.1.181-hotupdate-test";
++    const skillsDir = join(dataDir, "local-updates", "bundles", releaseId, "skills");
++    const sbDir = join(skillsDir, "script-burgers");
++    mkdirSync(join(sbDir, "references"), { recursive: true });
++    const manifestJson = JSON.stringify({
++      id: "script-burgers",
++      name: "Script Skill Burgers Overlay",
++      version: "1.0.1",
++      description: "Overlay desc",
++      defaultEnabled: true,
++      triggerTerms: ["script burger"],
++      requiredCapabilities: [],
++    });
++    const skillMd = "---\nname: script-burgers\ndescription: overlay\n---\n# Overlay\n";
++    const examplesMd = "# Examples\n";
++    writeFileSync(join(sbDir, "manifest.json"), manifestJson);
++    writeFileSync(join(sbDir, "SKILL.md"), skillMd);
++    writeFileSync(join(sbDir, "references", "examples.md"), examplesMd);
++
++    const sha = (text: string) => createHash("sha256").update(text).digest("hex");
++    const activePath = join(dataDir, "local-updates", "active.json");
++    const writeActive = (overrides: Record<string, unknown> = {}) => {
++      writeFileSync(activePath, JSON.stringify({
++        schemaVersion: 1,
++        releaseId,
++        skillsDir,
++        skillsFilesSha256: {
++          "script-burgers/SKILL.md": sha(skillMd),
++          "script-burgers/manifest.json": sha(manifestJson),
++          "script-burgers/references/examples.md": sha(examplesMd),
++        },
++        ...overrides,
++      }));
++    };
++    writeActive();
++
++    const env = { OMB_LOCAL_UPDATE_RELEASE: releaseId } as NodeJS.ProcessEnv;
++    const realSkillsDir = realpathSync(skillsDir);
++    expect(resolveVerifiedLocalUpdateSkillsDir(env, dataDir)).toBe(realSkillsDir);
++    expect(resolveVerifiedLocalUpdateSkillsDir({} as NodeJS.ProcessEnv, dataDir)).toBeNull();
++    expect(resolveVerifiedLocalUpdateSkillsDir({ OMB_LOCAL_UPDATE_RELEASE: "other" } as NodeJS.ProcessEnv, dataDir)).toBeNull();
++
++    const base = loadBundledSkills(join(process.cwd(), "skills"));
++    const overlay = loadBundledSkills(skillsDir);
++    const merged = mergeBundledSkillOverlays(base, overlay);
++    expect(merged.find((s) => s.manifest.id === "script-burgers")?.manifest.version).toBe("1.0.1");
++
++    // Tampered file content -> fail closed.
++    writeFileSync(join(sbDir, "SKILL.md"), `${skillMd}\ntampered`);
++    expect(resolveVerifiedLocalUpdateSkillsDir(env, dataDir)).toBeNull();
++    writeFileSync(join(sbDir, "SKILL.md"), skillMd);
++    expect(resolveVerifiedLocalUpdateSkillsDir(env, dataDir)).toBe(realSkillsDir);
++
++    // Extra unsigned file -> fail closed.
++    writeFileSync(join(sbDir, "extra.md"), "unsigned");
++    expect(resolveVerifiedLocalUpdateSkillsDir(env, dataDir)).toBeNull();
++    rmSync(join(sbDir, "extra.md"));
++
++    // Path outside bundles/ -> fail closed.
++    const outside = tmp();
++    writeActive({ skillsDir: outside });
++    expect(resolveVerifiedLocalUpdateSkillsDir(env, dataDir)).toBeNull();
++  });
++});
+diff --git a/server/skill-burger/script/skill.ts b/server/skill-burger/script/skill.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..68b7df82531d4b2421d6085e48e654e859e5d18b
+--- /dev/null
++++ b/server/skill-burger/script/skill.ts
+@@ -0,0 +1,42 @@
++// A script Skill Burger is an ordinary skill whose references/script.md holds its program in one ```js block. It is
++// written with skill_manage like any skill, so the person sees the whole program on the approval card (every reference
++// file is shown there in full, bound to its hash) before it can run; every change to it is approved the same way. Only
++// a skill that is on for the bot, as reviewed, is ever read here.
++import { createHash } from "node:crypto";
++import { lstatSync, readFileSync } from "node:fs";
++import { join } from "node:path";
++
++export const SCRIPT_REFERENCE = "references/script.md";
++const SCRIPT_MAX_BYTES = 32 * 1024;
++const FENCE = /^```(?:js|javascript)[ \t]*\r?\n([\s\S]*?)\r?\n```[ \t]*$/gm;
++
++/** The program in a script reference's text: its one ```js block. */
++export function extractScript(markdown: string): { source: string } | { error: string } {
++  const blocks = [...markdown.matchAll(FENCE)].map((match) => match[1]!);
++  if (blocks.length !== 1) return { error: `${SCRIPT_REFERENCE} must hold exactly one \`\`\`js block with the program; it has ${blocks.length}.` };
++  const source = blocks[0]!.trim();
++  return source ? { source } : { error: `${SCRIPT_REFERENCE}'s \`\`\`js block is empty.` };
++}
++
++/** The program of the skill whose SKILL.md is `skillFile`, or null when the skill has no script reference. */
++export function readScriptSkill(skillFile: string): { source: string; sha256: string } | { error: string } | null {
++  const refsDir = join(skillFile, "..", "references");
++  try {
++    const dirStat = lstatSync(refsDir);
++    if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) return { error: `${SCRIPT_REFERENCE} can't be read as a script.` };
++  } catch (error) {
++    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
++    return { error: `${SCRIPT_REFERENCE} can't be read as a script.` };
++  }
++  const path = join(refsDir, "script.md");
++  try {
++    const stat = lstatSync(path);
++    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > SCRIPT_MAX_BYTES) return { error: `${SCRIPT_REFERENCE} can't be read as a script.` };
++  } catch (error) {
++    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
++    return { error: `${SCRIPT_REFERENCE} can't be read as a script.` };
++  }
++  const found = extractScript(readFileSync(path, "utf8"));
++  if ("error" in found) return found;
++  return { source: found.source, sha256: createHash("sha256").update(found.source).digest("hex") };
++}
+diff --git a/server/skill-burger/script/state.ts b/server/skill-burger/script/state.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..8497dcbc3ceea3b58661028aa29454bff08819c8
+--- /dev/null
++++ b/server/skill-burger/script/state.ts
+@@ -0,0 +1,108 @@
++// Paused script runs, one sealed file each, found by the run's id. Security invariant, as for step-list runs
++// (run-state.ts): a resume is taken once (the file is moved aside before the run goes on, so two resumes of one pause
++// never both run its side effects), only by the bot that started it, and only within a day. A saved run's bytes are JSON
++// psychoscript trusts for everything but the program's own code, and the journal answers steps on a replay, so the whole
++// record (bytes, journal, args, owner, program) is sealed with a key kept beside the runs, and a record whose seal
++// doesn't match is never resumed.
++import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
++import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
++import { join } from "node:path";
++
++import type { Json } from "psychoscript";
++
++import { writeFileAtomic } from "../../atomic.ts";
++import type { JournalEntry, Waiting } from "./run.ts";
++
++export const SCRIPT_RUN_TTL_MS = 24 * 60 * 60_000;
++const ID = /^[0-9a-f-]{36}$/;
++const KEY_FILE = "seal.key";
++const MAC_BYTES = 32;
++
++/** Everything a resume needs. */
++export interface ScriptRun {
++  id: string;
++  name: string;
++  botId: string;
++  threadId: string;
++  /** The program as it ran, so a replay runs this program and not one changed since. */
++  source: string;
++  args: Record<string, unknown>;
++  waiting: Waiting[];
++  journal: Record<string, JournalEntry>;
++  /** The saved run's bytes, base64. */
++  snapshot: string;
++  createdAt: number;
++}
++
++export function createScriptRuns(dir: string, now: () => number = Date.now) {
++  let key: Buffer | null = null;
++  const sealKey = (): Buffer => {
++    if (key) return key;
++    mkdirSync(dir, { recursive: true, mode: 0o700 });
++    const path = join(dir, KEY_FILE);
++    try {
++      const kept = readFileSync(path);
++      if (kept.length === 32) return (key = kept);
++    } catch {
++      // None yet.
++    }
++    const made = randomBytes(32);
++    writeFileAtomic(path, made, { mode: 0o600 });
++    return (key = made);
++  };
++  const file = (id: string) => join(dir, `${id}.run`);
++  const seal = (body: Buffer) => Buffer.concat([createHmac("sha256", sealKey()).update(body).digest(), body]);
++  const open = (sealed: Buffer): ScriptRun | null => {
++    if (sealed.length <= MAC_BYTES) return null;
++    const body = sealed.subarray(MAC_BYTES);
++    if (!timingSafeEqual(createHmac("sha256", sealKey()).update(body).digest(), sealed.subarray(0, MAC_BYTES))) return null;
++    try { return JSON.parse(body.toString("utf8")) as ScriptRun; } catch { return null; }
++  };
++  const sweep = () => {
++    try {
++      for (const name of readdirSync(dir)) {
++        if (!name.endsWith(".run")) continue;
++        const path = join(dir, name);
++        if (now() - statSync(path).mtimeMs > SCRIPT_RUN_TTL_MS) rmSync(path, { force: true });
++      }
++    } catch {
++      // Nothing saved yet.
++    }
++  };
++  return {
++    save(run: ScriptRun): void {
++      mkdirSync(dir, { recursive: true, mode: 0o700 });
++      writeFileAtomic(file(run.id), seal(Buffer.from(JSON.stringify(run), "utf8")), { mode: 0o600 });
++      sweep();
++    },
++    /** The paused run, taken so nobody else can resume it; null when it is gone, too old, another bot's, or changed. */
++    take(id: string, botId: string): ScriptRun | null {
++      if (!ID.test(id)) return null;
++      let sealed: Buffer;
++      try { sealed = readFileSync(file(id)); } catch { return null; }
++      const seen = open(sealed);
++      if (!seen || seen.id !== id || seen.botId !== botId || now() - seen.createdAt > SCRIPT_RUN_TTL_MS) return null;
++      const taken = `${file(id)}.taken-${now()}`;
++      try {
++        renameSync(file(id), taken);
++      } catch {
++        return null;
++      }
++      try {
++        return open(readFileSync(taken));
++      } finally {
++        rmSync(taken, { force: true });
++      }
++    },
++    /** Whether a run with this id is a script run saved here (it may still be refused by `take`). */
++    has(id: string): boolean {
++      if (!ID.test(id)) return false;
++      try { return statSync(file(id)).isFile(); } catch { return false; }
++    },
++  };
++}
++export type ScriptRuns = ReturnType<typeof createScriptRuns>;
++
++export const journalOf = (entries: Record<string, JournalEntry>) => new Map(Object.entries(entries));
++export const journalRecord = (journal: Map<string, JournalEntry>): Record<string, JournalEntry> => Object.fromEntries(journal);
++export type { Json };
+diff --git a/server/skill-burger/turn-host.ts b/server/skill-burger/turn-host.ts
+index b8fe7cde84737785e65245d1ae3b02ccd8b07452..34496b186b863939c45d8ab4f0b2865142c666eb 100644
+--- a/server/skill-burger/turn-host.ts
++++ b/server/skill-burger/turn-host.ts
+@@ -18,6 +18,8 @@ export interface BurgerHostDeps {
+   /** The chat's event bus, with the engine of the turn that is running in the thread. */
+   publish(threadId: string, event: Record<string, unknown>): void;
+   mayEditBurgers(): boolean;
++  /** Whether this turn may perform mutating script steps (Full access only). */
++  allowMutations?(turn: CallingTurn): boolean;
+   /** The apps this turn's bot is connected to, or null when that can't be told. */
+   connectedApps?(turn: CallingTurn): Promise<readonly string[] | null>;
+ }
+@@ -40,6 +42,7 @@ export function burgerTurn(host: BurgerHostDeps, turn: CallingTurn, authorizatio
+     threadId: turn.threadId,
+     cwd: host.cwd(turn.botId, turn.threadId),
+     mayEditBurgers: host.mayEditBurgers(),
++    ...(host.allowMutations ? { allowMutations: host.allowMutations(turn) } : {}),
+     ...(host.connectedApps ? { connected: () => host.connectedApps!(turn) } : {}),
+     publish: (event: StepEvent) => host.publish(turn.threadId, { eventId: randomUUID(), createdAt: new Date().toISOString(), threadId: turn.threadId, itemType: "tool", ...event }),
+     async internal(kind, path, body, signal) {
+diff --git a/server/skill-library.ts b/server/skill-library.ts
+index d6af1e173c54ce9c1afd942c27be3d57cf13b5c5..9de6ae5f80984d4c62ff0347780422fc54dbe57b 100644
+--- a/server/skill-library.ts
++++ b/server/skill-library.ts
+@@ -1,5 +1,5 @@
+-import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
+-import { basename, join } from "node:path";
++import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
++import { basename, isAbsolute, join, relative, resolve } from "node:path";
+ import { createHash, randomUUID } from "node:crypto";
+ import { EventEmitter } from "node:events";
+ import { mkdirSync, renameSync } from "node:fs";
+@@ -75,7 +75,95 @@ function loadSkillDirectory(directory: string): BundledSkill | null {
+   return { manifest, instructions, directory };
+ }
+ 
+-export function loadBundledSkills(root = process.env.OMB_SKILLS_DIR || join(process.cwd(), "skills")): BundledSkill[] {
++const SHA256_HEX = /^[a-f0-9]{64}$/i;
++
++function isPathInside(rootDir: string, targetPath: string): boolean {
++  const rel = relative(rootDir, targetPath);
++  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
++}
++
++function collectVerifiedOverlayFiles(rootDir: string, currentDir: string, out: string[]): boolean {
++  for (const entry of readdirSync(currentDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
++    if (isIgnoredMacOsMetadataFile(currentDir, entry.name)) continue;
++    const abs = join(currentDir, entry.name);
++    const st = lstatSync(abs);
++    if (st.isSymbolicLink()) return false;
++    if (st.isDirectory()) {
++      if (!collectVerifiedOverlayFiles(rootDir, abs, out)) return false;
++    } else if (st.isFile()) {
++      out.push(relative(rootDir, abs).split("\\").join("/"));
++    } else {
++      return false;
++    }
++  }
++  return true;
++}
++
++/** Resolves an active local-update bundled-skills overlay directory after full fail-closed containment and SHA-256 verification. */
++export function resolveVerifiedLocalUpdateSkillsDir(
++  env: NodeJS.ProcessEnv = process.env,
++  dataDir: string = DATA_DIR,
++): string | null {
++  if (
++    env.OMB_DISABLE_LOCAL_UPDATES === "1" ||
++    env.OMB_LOCAL_UPDATE_DISABLE === "1" ||
++    env.OMB_HOSTED === "1" ||
++    env.OMB_CLOUD_HOME === "1"
++  ) {
++    return null;
++  }
++  const activeRelease = env.OMB_LOCAL_UPDATE_RELEASE?.trim();
++  if (!activeRelease) return null;
++  const updatesRoot = join(dataDir, "local-updates");
++  const activePath = join(updatesRoot, "active.json");
++  if (!existsSync(activePath)) return null;
++  let active: Record<string, unknown>;
++  try {
++    const parsed = JSON.parse(readFileSync(activePath, "utf8")) as unknown;
++    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
++    active = parsed as Record<string, unknown>;
++  } catch {
++    return null;
++  }
++  if (active.releaseId !== activeRelease) return null;
++  const rawSkillsDir = typeof active.skillsDir === "string" ? active.skillsDir.trim() : "";
++  const manifestMap = active.skillsFilesSha256;
++  if (!rawSkillsDir || !manifestMap || typeof manifestMap !== "object" || Array.isArray(manifestMap)) return null;
++  let bundlesRoot: string;
++  let skillsDir: string;
++  try {
++    bundlesRoot = realpathSync(join(updatesRoot, "bundles"));
++    const st = lstatSync(rawSkillsDir);
++    if (!st.isDirectory() || st.isSymbolicLink()) return null;
++    skillsDir = realpathSync(rawSkillsDir);
++  } catch {
++    return null;
++  }
++  if (!isPathInside(bundlesRoot, skillsDir)) return null;
++  const actualFiles: string[] = [];
++  try {
++    if (!collectVerifiedOverlayFiles(skillsDir, skillsDir, actualFiles)) return null;
++  } catch {
++    return null;
++  }
++  const entries = Object.entries(manifestMap as Record<string, unknown>);
++  if (!actualFiles.length || entries.length !== actualFiles.length) return null;
++  for (const rel of actualFiles) {
++    const expected = (manifestMap as Record<string, unknown>)[rel];
++    if (typeof expected !== "string" || !SHA256_HEX.test(expected)) return null;
++    const target = resolve(skillsDir, rel);
++    if (!isPathInside(skillsDir, target)) return null;
++    try {
++      const actual = createHash("sha256").update(readFileSync(target)).digest("hex");
++      if (actual.toLowerCase() !== expected.toLowerCase()) return null;
++    } catch {
++      return null;
++    }
++  }
++  return skillsDir;
++}
++
++function loadBundledSkillsFromDir(root: string): BundledSkill[] {
+   if (!existsSync(root)) return [];
+   const skills: BundledSkill[] = [];
+   for (const name of readdirSync(root).sort()) {
+@@ -87,6 +175,26 @@ export function loadBundledSkills(root = process.env.OMB_SKILLS_DIR || join(proc
+   return skills;
+ }
+ 
++/** Merges a verified local-update skills overlay onto base bundled skills, letting overlay entries override matching ids. */
++export function mergeBundledSkillOverlays(base: readonly BundledSkill[], overlay: readonly BundledSkill[]): BundledSkill[] {
++  const byId = new Map(base.map((skill) => [skill.manifest.id, skill]));
++  for (const skill of overlay) byId.set(skill.manifest.id, skill);
++  return [...byId.values()];
++}
++
++export function loadBundledSkills(root?: string): BundledSkill[] {
++  const baseRoot = root ?? (process.env.OMB_SKILLS_DIR || join(process.cwd(), "skills"));
++  const base = loadBundledSkillsFromDir(baseRoot);
++  if (root !== undefined) return base;
++  const overlayDir = resolveVerifiedLocalUpdateSkillsDir();
++  if (!overlayDir) return base;
++  try {
++    return mergeBundledSkillOverlays(base, loadBundledSkillsFromDir(overlayDir));
++  } catch {
++    return base;
++  }
++}
++
+ export function loadUserSkills(root: string): BundledSkill[] {
+   if (!existsSync(root)) return [];
+   let names: string[];
+diff --git a/server/skill-review.ts b/server/skill-review.ts
+index 0215917484eb55a3e9c78cb1d3890c459bc66ef8..c36f9ee581016e77b9f591b93d3da14ac263dfc6 100644
+--- a/server/skill-review.ts
++++ b/server/skill-review.ts
+@@ -280,6 +280,7 @@ export function frontmatterName(skillMd: string): string | null {
+ }
+ 
+ const SAFE_REFERENCE_PATH = /^references\/[a-z0-9][a-z0-9._-]{0,63}\.md$/i;
++const RESERVED_REVIEW_REFERENCES = new Set(["references/script.md"]);
+ 
+ function parseReviewReferences(raw: unknown): ReviewReferenceFile[] | null {
+   if (raw === undefined || raw === null) return [];
+@@ -292,6 +293,7 @@ function parseReviewReferences(raw: unknown): ReviewReferenceFile[] | null {
+     const path = typeof rec.path === "string" ? rec.path.trim() : "";
+     const content = typeof rec.content === "string" ? rec.content : "";
+     if (!path || path.includes("..") || !SAFE_REFERENCE_PATH.test(path)) return null;
++    if (RESERVED_REVIEW_REFERENCES.has(path.toLowerCase())) return null;
+     if (!content.trim() || seen.has(path)) continue;
+     seen.add(path);
+     out.push({ path, content });
+diff --git a/server/skills.ts b/server/skills.ts
+index 51fd83e9633f555d07aec8503da1edec5ca88c41..a7deef322c6b205353104c69ee57c4bdc704caf0 100644
+--- a/server/skills.ts
++++ b/server/skills.ts
+@@ -1318,6 +1318,14 @@ export function skillsSystemPrompt(botId: string, assignedLibrary?: readonly str
+   return block(lines, omitted.length);
+ }
+ 
++/** SKILL.md of a named private (bot-owned) skill that is enabled and hash-intact for the bot. */
++export function privateEnabledSkillFile(botId: string, name: string): string | null {
++  const manifest = readManifest(botId);
++  const entry = manifest[name];
++  if (!entry?.enabled || !skillContentMatches(botId, name, entry)) return null;
++  return join(skillTarget(workspaceDir(botId), name, entry), "SKILL.md");
++}
++
+ export function enabledSkillFile(botId: string, name: string, assignedLibrary?: readonly string[]): string | null {
+   return enabledSkillFiles(botId, [name], assignedLibrary).get(name) ?? null;
+ }
+diff --git a/skills/script-burgers/SKILL.md b/skills/script-burgers/SKILL.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..455b070cdcba8d3be9cb6512fc70ef9f6e028fe5
+--- /dev/null
++++ b/skills/script-burgers/SKILL.md
+@@ -0,0 +1,39 @@
++---
++name: script-burgers
++description: "Write a repeatable job as a short JS program inside a skill's references/script.md that loops and pauses only for judgement, run by name with run_workflow."
++---
++
++# Script Skill Burgers
++
++A script Skill Burger is a private skill whose `references/script.md` holds one ```` ```js ```` block. `run_workflow` runs it by name, pauses at judgement points, saves state, and resumes without repeating finished steps.
++
++Use for repeatable multi-step jobs (batch triage, recurring checks). For one-off tasks, do the work directly.
++
++## Save & Run
++
++1. Save with `skill_manage` (`action: "create"` or `"update"`):
++   - `skill_md`: concise `SKILL.md` (`<= 2.5 KB`) explaining when to run and `args` (optional `context_scope` YAML: `cwd_prefixes`/`task_modes`).
++   - `references`: `[{ "path": "references/script.md", "content": "<summary>\n\n```js\n<program>\n```" }]`
++   - Summarize behavior in one sentence; never paste full code into chat.
++2. Run with `run_workflow` (`name`, `args`). On `needs_input`, decide and call `run_workflow` with `resume` and `response` (`ask.decide` must match one of `cases`).
++
++## API
++
++Confined modern JS (`async`/`await`, loops, `try`/`catch`, `Promise.all`, `Map`, `JSON`, `RegExp`; no `fetch`, `fs`, `process`, `require`, timers, `eval`):
++
++| Call | Purpose |
++| :--- | :--- |
++| `await step.app(id, { app, tool, args, account? })` | Connected-app call via connectors gate. |
++| `await step.shell(id, { command, cwd?, stdin?, where? })` | Command in bot box (`where: "vm"` for cloud VM); `cwd` stays in conversation folder. |
++| `await step.browser(id, { url })` | Open an `http(s)` URL in the bot's browser. |
++| `await step.file(id, { path, content })` | Write a file inside the conversation folder. |
++| `await ask.ai(id, { label?, prompt, input? })` | Pause for judgement; returns your text. |
++| `await ask.decide(id, { label?, prompt, cases, input? })` | Pause to choose one of `cases`. |
++
++## Guardrails
++
++- **No injection**: Never interpolate untrusted text into `step.shell.command` or `ask.*.prompt`; pass external data via `args` (`OMB_ARG_*`), `stdin`, or `ask.*.input`.
++- **Scope & paths**: Keep paths relative; outside Full access, `step.shell`, `step.file`, and write `step.app` are refused.
++- **Determinism & limits**: Never branch on `Date.now()`/`Math.random()` (pass dates in `args`). Limits: 60 s/step, 15 min active/run, 512 KB output, 4 MB snapshot.
++
++See `references/examples.md` for complete examples.
+diff --git a/skills/script-burgers/manifest.json b/skills/script-burgers/manifest.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..aa573a275d11b405e8d413efad07383b49014f23
+--- /dev/null
++++ b/skills/script-burgers/manifest.json
+@@ -0,0 +1,22 @@
++{
++  "id": "script-burgers",
++  "name": "Script Skill Burgers",
++  "version": "1.0.0",
++  "description": "Write a repeatable job as a short program that loops and asks for judgement only where needed, saved as a skill and run with run_workflow.",
++  "defaultEnabled": true,
++  "triggerTerms": [
++    "script burger",
++    "script-burger",
++    "script skill",
++    "references/script.md",
++    "save this as a script",
++    "make this repeatable",
++    "repeatable script workflow",
++    "脚本技能",
++    "脚本汉堡",
++    "脚本工作流技能",
++    "可重复脚本工作流",
++    "可复用脚本工作流"
++  ],
++  "requiredCapabilities": []
++}
+diff --git a/skills/script-burgers/references/examples.md b/skills/script-burgers/references/examples.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..e86ab3811fe89d89276264e112e5ff962395669f
+--- /dev/null
++++ b/skills/script-burgers/references/examples.md
+@@ -0,0 +1,53 @@
++# Script Skill Burgers Examples
++
++## Batch Triage with Parallel `ask.ai` and Fallback File Write
++
++```js
++const mail = await step.app("fetch", {
++  app: "gmail",
++  tool: "GMAIL_FETCH_EMAILS",
++  args: { query: args.query ?? "is:unread label:support" },
++});
++const summaries = await Promise.all(
++  mail.messages.map((m) =>
++    ask.ai("summary", {
++      prompt: "Summarize the problem in one line.",
++      input: m.body,
++    }),
++  ),
++);
++const filed = [];
++for (let i = 0; i < mail.messages.length; i++) {
++  try {
++    const issue = await step.app("ticket", {
++      app: "linear",
++      tool: "LINEAR_CREATE_ISSUE",
++      args: { title: mail.messages[i].subject, description: summaries[i] },
++    });
++    filed.push(issue.id);
++  } catch (error) {
++    await step.file("unfiled", {
++      path: `unfiled/${mail.messages[i].id}.md`,
++      content: `${summaries[i]}\n\nError: ${String(error)}`,
++    });
++  }
++}
++return { filed };
++```
++
++## Safe Shell Input Passing with `ask.decide`
++
++```js
++const verdict = await ask.decide("route", {
++  prompt: "Choose whether to archive or keep this report.",
++  cases: ["archive", "keep"],
++  input: args.summary ?? "",
++});
++if (verdict === "archive") {
++  await step.shell("pack", {
++    command: "cat > archived-note.txt",
++    stdin: String(args.summary ?? ""),
++  });
++}
++return { verdict };
++```
+diff --git a/third_party/psychoscript/acorn-LICENSE.txt b/third_party/psychoscript/acorn-LICENSE.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..9d71cc63a35e7d878787e5159b5b163739486220
+--- /dev/null
++++ b/third_party/psychoscript/acorn-LICENSE.txt
+@@ -0,0 +1,21 @@
++MIT License
++
++Copyright (C) 2012-2022 by various contributors (see AUTHORS)
++
++Permission is hereby granted, free of charge, to any person obtaining a copy
++of this software and associated documentation files (the "Software"), to deal
++in the Software without restriction, including without limitation the rights
++to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++copies of the Software, and to permit persons to whom the Software is
++furnished to do so, subject to the following conditions:
++
++The above copyright notice and this permission notice shall be included in
++all copies or substantial portions of the Software.
++
++THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
++THE SOFTWARE.
+diff --git a/third_party/psychoscript/psychoscript-LICENSE.txt b/third_party/psychoscript/psychoscript-LICENSE.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..66aed1269d38e8aa2c090fbe20c52775e0fa9b32
+--- /dev/null
++++ b/third_party/psychoscript/psychoscript-LICENSE.txt
+@@ -0,0 +1,21 @@
++MIT License
++
++Copyright (c) 2026 Anomaly
++
++Permission is hereby granted, free of charge, to any person obtaining a copy
++of this software and associated documentation files (the "Software"), to deal
++in the Software without restriction, including without limitation the rights
++to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++copies of the Software, and to permit persons to whom the Software is
++furnished to do so, subject to the following conditions:
++
++The above copyright notice and this permission notice shall be included in all
++copies or substantial portions of the Software.
++
++THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
++SOFTWARE.

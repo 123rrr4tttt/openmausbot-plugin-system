@@ -20,11 +20,16 @@ BASE_COMMIT="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(proces
 BASE_VERSION="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).baseVersion)' "$MANIFEST")"
 
 PUBLISH_REMOTE="${OMB_AUTO_PUBLISH_REMOTE:-0}"
+SKIP_TESTS="${OMB_SKIP_TESTS:-0}"
 RELEASE_ID=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --publish-remote)
       PUBLISH_REMOTE=1
+      shift
+      ;;
+    --skip-tests)
+      SKIP_TESTS=1
       shift
       ;;
     -h|--help)
@@ -48,7 +53,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 RELEASE_ID="${RELEASE_ID:-${BASE_VERSION}-hotupdate-$(date +%Y%m%d-%H%M%S)}"
-UPDATE_DIR="$PATCHES_ROOT/updates/$RELEASE_ID"
+UPDATE_SUBDIR="${OMB_UPDATE_SUBDIR:-updates}"
+UPDATE_DIR="$PATCHES_ROOT/$UPDATE_SUBDIR/$RELEASE_ID"
 
 if [[ ! -d "$SANDBOX_SRC/.git" || ! -d "$SANDBOX_SRC/node_modules" ]]; then
   echo "Error: Expected git repo & node_modules at $SANDBOX_SRC" >&2
@@ -237,6 +243,20 @@ echo "==> [4/5] Running verification gate + Vite/Server build..."
     server/conversation-kernel.test.ts
     server/thread-snapshot.test.ts
     src/state/conversation-quotient.test.ts
+    server/skill-burger/script/run.test.ts
+    server/skill-burger/script/burger.test.ts
+    server/skill-burger/script/security-and-governance.test.ts
+    server/browser-engine.test.ts
+    server/browser-sites.test.ts
+    server/browser/chrome/resolve.test.ts
+    server/browser/chrome/launcher.test.ts
+    server/browser/engines.test.ts
+    server/browser/pane/pane.test.ts
+    server/browser/passkey-notice.test.ts
+    server/host/browser-retirement.test.ts
+    server/host/browser.test.ts
+    src/components/BrowserSettingsRows.test.ts
+    src/components/SettingsModal.keys.dom.test.ts
   )
   # Auto-discover any newly added *.test.ts(x) (status '??') so new patch suites are never silently omitted.
   while IFS= read -r f; do
@@ -253,7 +273,11 @@ echo "==> [4/5] Running verification gate + Vite/Server build..."
     done
     [[ "$skip" -eq 0 ]] && DEDUP_TESTS+=("$f")
   done
-  pnpm exec vitest run --testTimeout=60000 "${DEDUP_TESTS[@]}"
+  if [[ "$SKIP_TESTS" != "1" ]]; then
+    pnpm exec vitest run --testTimeout=60000 "${DEDUP_TESTS[@]}"
+  else
+    echo "==> [4/5] Skipping full Vitest suite (--skip-tests)"
+  fi
   pnpm build
   pnpm build:server
   node scripts/smoke-packaged-server.mjs
@@ -262,6 +286,10 @@ echo "==> [4/5] Running verification gate + Vite/Server build..."
 echo "==> [5/5] Packaging hot-update bundle + one-click launchers (no .app re-sign)..."
 cp -R "$TMP_BUILD/dist" "$UPDATE_DIR/ui"
 cp -R "$TMP_BUILD/dist-server" "$UPDATE_DIR/server"
+if [[ -d "$TMP_BUILD/skills" ]]; then
+  cp -R "$TMP_BUILD/skills" "$UPDATE_DIR/skills"
+  find "$UPDATE_DIR/skills" \( -name '.DS_Store' -o -name '._*' \) -delete 2>/dev/null || true
+fi
 
 node - "$MANIFEST" "$UPDATE_DIR" "$RELEASE_ID" <<'EOF'
 const crypto = require("node:crypto");
@@ -271,6 +299,31 @@ const [manifestPath, updateDir, releaseId] = process.argv.slice(2);
 const m = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
 const included = m.patches.filter((p) => ["applied", "ready"].includes(p.status));
 const sha256 = (p) => crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
+const skillsRoot = path.join(updateDir, "skills");
+const skillsFilesSha256 = {};
+function walkSkills(dir) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    if (entry.name === ".DS_Store" || entry.name.startsWith("._")) continue;
+    const abs = path.join(dir, entry.name);
+    const st = fs.lstatSync(abs);
+    if (st.isSymbolicLink()) throw new Error(`Refusing symlink in bundled skills overlay: ${abs}`);
+    if (st.isDirectory()) walkSkills(abs);
+    else if (st.isFile()) {
+      const rel = path.relative(skillsRoot, abs).split(path.sep).join("/");
+      skillsFilesSha256[rel] = sha256(abs);
+    }
+  }
+}
+if (fs.existsSync(skillsRoot)) walkSkills(skillsRoot);
+const sortedSkillKeys = Object.keys(skillsFilesSha256).sort();
+if (sortedSkillKeys.length > 0) {
+  // Bind bundled skills digest into server/index.js before computing serverEntrySha256:
+  // - pure UI changes keep serverEntrySha256 unchanged (zero server restart);
+  // - skills/ changes bump serverEntrySha256 so auto-update-watcher & drain-reload reload bundledSkills at boot.
+  const canonicalSkills = JSON.stringify(Object.fromEntries(sortedSkillKeys.map((k) => [k, skillsFilesSha256[k]])));
+  const skillsOverlayDigest = crypto.createHash("sha256").update(canonicalSkills).digest("hex");
+  fs.appendFileSync(path.join(updateDir, "server", "index.js"), `\n// omb-skills-overlay-sha256:${skillsOverlayDigest}\n`);
+}
 const serverRoot = path.join(updateDir, "server");
 const serverFilesSha256 = {};
 function walk(dir) {
@@ -301,6 +354,7 @@ const updateManifest = {
   uiIndexSha256: sha256(path.join(updateDir, "ui", "index.html")),
   serverEntrySha256: sha256(path.join(updateDir, "server", "index.js")),
   serverFilesSha256,
+  ...(Object.keys(skillsFilesSha256).length ? { skillsFilesSha256 } : {}),
   builtAt: new Date().toISOString(),
 };
 fs.writeFileSync(path.join(updateDir, "update-manifest.json"), JSON.stringify(updateManifest, null, 2) + "\n");

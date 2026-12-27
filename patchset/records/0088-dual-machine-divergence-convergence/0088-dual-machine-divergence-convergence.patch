@@ -1,0 +1,2535 @@
+From 58dda4c44fd27df2a0018de754a15e0f48a83467 Mon Sep 17 00:00:00 2001
+From: OpenMausBot Patchset Builder <patchset-builder@local>
+Date: Wed, 23 Dec 2026 18:06:25 +0800
+Subject: [PATCH] Converge dual-machine patches: room thread view & read sync,
+ auto-parallel teammate dispatch, outbound ACP display-title guard, and
+ zero-rerender CSS zoom Markdown fullscreen reader
+
+---
+ packages/phone-protocol/src/outbound.ts       |   5 +
+ server/chief-of-staff.ts                      |   2 +-
+ server/coordinator.ts                         |   6 +-
+ server/direct-coordination.e2e.test.ts        |  30 +-
+ .../bridged.profiles.json                     | 132 ++--
+ .../bridged.tools-list.json                   |   2 +-
+ .../full.tools-list.json                      |   2 +-
+ .../agents-catalog-goldens/profiles.json      | 132 ++--
+ server/drivers/agents-catalog.ts              |   2 +-
+ server/host/room-jobs.test.ts                 |  21 +
+ server/host/room-jobs.ts                      |   8 +-
+ server/index.ts                               |  21 +-
+ server/runtime-coordinator.test.ts            |   7 +-
+ server/runtime-coordinator.ts                 |   3 +-
+ server/turn-outcome.test.ts                   |  14 +
+ server/turn-outcome.ts                        |  10 +-
+ shared/outbound.test.ts                       |   5 +
+ src/components/SidebarGroupThreadList.tsx     |   2 +-
+ .../room-decoupled-tabs-ide.dom.test.ts       |   6 +
+ .../workspace-explorer/EditorTabsPane.tsx     |   1 +
+ .../MarkdownPreviewPane.fullscreen.test.ts    | 269 ++++++++
+ .../MarkdownPreviewPane.tsx                   | 588 +++++++++++++++---
+ src/components/workspace-explorer/shared.tsx  |  29 +
+ src/hooks/use-read-shown-chat.dom.test.ts     |  27 +
+ src/hooks/use-read-shown-chat.ts              |   3 +-
+ src/lib/focus-message.ts                      |   2 +-
+ src/lib/shown-chat-unread.test.ts             |   8 +
+ src/lib/shown-chat-unread.ts                  |  11 +-
+ src/state/read-visible.ts                     |  11 +-
+ src/state/store.tsx                           |  36 +-
+ src/styles.css                                |   4 +
+ 31 files changed, 1136 insertions(+), 263 deletions(-)
+ create mode 100644 src/components/workspace-explorer/MarkdownPreviewPane.fullscreen.test.ts
+
+diff --git a/packages/phone-protocol/src/outbound.ts b/packages/phone-protocol/src/outbound.ts
+index a0f57d2..7179e2f 100644
+--- a/packages/phone-protocol/src/outbound.ts
++++ b/packages/phone-protocol/src/outbound.ts
+@@ -90,12 +90,17 @@ export function isReadOnlyTool(name: string): boolean {
+ /** The built-in agents server's X research tools only read X: x_post reads a post, it does not post one. */
+ const AGENTS_X_READS = /^(?:mcp__agents__|agents__|agents_)?x_(?:search|user_posts|post|profile)$/;
+ 
++/** Only real tool identifiers (e.g. GMAIL_SEND_EMAIL, mcp__server__tool, gmail.send) are tokenized as outbound verbs;
++ * free-form display titles such as file paths ("File .../.local/share/...") or shell command lines are never tool IDs. */
++const TOOL_IDENTIFIER = /^[A-Za-z0-9_.:-]+$/;
++
+ /** Does this tool send something to someone, or move money? */
+ export function isOutboundTool(name: string): boolean {
+   // A raw API call from the workbench can do anything an app tool can, and
+   // nothing here can read which; it is treated as a send.
+   if (name === "COMPOSIO_PROXY_EXECUTE" || RAW_API_ACTION.test(name)) return true;
+   if (AGENTS_X_READS.test(name)) return false;
++  if (!TOOL_IDENTIFIER.test(name)) return false;
+   const tokens = actionTokens(name);
+   if (tokens.length === 0) return false;
+   if (isReadOnlyTool(name)) return false;
+diff --git a/server/chief-of-staff.ts b/server/chief-of-staff.ts
+index 4a31435..cc9e5e4 100644
+--- a/server/chief-of-staff.ts
++++ b/server/chief-of-staff.ts
+@@ -63,7 +63,7 @@ export function chiefOfStaffPrompt(
+   }) : "";
+ 
+   const delegation = canDelegate
+-    ? "Use list_bots or list_room_targets for the live reachable roster. Use coordinate_bots to assign actual teammates concrete work, or with consult: true to ask them for advice; it returns at once and keeps you available to the user: give a clear, self-contained brief, then end your turn, and you resume automatically when their results return, success or failure. Say that work is assigned, not completed; only claim completion after the teammate's result has actually arrived, and if a teammate fails or stalls, tell the user plainly and decide the next step yourself. Leads can coordinate their own specialists. Do not poll or wait, send acknowledgements as new work, or substitute native helpers for named bots. On return, verify the requested outcome, resolve decisions within the user's scope, ask for concrete corrections with rework=true when needed, and return one consolidated answer. Consultations are advice, not proof that work or tests ran. A refusal from coordinate_bots means nothing was sent: fix what it names (usually the id: copy it from list_bots or your roster, or use a unique teammate name) and retry; never describe a handoff the tool did not accept."
++    ? "Use list_bots or list_room_targets for the live reachable roster. Use coordinate_bots to assign actual teammates concrete work, or with consult: true to ask them for advice; it returns at once and keeps you available to the user: give a clear, self-contained brief, then end your turn, and you resume automatically when their results return, success or failure. Separate calls to a teammate run in parallel; pass thread: \"standing\" or threadId for serial. Say that work is assigned, not completed; only claim completion after the teammate's result has actually arrived, and if a teammate fails or stalls, tell the user plainly and decide the next step yourself. Leads can coordinate their own specialists. Do not poll or wait, send acknowledgements as new work, or substitute native helpers for named bots. On return, verify the requested outcome, resolve decisions within the user's scope, ask for concrete corrections with rework=true when needed, and return one consolidated answer. Consultations are advice, not proof that work or tests ran. A refusal from coordinate_bots means nothing was sent: fix what it names (usually the id: copy it from list_bots or your roster, or use a unique teammate name) and retry; never describe a handoff the tool did not accept."
+     : "Your current engine cannot contact teammates. Be honest about that limitation and ask the user to choose a delegation-compatible engine before promising coordinated work.";
+ 
+   const isChief = !chief?.defaultBot || chief.chiefOfStaff === true;
+diff --git a/server/coordinator.ts b/server/coordinator.ts
+index c528b8c..fda90b6 100644
+--- a/server/coordinator.ts
++++ b/server/coordinator.ts
+@@ -13,9 +13,11 @@ export type CoordinateBotsCall = {
+   message: string;
+   reason?: string;
+   rework: boolean;
+-  /** "standing" (the conversation's work thread with each teammate; while a turn runs there, another idle one or a new one,
+-   * unless work it still waits on is there), "new", or the id of a thread the caller opened on that teammate. */
++  /** "standing" (the conversation's work thread with each teammate; when omitted, forks a parallel thread if busy or already
++   * delegated in this turn), "new" (always a fresh parallel thread), or the id of a thread the caller opened on that teammate. */
+   thread: string;
++  /** True when the caller explicitly passed `thread` (e.g. `thread: "standing"` to force serial queueing). */
++  threadExplicit?: boolean;
+   reply: "resume" | "none";
+   consult: boolean;
+   inMyFolder?: boolean;
+diff --git a/server/direct-coordination.e2e.test.ts b/server/direct-coordination.e2e.test.ts
+index 74d82fe..651b847 100644
+--- a/server/direct-coordination.e2e.test.ts
++++ b/server/direct-coordination.e2e.test.ts
+@@ -732,11 +732,11 @@ it.each<[string, NodeJS.ProcessEnv]>([
+   expect(closed.filter((now, at) => now && !closed[at - 1])).toHaveLength(1);
+ }, env), 60_000);
+ 
+-it("runs two assignments to one teammate from one turn in its thread, one after the other", () => fixture(async f => {
++it("runs two assignments to one teammate from one turn serially when thread standing is explicit", () => fixture(async f => {
+   f.plan[f.lead.id] = { turns: [{ reply: "Export implemented" }, { reply: "Benchmark finished" }] };
+   f.plan[f.chief.id] = { steps: [
+-    { arguments: { bot_ids: [f.lead.id], message: "Implement the CSV export" } },
+-    { arguments: { bot_ids: [f.lead.id], message: "Benchmark the exporter on the large fixture" } },
++    { arguments: { bot_ids: [f.lead.id], message: "Implement the CSV export", thread: "standing" } },
++    { arguments: { bot_ids: [f.lead.id], message: "Benchmark the exporter on the large fixture", thread: "standing" } },
+   ], reply: "Both assignments are out", resumeReply: "Both came back" };
+   await f.start();
+   expect((await f.wait()).status).toBe("settled");
+@@ -752,6 +752,30 @@ it("runs two assignments to one teammate from one turn in its thread, one after
+   expect(transcript).toContain("Benchmark the exporter");
+ }), 60_000);
+ 
++it("auto-parallelizes two distinct assignments to one teammate from one turn when thread is omitted", () => fixture(async f => {
++  const gate = join(f.session.info.dataDir, "same-turn-parallel.gate");
++  f.plan[f.lead.id] = { gateFile: gate, reply: "Done" };
++  f.plan[f.chief.id] = { steps: [
++    { arguments: { bot_ids: [f.lead.id], message: "Implement the CSV export" } },
++    { arguments: { bot_ids: [f.lead.id], message: "Benchmark the exporter on the large fixture" } },
++  ], reply: "Both assignments are out in parallel", resumeReply: "Both came back" };
++  const leadNodes = () => f.nodes().filter((node: any) => node.botId === f.lead.id);
++  try {
++    await f.start();
++    await expect.poll(() => leadNodes().map((node: any) => node.status), { timeout: 15_000 }).toEqual(["running", "running"]);
++    const [first, second] = leadNodes();
++    expect(second.threadId).not.toBe(first.threadId);
++    writeFileSync(gate, "go");
++    expect((await f.wait()).status).toBe("settled");
++    expect(leadNodes().map((node: any) => node.status)).toEqual(["completed", "completed"]);
++    const receipts = sendReceipts(f, f.chief.id);
++    expect(receipts.map((receipt: any) => receipt.threadId)).toEqual([first.threadId, second.threadId]);
++    expect(receipts[1].detail).toContain("in parallel");
++  } finally {
++    writeFileSync(gate, "go");
++  }
++}), 60_000);
++
+ it("starts a later send in a parallel work thread while the teammate's standing thread is busy, instead of queueing it", () => fixture(async f => {
+   const gate = join(f.session.info.dataDir, "first-assignment.gate");
+   f.plan[f.lead.id] = { gateFile: gate, reply: "Done" };
+diff --git a/server/drivers/agents-catalog-goldens/bridged.profiles.json b/server/drivers/agents-catalog-goldens/bridged.profiles.json
+index ecd4aca..f7d6438 100644
+--- a/server/drivers/agents-catalog-goldens/bridged.profiles.json
++++ b/server/drivers/agents-catalog-goldens/bridged.profiles.json
+@@ -1,7 +1,7 @@
+ {
+   "default": {
+-    "bytes": 18254,
+-    "sha256": "4bab6b5ff90556f6a04aed3c43a1af617d4ba3f6ec276d99b866c68b507cc63f",
++    "bytes": 18281,
++    "sha256": "5e741f8e7c43d364a2fdcfb74db95a07e132e289fb4c4355f52d37ba9141fc60",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -24,8 +24,8 @@
+     ]
+   },
+   "voice": {
+-    "bytes": 19035,
+-    "sha256": "7fd188501b163dbd175c5659813a0788b8879351aec29fb214dee07abc1e2587",
++    "bytes": 19062,
++    "sha256": "231447fd9e8c183cab6ccc5ec23c054fd49cf6af06417e0db90769ed40620e09",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -49,8 +49,8 @@
+     ]
+   },
+   "shared": {
+-    "bytes": 18294,
+-    "sha256": "0fec0bf180167c0186254c91297a9a4e448fcee391620e1c64d2be9854ed8784",
++    "bytes": 18321,
++    "sha256": "dea50cfeca9af60dcdd7f725a2d2600ac81506fe659df6cddc96f84892ab33d5",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -73,8 +73,8 @@
+     ]
+   },
+   "shared+voice": {
+-    "bytes": 19075,
+-    "sha256": "72e5c15ef29f1bf4339fd1b0ef9fcf930901a27043afc1ae4d785c1167c0671f",
++    "bytes": 19102,
++    "sha256": "4b9b3cb684a2c437e713067c2668385538e323721e54197a8bb9b11cc7615f7b",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -98,8 +98,8 @@
+     ]
+   },
+   "skills": {
+-    "bytes": 18281,
+-    "sha256": "3778854150f7c62ff2c7b9a78ca3b64fc15074cba89d4578ada4bd157cd25f2a",
++    "bytes": 18308,
++    "sha256": "f058340ca1527a92181ccca875f56dc5e3abdc513f080683e2b616ab9db9e2b6",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -122,8 +122,8 @@
+     ]
+   },
+   "skills+voice": {
+-    "bytes": 19062,
+-    "sha256": "b0e183878e4b866efc17d54903ebcbf21225fb19afc6f1287b98b7e869472eba",
++    "bytes": 19089,
++    "sha256": "06fb5686a3238d963b2e60c81f92f68a9499d6a200160bacdc6134b9337f69d9",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -147,8 +147,8 @@
+     ]
+   },
+   "skills+shared": {
+-    "bytes": 18321,
+-    "sha256": "0a19f77c374259051b2fcf2d9a2d01b01686ff6bb479082ea17f02ec6edf04df",
++    "bytes": 18348,
++    "sha256": "aafbf025c2cc3fe5fdf46132ba892c630d8a01f31fd4ddfad54cd67cf75e3ce4",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -171,8 +171,8 @@
+     ]
+   },
+   "skills+shared+voice": {
+-    "bytes": 19102,
+-    "sha256": "15d322aa6c9290bf53960b6083da5e4056518ba4f74fd4f3a736a24d61ce1cd3",
++    "bytes": 19129,
++    "sha256": "94d38a70b96bd7ecf2542620efb4829672322c2c910423211754e7848f82e1ce",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -196,8 +196,8 @@
+     ]
+   },
+   "non-chief": {
+-    "bytes": 18137,
+-    "sha256": "852b84f2c22a41964bb864676703f611a0f9d103ac64d0a9f1bc122de61dd3e3",
++    "bytes": 18164,
++    "sha256": "68599ac925b9cd8be361979c04585ded4b593af4a6e9421a86ff774bee2a0d53",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -220,8 +220,8 @@
+     ]
+   },
+   "voice+non-chief": {
+-    "bytes": 18918,
+-    "sha256": "98b61d5639ca0adec0d126eed3b79f1c7fa97ebccb5284670e387a802bc354df",
++    "bytes": 18945,
++    "sha256": "a39db0808f32be84e34d24f3690fbf98ccddee55beeb00597832873974c1e021",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -245,8 +245,8 @@
+     ]
+   },
+   "shared+non-chief": {
+-    "bytes": 18177,
+-    "sha256": "91320aad9d9d6bc17e7d48ffae8dc09a4ba06dd1822fe5ed0f3fec9271c69134",
++    "bytes": 18204,
++    "sha256": "9b024520d0386e560497efd648333b3f709e312283e0532fec6286281a5214df",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -269,8 +269,8 @@
+     ]
+   },
+   "shared+voice+non-chief": {
+-    "bytes": 18958,
+-    "sha256": "40134e0b744d2aee850f162172e063486882812c0b839e602e7bc3b051645d67",
++    "bytes": 18985,
++    "sha256": "609912c0fe726a1d6d48310fbb7ac0adc720a15db00bcb96d0ad0657d3119288",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -294,8 +294,8 @@
+     ]
+   },
+   "skills+non-chief": {
+-    "bytes": 18164,
+-    "sha256": "b7954abc982972eec7dc4840e58662d87428bff2e1111552116f02c3a71aeecc",
++    "bytes": 18191,
++    "sha256": "8487fd9cc785eef7b9422bb9bb6b861467e5dbada5eb40d2d94622623db685db",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -318,8 +318,8 @@
+     ]
+   },
+   "skills+voice+non-chief": {
+-    "bytes": 18945,
+-    "sha256": "53e4ad16aa7c52ee96e51477860956e904ca723aa6ba54ee8a4bc41bfdb67769",
++    "bytes": 18972,
++    "sha256": "f907946c2bd7f0f3aaa6670155c0472e0f5458781c2b2f7d6d4d5135492c1d43",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -343,8 +343,8 @@
+     ]
+   },
+   "skills+shared+non-chief": {
+-    "bytes": 18204,
+-    "sha256": "2c63cc38b8654ae5fad7bdc195c9f66a8ed8f3e3bca066a786de8d7919bc2fe4",
++    "bytes": 18231,
++    "sha256": "5f15770a16aa4113fb10fcf65c9dfe6833452136e702d7ee9b2ce69b61c1fe58",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -367,8 +367,8 @@
+     ]
+   },
+   "skills+shared+voice+non-chief": {
+-    "bytes": 18985,
+-    "sha256": "48146279e0f78eb4311b64a872fc48dede1fcc38c6e4f34d65c30519801e1d12",
++    "bytes": 19012,
++    "sha256": "d4c524a9301069a7b3b9eb9ede762d192754e980c24c5791595cfb327b5188ec",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -392,8 +392,8 @@
+     ]
+   },
+   "skills+shared+voice+cloud-home": {
+-    "bytes": 19118,
+-    "sha256": "9f1596df868e417516aa2ea4197973f50b1f34b80e8fde1e82c1d1509bd41bcf",
++    "bytes": 19145,
++    "sha256": "3a979e271cf4d3b55b16abdf3092e5b915adcc7eecce234d63e84a854e703a82",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -417,8 +417,8 @@
+     ]
+   },
+   "skills+shared+voice+non-chief+cloud-home": {
+-    "bytes": 19001,
+-    "sha256": "7350162efe6c9ebcd90b83731c05818782c3b879fda98bf0a0e5cadb88c97b5c",
++    "bytes": 19028,
++    "sha256": "5c059108ea9e7fb3935fc2dc94fa0db5401ae75e20062615973934d476546fd9",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -442,8 +442,8 @@
+     ]
+   },
+   "skills+shared+voice+x": {
+-    "bytes": 19163,
+-    "sha256": "4a10fd9efe2d7c6ffb0f4f50690dfbef3bdb89e0c73640f2243cb614dab61666",
++    "bytes": 19190,
++    "sha256": "4fb77d3ddbd0cbc91770be2cfd68a74eee4ed070d6d99aa6faaea37e8340efef",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -467,8 +467,8 @@
+     ]
+   },
+   "skills+shared+voice+x+team": {
+-    "bytes": 19163,
+-    "sha256": "4a10fd9efe2d7c6ffb0f4f50690dfbef3bdb89e0c73640f2243cb614dab61666",
++    "bytes": 19190,
++    "sha256": "4fb77d3ddbd0cbc91770be2cfd68a74eee4ed070d6d99aa6faaea37e8340efef",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -492,8 +492,8 @@
+     ]
+   },
+   "skills+shared+voice+x+team+images": {
+-    "bytes": 19191,
+-    "sha256": "b5faa1240dedb01ba7538f43127ba28fcdcbe0e3410f739b5451dca75881586a",
++    "bytes": 19218,
++    "sha256": "63f0e12d6a3c4411bf9cf759538db05d62680d7784df64d4168879ffe89f0c50",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -517,8 +517,8 @@
+     ]
+   },
+   "default+legacy-switches": {
+-    "bytes": 18254,
+-    "sha256": "4bab6b5ff90556f6a04aed3c43a1af617d4ba3f6ec276d99b866c68b507cc63f",
++    "bytes": 18281,
++    "sha256": "5e741f8e7c43d364a2fdcfb74db95a07e132e289fb4c4355f52d37ba9141fc60",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -541,8 +541,8 @@
+     ]
+   },
+   "default+mausbot": {
+-    "bytes": 18306,
+-    "sha256": "3c5e4b6d74564b5637646e5796b3a81845048d73bcfd49eb13dad2cf7dde45cd",
++    "bytes": 18333,
++    "sha256": "74afb4711492b354c5befc25f1935ee169d12018268bf6c813961baabfe0d0c1",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -565,8 +565,8 @@
+     ]
+   },
+   "skills+shared+voice+mausbot": {
+-    "bytes": 19154,
+-    "sha256": "bd392751908b53ce88e729d2005955f9ff21c122e27225563aad20038d0f0e33",
++    "bytes": 19181,
++    "sha256": "da497c7a652da897bf2ed49a556cf8b51a2dc897dc91ce1418178747f7462324",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -590,8 +590,8 @@
+     ]
+   },
+   "default+no-computer-pick": {
+-    "bytes": 17042,
+-    "sha256": "8911e9be75b3408f390a6ee15945037785d0e116838156ec696fdf6264443b62",
++    "bytes": 17069,
++    "sha256": "fa2753ff477ad1f16346377be2bf4c7af37c893aef048814e541177768622d54",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -613,8 +613,8 @@
+     ]
+   },
+   "default+room": {
+-    "bytes": 16971,
+-    "sha256": "a9bd1f4e84833118dc92b787161d0ad47842b33826e9ca5898e89ff388fc4238",
++    "bytes": 16998,
++    "sha256": "65d2bfc2a58fffff513f11755f51ce4f01c9a173ddd40119d28fcfc447e6f97a",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -636,8 +636,8 @@
+     ]
+   },
+   "non-chief+room": {
+-    "bytes": 16854,
+-    "sha256": "124958395cbbf93c29caca0ccf9de50bfe30ca211a3e0a03a2602f1b3c925042",
++    "bytes": 16881,
++    "sha256": "e6723a4e7b9a13bc9dcf6bd596bfa2e06c8f8d1181e2ffae7c8ee0830218f2be",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -659,8 +659,8 @@
+     ]
+   },
+   "default+images": {
+-    "bytes": 18282,
+-    "sha256": "10e7ac20153d2f17bb1c647d8e106d2f132b9a5128db54c1e6095364e0a487d2",
++    "bytes": 18309,
++    "sha256": "91f326eced21b776dad9c515d55efc294a7c609ccbf0d5fa355aa3bec4840902",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -683,8 +683,8 @@
+     ]
+   },
+   "skills+shared+voice+x+team+images+hosting": {
+-    "bytes": 20393,
+-    "sha256": "46a9fef4ac9216803c9053f10afb7c79c1d0e8685a09bee241ee8938da0bb1dd",
++    "bytes": 20420,
++    "sha256": "7148d194895cc61f2285a7a624e7e5139675332df8b2e1754aac31e72500a6c8",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -709,8 +709,8 @@
+     ]
+   },
+   "default+hosting": {
+-    "bytes": 19456,
+-    "sha256": "0bf645a6395a223edb2abaa55b2a8e315383319732b93f2c70afed85ca1783d3",
++    "bytes": 19483,
++    "sha256": "c52784e659ac13c986880440967db1266a584fc2c93921410c17d5de446f515d",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -734,8 +734,8 @@
+     ]
+   },
+   "skills+shared+voice+x+team+board": {
+-    "bytes": 19200,
+-    "sha256": "af68a2c4a8791bd5654fd0ae6342d081c77fd764934d4b500e97bd51605fa8f3",
++    "bytes": 19227,
++    "sha256": "99deeeb83f491cd534ae3c39d0f40e5a60bc9c7e654436733a9bd2362558291b",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -759,8 +759,8 @@
+     ]
+   },
+   "default+room+board": {
+-    "bytes": 17008,
+-    "sha256": "992d34cbb2dafd39de19ba0dbb5571bb27f13882bb07221c397fba552fb0a14f",
++    "bytes": 17035,
++    "sha256": "11fd90c79f719ac3db0bf98f1b526c46245fd1cf6537190ec1a018986c95e9fd",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -782,8 +782,8 @@
+     ]
+   },
+   "default+tools-off": {
+-    "bytes": 16597,
+-    "sha256": "01172255cde7ee4609bd0d3d0258b9333a408f1ba718377352e8d332329542a6",
++    "bytes": 16624,
++    "sha256": "96666d110e788cd9595f4b07e5b552516575cddc330f9274552421ba6b7b5915",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+diff --git a/server/drivers/agents-catalog-goldens/bridged.tools-list.json b/server/drivers/agents-catalog-goldens/bridged.tools-list.json
+index 87a56c0..51769d3 100644
+--- a/server/drivers/agents-catalog-goldens/bridged.tools-list.json
++++ b/server/drivers/agents-catalog-goldens/bridged.tools-list.json
+@@ -73,7 +73,7 @@
+           },
+           "thread": {
+             "type": "string",
+-            "description": "standing (default), new (its own history and run), or a threadId from your receipts or list_threads."
++            "description": "Omit to auto-parallelize across calls; new for a fresh parallel thread; standing or a threadId to queue serially in one thread."
+           },
+           "title": {
+             "type": "string",
+diff --git a/server/drivers/agents-catalog-goldens/full.tools-list.json b/server/drivers/agents-catalog-goldens/full.tools-list.json
+index d51996f..c51934f 100644
+--- a/server/drivers/agents-catalog-goldens/full.tools-list.json
++++ b/server/drivers/agents-catalog-goldens/full.tools-list.json
+@@ -157,7 +157,7 @@
+           },
+           "thread": {
+             "type": "string",
+-            "description": "standing (default), new (its own history and run), or a threadId from your receipts or list_threads."
++            "description": "Omit to auto-parallelize across calls; new for a fresh parallel thread; standing or a threadId to queue serially in one thread."
+           },
+           "title": {
+             "type": "string",
+diff --git a/server/drivers/agents-catalog-goldens/profiles.json b/server/drivers/agents-catalog-goldens/profiles.json
+index efb0861..e0c650b 100644
+--- a/server/drivers/agents-catalog-goldens/profiles.json
++++ b/server/drivers/agents-catalog-goldens/profiles.json
+@@ -1,7 +1,7 @@
+ {
+   "default": {
+-    "bytes": 61967,
+-    "sha256": "6011c38c815e4d14577b58e19a5f86ce949708bedc120a7c33b664590fce03b3",
++    "bytes": 61994,
++    "sha256": "632109724ffc047c471481005284852eed9b93f3795bc0d7ae0ce4cfbf9a1fcf",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -61,8 +61,8 @@
+     ]
+   },
+   "voice": {
+-    "bytes": 62748,
+-    "sha256": "05a41f3b0c13f1b8ad15a8d4b15a81745244bdf185705dbedd4307c8067d762a",
++    "bytes": 62775,
++    "sha256": "26b5d9cff70d6ecd9acf2d44abbe9e36282a2c306d59d1a003114992b3033b34",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -123,8 +123,8 @@
+     ]
+   },
+   "shared": {
+-    "bytes": 64232,
+-    "sha256": "43b27efadfb01892ba7444cc4f0e9254f91a6260a0a2ff2bbdb114c543cb7410",
++    "bytes": 64259,
++    "sha256": "d6ceadc56f13eaffae3bad690cca8c1e406746ed15ea1349272dc390a211ca47",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -186,8 +186,8 @@
+     ]
+   },
+   "shared+voice": {
+-    "bytes": 65013,
+-    "sha256": "562289e3a94c20bb71a5288b6be14b9fbedcaa593003237f62de18d73a0ec05e",
++    "bytes": 65040,
++    "sha256": "3546f9b39ac141fe8f0023e7db78fc4c41ab1ef5f6075333a77450b744e166ed",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -250,8 +250,8 @@
+     ]
+   },
+   "skills": {
+-    "bytes": 64390,
+-    "sha256": "97e826b1fe58d181fc8e24131cfe97bd234629b67e11f8b1a6bf8e1f8a128bbd",
++    "bytes": 64417,
++    "sha256": "cfc947dbd6064137008c2590848a37815566ac0a9d15c1197d20ba655a5c42b0",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -313,8 +313,8 @@
+     ]
+   },
+   "skills+voice": {
+-    "bytes": 65171,
+-    "sha256": "22c80b58bfa63a0c5d43ff9a744e04c3a30696cb196635981c23feb1d214d325",
++    "bytes": 65198,
++    "sha256": "6c5fe48281009d06df460e1451c2c7a36c11c9a11dd556b1a02aafa9d26433a2",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -377,8 +377,8 @@
+     ]
+   },
+   "skills+shared": {
+-    "bytes": 66655,
+-    "sha256": "7c8c6d81fd73c3c08d3386fdc51f01ddb2eb06d09b976fec3cefe65befc01098",
++    "bytes": 66682,
++    "sha256": "0446dd9d6d51a9d3a8bcb6e2d85531724a4d771fae25be4e23063ce1273df55b",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -442,8 +442,8 @@
+     ]
+   },
+   "skills+shared+voice": {
+-    "bytes": 67436,
+-    "sha256": "e57348cc7414d03f9a4113fd58b36ea85af4f5c6e79600d86c0d889e04e6939d",
++    "bytes": 67463,
++    "sha256": "cd65c7a6648993ab334fb805c1c8936c1aeee62943f75e61c02b898745254f27",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -508,8 +508,8 @@
+     ]
+   },
+   "non-chief": {
+-    "bytes": 53445,
+-    "sha256": "aab1fbdde251cb9b87bfb42fa150ad812361889c9a9b263872e2e68af38abe62",
++    "bytes": 53472,
++    "sha256": "fb14f8adb8842b66a01ad0f7e0760e9893946d8b470cf7efb352eccf8cbb4779",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -562,8 +562,8 @@
+     ]
+   },
+   "voice+non-chief": {
+-    "bytes": 54226,
+-    "sha256": "7a8beb011045942522e628235d0f270e44429ae95f385da8be2214978f535c16",
++    "bytes": 54253,
++    "sha256": "a775880f4cd17a040a71df8cef34e67ca777b851b9c4cf8d422dcdbbd2bfaed0",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -617,8 +617,8 @@
+     ]
+   },
+   "shared+non-chief": {
+-    "bytes": 55710,
+-    "sha256": "166f86cd0200b14b014d79fbdb52f8861377daa347305b53febf11522f087de5",
++    "bytes": 55737,
++    "sha256": "7212e5cbeb2d3c7b78b3935c93fe5e60b724a959e427a5b31b26faa8abec0f7b",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -673,8 +673,8 @@
+     ]
+   },
+   "shared+voice+non-chief": {
+-    "bytes": 56491,
+-    "sha256": "9240f3a2709a5fc57ada0990fabb2cd259d5f118092477420a96a2b7619294e4",
++    "bytes": 56518,
++    "sha256": "85e71ebb5757fa44a8e375f719ddcd7713366a775d27d23a5be56fd2504a341a",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -730,8 +730,8 @@
+     ]
+   },
+   "skills+non-chief": {
+-    "bytes": 55868,
+-    "sha256": "124c132d8d53d70d8e7bc6ee9db753a204c761cd068bd37560b16216cc020430",
++    "bytes": 55895,
++    "sha256": "36c455d1249cac80befbee8ef197236dc2e6e5a42fc6e1669c7cb973b53820f1",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -786,8 +786,8 @@
+     ]
+   },
+   "skills+voice+non-chief": {
+-    "bytes": 56649,
+-    "sha256": "cac2bd13aae1556ac6ade923ecebc0b37bae13dcf8575c1216c907d6f706c029",
++    "bytes": 56676,
++    "sha256": "c36da9482e03380fe22a400543a3441f765cd12ae582f5c4d29f180bd5a2f0fd",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -843,8 +843,8 @@
+     ]
+   },
+   "skills+shared+non-chief": {
+-    "bytes": 58133,
+-    "sha256": "388565adf12ede6fe4c130e20f100226a3a1d43ebc97cd7dd8cf94238a1de73a",
++    "bytes": 58160,
++    "sha256": "031c5c3a3fd18441b829cf414f3535502e92a3e660b47a05beef54804a7aba97",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -901,8 +901,8 @@
+     ]
+   },
+   "skills+shared+voice+non-chief": {
+-    "bytes": 58914,
+-    "sha256": "0511c67827e65510b306c3042692721e26a4510e66a7dfca4284e4104cbb92fc",
++    "bytes": 58941,
++    "sha256": "a063086babae807ced2a9e72bcb488e1034f6b71192e05489016a2f30a05c742",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -960,8 +960,8 @@
+     ]
+   },
+   "skills+shared+voice+cloud-home": {
+-    "bytes": 67192,
+-    "sha256": "4ffb2dadb5ac66c57d5264a3572a2acd7b24789bf29f686c33cd0fe61827b3c4",
++    "bytes": 67219,
++    "sha256": "7096140e5d770434ba91c7ffb70905ed1b249f713f6e5a52b44c38ebf2171141",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -1026,8 +1026,8 @@
+     ]
+   },
+   "skills+shared+voice+non-chief+cloud-home": {
+-    "bytes": 58670,
+-    "sha256": "f3086a8d437cb60d19e9ba910fa75f823f2556a3195c7699f76f90c5a5c9780e",
++    "bytes": 58697,
++    "sha256": "33b3b9dc99281046a44bf49463b4e1cca696322daa59e4e33e5662278006fb4b",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -1085,8 +1085,8 @@
+     ]
+   },
+   "skills+shared+voice+x": {
+-    "bytes": 71275,
+-    "sha256": "9674dd873d9663a807ed4c98bce4c3a99bd7b13ec096391fade47e270a924570",
++    "bytes": 71302,
++    "sha256": "658253c6f7abb96bc80eab176c5ff6314ad067fc7cbb04fd9b0605480daf07f5",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -1155,8 +1155,8 @@
+     ]
+   },
+   "skills+shared+voice+x+team": {
+-    "bytes": 71275,
+-    "sha256": "9674dd873d9663a807ed4c98bce4c3a99bd7b13ec096391fade47e270a924570",
++    "bytes": 71302,
++    "sha256": "658253c6f7abb96bc80eab176c5ff6314ad067fc7cbb04fd9b0605480daf07f5",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -1225,8 +1225,8 @@
+     ]
+   },
+   "skills+shared+voice+x+team+images": {
+-    "bytes": 73222,
+-    "sha256": "4b8af985f599f980ebb259951edf746f3693cef72bfb58f4522137618aa1b419",
++    "bytes": 73249,
++    "sha256": "013dfbb41374f9793209f2acc09e02f813784d486ca57c250247e66f2f65668d",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -1297,8 +1297,8 @@
+     ]
+   },
+   "default+legacy-switches": {
+-    "bytes": 61967,
+-    "sha256": "6011c38c815e4d14577b58e19a5f86ce949708bedc120a7c33b664590fce03b3",
++    "bytes": 61994,
++    "sha256": "632109724ffc047c471481005284852eed9b93f3795bc0d7ae0ce4cfbf9a1fcf",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -1358,8 +1358,8 @@
+     ]
+   },
+   "default+mausbot": {
+-    "bytes": 62618,
+-    "sha256": "cd264e8b8828cfd8c045f13468a3256f6e506eae2949ffe027a54984c9864bb1",
++    "bytes": 62645,
++    "sha256": "9fc89044107867df73d4bbe27263563cf3cefef7ac337764cd7eabc2168636bf",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -1421,8 +1421,8 @@
+     ]
+   },
+   "skills+shared+voice+mausbot": {
+-    "bytes": 68087,
+-    "sha256": "dda910a9c4bd19b62a3f32fbbc8f7b10f4048ab0dc466e344884903379eb5bbd",
++    "bytes": 68114,
++    "sha256": "e34218cabd7ad2db79aae82201db626a80f9e55f902b0f9e42604e4a15679644",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -1489,8 +1489,8 @@
+     ]
+   },
+   "default+no-computer-pick": {
+-    "bytes": 60755,
+-    "sha256": "06137679935fe22f298317b7a960e69e9b123382a7390075975167277ce9f2ea",
++    "bytes": 60782,
++    "sha256": "93a45d32c7e9c8d2d0a075d788e9fd78bf6b11b96745c10774d5c8a653537693",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -1549,8 +1549,8 @@
+     ]
+   },
+   "default+room": {
+-    "bytes": 57315,
+-    "sha256": "bfb5658985d7271500d5685a693c152a2ce603e9d62d709d723a818f2eed96a7",
++    "bytes": 57342,
++    "sha256": "754cafb6ca4dc636f7edb931a0c996e0cc358d5f5426c2a57d7b76912ccf2d74",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -1603,8 +1603,8 @@
+     ]
+   },
+   "non-chief+room": {
+-    "bytes": 48793,
+-    "sha256": "a31f766058a7304ad2ebe6e52d87d00b0b5ccde2e0a5f7db080b112258243e73",
++    "bytes": 48820,
++    "sha256": "a6cdfa1272e298ee1b24672772a7165e5cedebb7f914e44ff5b3e356ee349c5b",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -1650,8 +1650,8 @@
+     ]
+   },
+   "default+images": {
+-    "bytes": 63914,
+-    "sha256": "67f44ce768696a04f7f6560879d07058d7a4437728402314ea1b65da01a665e1",
++    "bytes": 63941,
++    "sha256": "78dfdfc310648f79a953e3744f8af8393397dce629442fdf397192cbbb5f3840",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -1713,8 +1713,8 @@
+     ]
+   },
+   "skills+shared+voice+x+team+images+hosting": {
+-    "bytes": 75085,
+-    "sha256": "5428ec67a1caa9f3f3e566631a98c07a4d904fcb106680174d38cdd139d9654b",
++    "bytes": 75112,
++    "sha256": "411d1c73418d38c728e019b4c88b6f7aea623b8d20a53c7a2d34c060b35dffa7",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -1787,8 +1787,8 @@
+     ]
+   },
+   "default+hosting": {
+-    "bytes": 63830,
+-    "sha256": "ac6310fd6016ed863fe27e82559d0a6354242603c1bc88092bcc7dabfbbf73f9",
++    "bytes": 63857,
++    "sha256": "4fea7bcdf838c955bb71604badbf6c48d51cce8657e77d5e9d64228b80fe75bb",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -1850,8 +1850,8 @@
+     ]
+   },
+   "skills+shared+voice+x+team+board": {
+-    "bytes": 73330,
+-    "sha256": "b12161ac18a8664dac040f91492ab4fe1a31e17d8b5d6510d1afd9a732be53f4",
++    "bytes": 73357,
++    "sha256": "11a5eb90b78c09f390bdc90ee8c44b396a228764118d3fe8fec0450054d51e76",
+     "tools": [
+       "tool_result_read",
+       "list_shared_computers",
+@@ -1923,8 +1923,8 @@
+     ]
+   },
+   "default+room+board": {
+-    "bytes": 59370,
+-    "sha256": "7447c4063945f1ad669972a0749644fa137a04fba04a4ef2751101af457e2f3a",
++    "bytes": 59397,
++    "sha256": "4304d29a335115b70686f1d6f015382ab7112eaa70ee62a2a1e616adcea6b9b6",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+@@ -1980,8 +1980,8 @@
+     ]
+   },
+   "default+tools-off": {
+-    "bytes": 57650,
+-    "sha256": "35ddb291add111483cd2be6bb21cbedce60421b59586bdd1caa6592d9c6bb3d2",
++    "bytes": 57677,
++    "sha256": "4b732f63aea58fda9f077f9ed4338d1e22928e16faf32060ba876fe59e399bdb",
+     "tools": [
+       "tool_result_read",
+       "list_room_targets",
+diff --git a/server/drivers/agents-catalog.ts b/server/drivers/agents-catalog.ts
+index 661a42b..210fed2 100644
+--- a/server/drivers/agents-catalog.ts
++++ b/server/drivers/agents-catalog.ts
+@@ -182,7 +182,7 @@ const TOOL_DEFINITIONS = withBatchToolSchemas([
+       message: { type: "string", minLength: 1, maxLength: MESSAGE_MAX, description: "The question or task; separate calls for different responsibilities." },
+       reason: { type: "string", maxLength: 200, description: "Optional one line for the person on why (shown as a chip)." },
+       rework: { type: "boolean", description: "True only to resend finished or failed work: a fix, a re-check or a retry." },
+-      thread: { type: "string", description: "standing (default), new (its own history and run), or a threadId from your receipts or list_threads." },
++      thread: { type: "string", description: "Omit to auto-parallelize across calls; new for a fresh parallel thread; standing or a threadId to queue serially in one thread." },
+       title: { type: "string", maxLength: 80, description: "With thread \"new\": its short sidebar name." }, in_my_folder: { type: "boolean", description: "Default true." },
+       reply: { type: "string", enum: ["resume", "none"], description: "none: a one-way notice; nothing comes back." },
+       consult: { type: "boolean", description: "True for a question answered from what they know, acting on nothing." },
+diff --git a/server/host/room-jobs.test.ts b/server/host/room-jobs.test.ts
+index 02f7a31..2ed61c2 100644
+--- a/server/host/room-jobs.test.ts
++++ b/server/host/room-jobs.test.ts
+@@ -244,4 +244,25 @@ describe("openLane busy-lane forking", () => {
+     const picked = jobs.openLane(room as never, "room-topic-1", "coder", sender, "Reuse free sibling");
+     expect(picked).toEqual({ threadId: "lane-free", title: "Studio · Free Lane", created: false });
+   });
++
++  it("forks a sibling roomLane even when the live node was delegated in the same turn, unless serial is requested", () => {
++    const laneA: FakeTask = {
++      threadId: "lane-a",
++      title: "Studio · Lane A",
++      openedBy: { botId: "lead", name: "Lead", threadId: "room-topic-1", kind: "work", roomLane: true, at: 1 },
++    };
++    const active = [{ id: "same-turn-node", botId: "coder", threadId: "lane-a", status: "queued" as const, parentId: "lead-turn" }];
++    const parallelWorld = setupLanes({ initial: { coder: [{ ...laneA }] }, active });
++    const forked = parallelWorld.jobs.openLane(room as never, "room-topic-1", "coder", sender, "Parallel task B", {
++      sentThisTurn: new Set(["same-turn-node"]),
++    });
++    expect(forked).toEqual({ threadId: "lane-1", title: "Studio · Parallel task B", created: true });
++
++    const serialWorld = setupLanes({ initial: { coder: [{ ...laneA }] }, active });
++    const serial = serialWorld.jobs.openLane(room as never, "room-topic-1", "coder", sender, "Serial follow-up", {
++      serial: true,
++      sentThisTurn: new Set(["same-turn-node"]),
++    });
++    expect(serial).toEqual({ threadId: "lane-a", title: "Studio · Lane A", created: false });
++  });
+ });
+diff --git a/server/host/room-jobs.ts b/server/host/room-jobs.ts
+index 49eee0c..6a40069 100644
+--- a/server/host/room-jobs.ts
++++ b/server/host/room-jobs.ts
+@@ -107,16 +107,18 @@ export function createRoomJobs({ store, coordinator, cfg, operations, speakerOf,
+     botId: string,
+     sender: { id: string; name: string },
+     brief: string,
+-    options?: { fresh?: boolean; sentThisTurn?: ReadonlySet<string> },
++    options?: { fresh?: boolean; serial?: boolean; sentThisTurn?: ReadonlySet<string> },
+   ) {
+     const laneIsBusy = (threadId: string) => Boolean(
+       isLaneBusy?.(botId, threadId)
+       || store.taskByThread(botId, threadId)?.busy
+-      || coordinator.active().some(n => live(n) && n.botId === botId && n.threadId === threadId && !options?.sentThisTurn?.has(n.id)),
++      || coordinator.active().some(n => live(n) && n.botId === botId && n.threadId === threadId),
+     );
+     const existing = options?.fresh
+       ? undefined
+-      : store.workThread(botId, sender.id, roomThreadId, true, (task) => !laneIsBusy(task.threadId));
++      : options?.serial
++        ? store.workThread(botId, sender.id, roomThreadId, true)
++        : store.workThread(botId, sender.id, roomThreadId, true, (task) => !laneIsBusy(task.threadId));
+     const snippet = brief.replace(/\s+/g, " ").trim().slice(0, 48);
+     const task = existing ?? store.createTask(botId, `${room.name} · ${snippet || "room job"}`, false, undefined,
+       { botId: sender.id, name: sender.name, threadId: roomThreadId, kind: "work", roomLane: true, at: Date.now() },
+diff --git a/server/index.ts b/server/index.ts
+index 85e07b8..4a8e27e 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -14363,12 +14363,18 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
+             if (forPerson) { if (forPerson.outcome === "failed") refused.push(forPerson.detail); else answeredForPerson.add(forPerson); receipts.push(forPerson); continue; }
+             const startedHere = (task: TaskRecord) => !CLOUD_TEAM || threadStarters.get(task.threadId) === opener, reachable = (task: TaskRecord) => outsideLineage.mayReach(address.threadId, task.threadId), standing = room || fresh ? undefined : workThreadFor(store, { botId: target.botId, botName: recipient.name, fromBotId: internalSender.id, fromThreadId: address.threadId, thread: call.thread, notice: mode === "notify", any: Boolean(post),
+               answering: coordinator.answersTo(internalCapability.roomHandoffId ?? generation), also: startedHere, reach: reachable });
+-            const continued = standing && !post && !call.answers && !call.rework && call.thread === "standing" ? besideBusy(store, standing, { botId: target.botId, fromBotId: internalSender.id, fromThreadId: address.threadId, fits: (task) => startedHere(task) && reachable(task), busy: (threadId) => threadBusy(target.botId, threadId), idle: (threadId) => !threadBusy(target.botId, threadId) && !coordinator.active().some((node) => node.botId === target.botId && node.threadId === threadId), full: botAtThreadCapacity(target.botId, undefined, true) || (botConcurrencyLimit(true) <= 1 && Boolean(activeGroupTurnForBot(target.botId))), keeps: (threadId) => [...internalCapability.delegatedThisTurn ?? []].some((id) => coordinator.node(id)?.threadId === threadId) || coordinator.outstandingDirect(address.threadId).some((node) => node.botId === target.botId && node.threadId === threadId) }) : standing; const relayed = EXTERNAL || post || (!call.answers && (room || fresh || mode === "consult")) ? undefined : await questionRouting.relay({ lends, sender: internalSender, senderThreadId: address.threadId,
++            const hasLiveInThread = (threadId: string) =>
++              threadBusy(target.botId, threadId)
++              || [...internalCapability.delegatedThisTurn ?? []].some((id) => { const n = coordinator.node(id); return n?.botId === target.botId && n.threadId === threadId; })
++              || coordinator.active().some((node) => node.botId === target.botId && node.threadId === threadId);
++            const explicitSerial = Boolean(call.threadExplicit && call.thread === "standing");
++            const continued = standing && !post && !call.answers && !call.rework && call.thread === "standing" && !explicitSerial ? besideBusy(store, standing, { botId: target.botId, fromBotId: internalSender.id, fromThreadId: address.threadId, fits: (task) => startedHere(task) && reachable(task), busy: hasLiveInThread, idle: (threadId) => !hasLiveInThread(threadId), full: botAtThreadCapacity(target.botId, undefined, true) || (botConcurrencyLimit(true) <= 1 && Boolean(activeGroupTurnForBot(target.botId))), keeps: () => false }) : standing; const relayed = EXTERNAL || post || (!call.answers && (room || fresh || mode === "consult")) ? undefined : await questionRouting.relay({ lends, sender: internalSender, senderThreadId: address.threadId,
+               senderNode: coordinator.node(internalCapability.roomHandoffId ?? generation), target: recipient, message: call.message, ...(call.answers ? { answers: call.answers } : {}), ...(standing ? { threadId: (continued ?? standing).threadId, ...(steersOwn ? { selected: true } : {}) } : {}),
+               ...(internalCapability.delegatedThisTurn ? { sentThisTurn: internalCapability.delegatedThisTurn } : {}) });
+             if (relayed) { if (relayed.outcome === "failed") refused.push(relayed.detail); receipts.push(relayed); continue; } if (post && !post.wake && standing) { receipts.push(leaveThreadPost(store, { from: internalSender, fromThreadId: address.threadId, deliveryId: post.deliveryId, text: call.message, to: recipient, task: standing, label: serverLine(threadLanguage(standing.threadId), "server.threads.posted", { bot: internalSender.name }) })); continue; } // no turn starts: its next run reads it
+             const lane = room && lanes ? roomJobs.openLane(room, target.threadId, target.botId, internalSender, call.message, {
+               fresh: call.thread === "new",
++              serial: explicitSerial,
+               sentThisTurn: internalCapability.delegatedThisTurn,
+             }) : undefined;
+             const via = lane ? "lane" : room ? "room" : "direct";
+@@ -14397,6 +14403,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
+               threadStarters.set(createdThread, opener); if (via === "direct" && !(fresh && call.title)) titleHandedThread(target.botId, createdThread, call.message, fresh ? "" : `@${internalSender.name} · `);
+               if (fresh && !EXTERNAL) internalCapability.openedThreads += 1;
+             }
++            const parallelDirect = via === "direct" && (fresh || Boolean(standing && !continued));
+             createdThread = undefined;
+             const title = via === "room" ? undefined : store.taskByThread(node.botId, node.threadId)?.title;
+             const finished: Partial<Record<HandoffView["status"], string>> = {
+@@ -14414,7 +14421,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
+                 : lane
+                   ? `runs in its own thread "${lane.title}", in parallel with the other room jobs; its result posts in this room and ${returns}`
+                   : title
+-                    ? `${outsideRoomNote(addressedRoom, via)}sent to "${title}"; it runs after anything still running there`
++                    ? parallelDirect
++                      ? `${outsideRoomNote(addressedRoom, via)}runs in its own thread "${title}" in parallel; ${returns}`
++                      : `${outsideRoomNote(addressedRoom, via)}sent to "${title}"; it runs after anything still running there`
+                     : "handed to the coordinator; the teammate's turn has not started yet"),
+               requestId: node.id,
+               ...(via === "room" ? {} : { threadId: node.threadId }),
+@@ -14499,17 +14508,19 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
+           message: z.string().trim().min(1).max(coordinateMessageMax),
+           reason: z.string().trim().max(200).optional(),
+           rework: z.boolean().default(false),
+-          thread: z.string().trim().min(1).max(128).default("standing"), title: z.string().trim().max(80).refine(fitsOnOneLine).optional(),
++          thread: z.string().trim().min(1).max(128).optional(), title: z.string().trim().max(80).refine(fitsOnOneLine).optional(),
+           reply: z.enum(["resume", "none"]).default("resume"),
+           consult: z.boolean().default(false),
+           inMyFolder: z.boolean().optional(),
+           done_when: z.string().trim().max(1000).optional(), answers: z.string().trim().min(1).max(128).optional(), files: handoffFilesSchema,
+         }).safeParse(await readInternalBody());
+         if (!parsed.success) return json(res, 400, { error: coordinateTooLong(parsed.error.issues) ?? `Provide 1-4 distinct botIds and a message of 1-${coordinateMessageMax} characters; thread is standing, new or the id of a thread you opened on that teammate, title one line of at most 80 characters, reply is resume or none, consult is a boolean, done_when at most 1000 characters, files at most 5 paths.` });
+-        const { groupId, botIds, message, reason, rework, thread, title, reply, consult, inMyFolder, done_when: doneWhen, answers, files: paths } = parsed.data;
++        const { groupId, botIds, message, reason, rework, thread: rawThread, title, reply, consult, inMyFolder, done_when: doneWhen, answers, files: paths } = parsed.data;
++        const threadExplicit = rawThread !== undefined;
++        const thread = rawThread ?? "standing";
+         const allowSharedHostHandoffFiles = !CLOUD_HOME && !HOSTED_WORKSPACE && fullAccessForSource(internalSender.id, internalCapability.threadId);
+         const callRun = activeRoutineRunForThread(internalCapability.threadId) ?? undefined, result = await handoffFiles.coordinate({ paths, answers, senderId: internalSender.id, recipients: botIds.length, saveOne: async (path) => { const vm = await attachmentVmForTurn(internalCapability); return saveTurnFile(internalCapability, internalSender.id, vm, path, undefined, true, allowSharedHostHandoffFiles && !vm); },
+-          send: (files) => coordinateBots({ groupId, botIds, message, reason: reason || undefined, rework, thread, title: title || undefined, reply, consult, inMyFolder, doneWhen: doneWhen || undefined, ...(answers ? { answers } : {}), ...(files ? { files } : {}), ...(thread === "new" ? { oneShot: true as const } : {}) }) }); refusedHandoffs.settled(internalCapability.threadId, internalSender, botIds, result.status, callRun);
++          send: (files) => coordinateBots({ groupId, botIds, message, reason: reason || undefined, rework, thread, threadExplicit, title: title || undefined, reply, consult, inMyFolder, doneWhen: doneWhen || undefined, ...(answers ? { answers } : {}), ...(files ? { files } : {}), ...(thread === "new" ? { oneShot: true as const } : {}) }) }); refusedHandoffs.settled(internalCapability.threadId, internalSender, botIds, result.status, callRun);
+         return json(res, result.status, result.body);
+       } if (method === "POST" && path === "/api/internal/post-to-thread") { const posted = await postToThread(await readInternalBody(), { senderId: internalSender.id, fromThreadId: internalCapability.threadId, store, coordinateBots, kept: (botId, threadId) => keepHandedThread(store, botId, threadId), waitsOn: (threadId) => threadWaitsOn(coordinator, internalCapability.roomHandoffId ?? internalCapability.generation, threadId) }); return json(res, posted.status, posted.body); }
+       if (method === "GET" && path === "/api/internal/room-targets") {
+diff --git a/server/runtime-coordinator.test.ts b/server/runtime-coordinator.test.ts
+index b591498..6b5adc3 100644
+--- a/server/runtime-coordinator.test.ts
++++ b/server/runtime-coordinator.test.ts
+@@ -91,10 +91,10 @@ const begun = (w: World, source: RoomAddress, generation: string, sourceText = "
+ };
+ 
+ const send = (w: World, source: RoomAddress, generation: string, parentId: string | undefined, target: RoomAddress, text: string,
+-  opts: { rework?: boolean; batchKey?: string; fanOut?: string; sourceText?: string } = {}) => {
++  opts: { rework?: boolean; batchKey?: string; fanOut?: string; sourceText?: string; thread?: "standing" | "new" } = {}) => {
+   if (!parentId) begun(w, source, generation, opts.sourceText);
+   return w.coordinator.enqueue(source, generation, parentId, target, text, { rework: opts.rework ?? false,
+-    requestBatchKey: opts.batchKey, ...(opts.fanOut ? { fanOut: opts.fanOut } : {}) });
++    requestBatchKey: opts.batchKey, ...(opts.fanOut ? { fanOut: opts.fanOut } : {}), ...(opts.thread ? { thread: opts.thread } : {}) });
+ };
+ 
+ const ended = (w: World, generation: string, ok = true) =>
+@@ -443,6 +443,8 @@ describe("RuntimeCoordinator: refusals in the legacy words", () => {
+     const again = send(w, chief, "gen-1", undefined, builder, "Also add a header row", { rework: true });
+     expect(again).toMatchObject({ duplicate: false, node: { status: "queued", text: "Also add a header row" } });
+     expect(again.node.id).not.toBe(node.id);
++    const freshParallel = send(w, chief, "gen-1", undefined, { ...builder, threadId: "builder-parallel-2" }, "Run an independent audit", { thread: "new" });
++    expect(freshParallel).toMatchObject({ duplicate: false, node: { status: "queued", text: "Run an independent audit", threadId: "builder-parallel-2" } });
+   });
+ 
+   it("refuses a room request that returns to an ancestor room", async () => {
+@@ -885,6 +887,7 @@ describe("RuntimeCoordinator: stops", () => {
+     const { node: b } = send(w, chief, "gen-1", undefined, inRoom("builder"), "Build it", { batchKey: "call-1" });
+     const { node: t } = send(w, chief, "gen-1", undefined, inRoom("tester"), "Build it", { batchKey: "call-1" });
+     const { node: other } = send(w, chief, "gen-1", undefined, inRoom("scout", "g1", "room-2"), "Scout it");
++    w.host.busyAnswer = node => node.botId === "tester";
+     w.coordinator.tick();
+     expect(w.coordinator.node(b.id)?.status).toBe("running");
+     expect(w.coordinator.node(t.id)?.status).toBe("queued");
+diff --git a/server/runtime-coordinator.ts b/server/runtime-coordinator.ts
+index 1dceece..fb408a0 100644
+--- a/server/runtime-coordinator.ts
++++ b/server/runtime-coordinator.ts
+@@ -293,7 +293,8 @@ export class RuntimeCoordinator implements Coordinator {
+     const limited = this.handoffLimit?.refusal(target.botId, () => this.live().filter(a => a.parentId !== undefined).length, parent.origin.kind === "person" ? "user" : "outside");
+     if (limited) throw new Error(limited);
+     if (mode === "work" && !rework && !own && siblings.some(c => c.mode === "work" && kindOf(c.assignee.destination.groupId, parent) === kind &&
+-      c.assignee.destination.groupId === target.groupId && c.assignee.botId === target.botId && c.status === "completed")) throw new Error(ALREADY_COMPLETED);
++      c.assignee.destination.groupId === target.groupId && c.assignee.botId === target.botId && c.status === "completed" &&
++      !(thread === "new" && c.assignee.destination.threadId !== target.threadId))) throw new Error(ALREADY_COMPLETED);
+     if (kind === "work" && target.groupId && lineage.some(n => n.assignee.destination.groupId === target.groupId)) throw new Error(ROOM_ANCESTOR);
+     // A bot's own threads wait on it by design and can never ask it back (the ancestor rule above), so no two bots can cross.
+     const waiting = own || mode === "notify" || target.groupId !== undefined ? undefined : this.waitingOn(source.botId, target.botId);
+diff --git a/server/turn-outcome.test.ts b/server/turn-outcome.test.ts
+index d162bb5..431951e 100644
+--- a/server/turn-outcome.test.ts
++++ b/server/turn-outcome.test.ts
+@@ -148,6 +148,20 @@ describe("outwardActions", () => {
+     expect(outwardActions([call("GMAIL_SEND_EMAIL", false), call("Bash", false, { input: "git push" }), user, said])).toEqual([]);
+     expect(outwardActions([])).toEqual([]);
+   });
++
++  it("does not misclassify ACP file/shell display titles containing .local/share/ while still catching wrapped outbound MCP tools", () => {
++    expect(outwardActions([
++      call("File ../../../../.local/share/app-runtime/VERSION.json", true),
++      call("ls -la ~/.local/share/app-runtime/", true),
++      call("PYTHONDONTWRITEBYTECODE=1 /Users/alice/.local/share/app-runtime/.venv/bin/python3 -B script.py", true),
++      call("Run invoke_subagent", true),
++      call("MCP Tool session_search", true),
++    ])).toEqual([]);
++    expect(outwardActions([
++      call("MCP Tool post_to_room", true),
++      call("Run publish_page", true),
++    ])).toEqual(["post_to_room", "publish_page"]);
++  });
+ });
+ 
+ describe("turnEvidence", () => {
+diff --git a/server/turn-outcome.ts b/server/turn-outcome.ts
+index 486ea66..ae7b052 100644
+--- a/server/turn-outcome.ts
++++ b/server/turn-outcome.ts
+@@ -98,6 +98,7 @@ export function stoppedTurnOutcome(input: {
+ }
+ 
+ const SHELL_TOOL = /^(?:mcp__[\w-]+?__)?(?:bash|shell|exec|run_command|execute_command|run_shell_command|run_terminal_cmd|terminal|COMPOSIO_REMOTE_BASH_TOOL)$/i;
++const DISPLAY_TOOL_PREFIX = /^(?:MCP Tool|Run)\s+([A-Za-z0-9_.:-]+)$/;
+ const GIT_OUTWARD = /\bgit\s+(commit|push)\b/g;
+ const MONEY_OUTWARD = /\b(pay|payment|charge|refund|transfer)\b/gi;
+ const ERROR_CHARS = 200;
+@@ -106,6 +107,12 @@ const ERRORS_KEPT = 3;
+ const toolRows = (rows: readonly Message[]) =>
+   rows.filter((row) => row.role === "bot" && row.kind === "activity" && row.tool !== undefined);
+ 
++function outboundToolCandidate(name: string): string {
++  const trimmed = name.trim();
++  const wrapped = DISPLAY_TOOL_PREFIX.exec(trimmed);
++  return wrapped ? wrapped[1]! : trimmed;
++}
++
+ /** The one outward-action classifier: the restart policy uses it so a cut turn that already acted never reruns. */
+ export function outwardActions(rows: readonly Message[]): string[] {
+   const labels: string[] = [];
+@@ -113,7 +120,8 @@ export function outwardActions(rows: readonly Message[]): string[] {
+   for (const row of toolRows(rows)) {
+     const tool = row.tool!;
+     if (tool.ok === false) continue;
+-    if (isOutboundTool(tool.name)) { add(tool.name); continue; }
++    const candidate = outboundToolCandidate(tool.name);
++    if (isOutboundTool(candidate)) { add(candidate); continue; }
+     if (!SHELL_TOOL.test(tool.name)) continue;
+     const command = [tool.input, tool.summary].filter((text): text is string => typeof text === "string").join("\n");
+     for (const git of command.matchAll(GIT_OUTWARD)) add(`git ${git[1]}`);
+diff --git a/shared/outbound.test.ts b/shared/outbound.test.ts
+index 5a05dfc..d766e83 100644
+--- a/shared/outbound.test.ts
++++ b/shared/outbound.test.ts
+@@ -77,6 +77,11 @@ describe("isOutboundTool", () => {
+       "Bash",
+       "Read",
+       "Edit",
++      // Free-form ACP display titles containing path segments like .local/share/ or shell commands are never outbound tool IDs.
++      "File ../../../../.local/share/app-runtime/VERSION.json",
++      "ls -la ~/.local/share/app-runtime/",
++      "python3 -c 'import os; print(\"/Users/alice/.local/share/app-runtime\")'",
++      "Run invoke_subagent",
+     ]) {
+       expect(isOutboundTool(name), name).toBe(false);
+     }
+diff --git a/src/components/SidebarGroupThreadList.tsx b/src/components/SidebarGroupThreadList.tsx
+index b540fc1..079e4ef 100644
+--- a/src/components/SidebarGroupThreadList.tsx
++++ b/src/components/SidebarGroupThreadList.tsx
+@@ -52,7 +52,7 @@ export function GroupThreadList({ group, selected, query = "" }: { group: Group;
+   const actions = useMemo(() => ({
+     onSelect: (task: { threadId: string }) => {
+       if (task.threadId !== latest.current.threadId) dispatch({ type: "switchGroupTask", groupId, threadId: task.threadId });
+-      else dispatch({ type: "select", id: groupId });
++      else dispatch({ type: "select", id: groupId, roomView: "thread" });
+     },
+     ...roomThreadRowActions(groupId, dispatch),
+   }), [groupId, dispatch]);
+diff --git a/src/components/room-decoupled-tabs-ide.dom.test.ts b/src/components/room-decoupled-tabs-ide.dom.test.ts
+index 91bd3b7..978b188 100644
+--- a/src/components/room-decoupled-tabs-ide.dom.test.ts
++++ b/src/components/room-decoupled-tabs-ide.dom.test.ts
+@@ -283,6 +283,12 @@ describe("decoupled room pages, first-class room top tabs, split view, and room
+     expect(threadLeft.roomViewByGroup["core-room"]).toBe("thread");
+     expect(threadLeft.forkPanel).toEqual(openedRight.forkPanel);
+ 
++    // Re-selecting the room without an explicit roomView (e.g. window focus read sync) stays in "thread" instead of jumping back to Room Home
++    const refocused = reducer(threadLeft, { type: "select", id: "core-room" });
++    expect(refocused.roomViewByGroup["core-room"]).toBe("thread");
++    const explicitHome = reducer(refocused, { type: "select", id: "core-room", roomView: "home" });
++    expect(explicitHome.roomViewByGroup["core-room"]).toBe("home");
++
+     // Opening Room Home in right pane sets loading: false immediately
+     const roomHomeRight = reducer(threadLeft, {
+       type: "openForkPanel",
+diff --git a/src/components/workspace-explorer/EditorTabsPane.tsx b/src/components/workspace-explorer/EditorTabsPane.tsx
+index 22957c3..3a85829 100644
+--- a/src/components/workspace-explorer/EditorTabsPane.tsx
++++ b/src/components/workspace-explorer/EditorTabsPane.tsx
+@@ -694,6 +694,7 @@ export const EditorTabsPane = memo(function EditorTabsPane({
+           <MarkdownPreviewPane
+             botId={botId}
+             tabPath={activeTab.path}
++            tabName={activeTab.name}
+             activeTabRoot={activeTabRoot}
+             text={activeTab.dirty ? activeTab.draft : activeTab.data.content}
+             editable={activeTab.data.editable}
+diff --git a/src/components/workspace-explorer/MarkdownPreviewPane.fullscreen.test.ts b/src/components/workspace-explorer/MarkdownPreviewPane.fullscreen.test.ts
+new file mode 100644
+index 0000000..322a0c7
+--- /dev/null
++++ b/src/components/workspace-explorer/MarkdownPreviewPane.fullscreen.test.ts
+@@ -0,0 +1,269 @@
++// @vitest-environment happy-dom
++import { createContext, createElement } from "react";
++import { flushSync } from "react-dom";
++import { createRoot, type Root } from "react-dom/client";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++
++let chatMarkdownRenderCount = 0;
++
++vi.mock("../ChatMarkdown", () => ({
++  ChatMarkdown: ({ text }: { text: string }) => {
++    chatMarkdownRenderCount += 1;
++    return createElement(
++      "div",
++      { className: "chat-md", "data-testid": "mock-markdown" },
++      text,
++      createElement("img", { src: "https://example.com/diagram.png", alt: "Sample Diagram" }),
++    );
++  },
++  ensureChatKatex: () => Promise.resolve(),
++  auditChatMarkdownLatex: () => ({ totalFormulas: 0, displayCount: 0, inlineCount: 0, macroCount: 0, issues: [] }),
++  MarkdownMediaContext: createContext(null),
++}));
++
++import { NativeOcclusionRegistry } from "@/lib/native-view-obscured";
++import { MarkdownPreviewPane } from "./MarkdownPreviewPane";
++import {
++  clampMarkdownDocScale,
++  MD_DOC_SCALE_KEY,
++  MD_DOC_SCALE_MAX,
++  MD_DOC_SCALE_MIN,
++  readExplorerMarkdownScale,
++  writeExplorerMarkdownScale,
++} from "./shared";
++
++describe("MarkdownPreviewPane zoom & fullscreen reader", () => {
++  let root: Root;
++  let host: HTMLDivElement;
++  let toolbarSlot: HTMLDivElement;
++  let scrollContainer: HTMLDivElement;
++  let storageMap: Map<string, string>;
++
++  beforeEach(() => {
++    chatMarkdownRenderCount = 0;
++    storageMap = new Map<string, string>();
++    vi.stubGlobal("localStorage", {
++      getItem: (key: string) => storageMap.get(key) ?? null,
++      setItem: (key: string, value: string) => void storageMap.set(key, value),
++      removeItem: (key: string) => void storageMap.delete(key),
++    });
++
++    host = document.createElement("div");
++    toolbarSlot = document.createElement("div");
++    scrollContainer = document.createElement("div");
++    scrollContainer.setAttribute("data-testid", "explorer-content-body");
++    host.append(toolbarSlot, scrollContainer);
++    document.body.append(host);
++    root = createRoot(scrollContainer);
++  });
++
++  afterEach(() => {
++    flushSync(() => root.unmount());
++    host.remove();
++    vi.restoreAllMocks();
++    vi.unstubAllGlobals();
++  });
++
++  const renderPane = (overrides: Partial<{ botId: string; tabPath: string; tabName: string; text: string }> = {}) => {
++    flushSync(() =>
++      root.render(
++        createElement(MarkdownPreviewPane, {
++          botId: overrides.botId ?? "bot-1",
++          tabPath: overrides.tabPath ?? "docs/guide.md",
++          tabName: overrides.tabName ?? "guide.md",
++          activeTabRoot: "/Users/me/project",
++          text: overrides.text ?? "# Guide\n\nHello world",
++          editable: true,
++          toolbarSlot,
++          onJumpToEditorLine: vi.fn(),
++        }),
++      ),
++    );
++  };
++
++  it("clamps and persists document scale helpers within 50%-250%", () => {
++    expect(MD_DOC_SCALE_MIN).toBe(0.5);
++    expect(MD_DOC_SCALE_MAX).toBe(2.5);
++    expect(clampMarkdownDocScale(Number.NaN)).toBe(1);
++    expect(clampMarkdownDocScale(0.2)).toBe(0.5);
++    expect(clampMarkdownDocScale(3.5)).toBe(2.5);
++    expect(clampMarkdownDocScale(1.1 + 0.1)).toBe(1.2);
++
++    expect(readExplorerMarkdownScale()).toBe(1);
++    writeExplorerMarkdownScale(2.3);
++    expect(storageMap.get(MD_DOC_SCALE_KEY)).toBe("2.3");
++    expect(readExplorerMarkdownScale()).toBe(2.3);
++
++    storageMap.set(MD_DOC_SCALE_KEY, "5.0");
++    expect(readExplorerMarkdownScale()).toBe(2.5);
++  });
++
++  it("updates CSS zoom and --explorer-md-scale with 0 ChatMarkdown re-renders", () => {
++    renderPane();
++    expect(chatMarkdownRenderCount).toBe(1);
++
++    const preview = scrollContainer.querySelector<HTMLDivElement>('[data-testid="explorer-markdown-preview"]')!;
++    const incBtn = toolbarSlot.querySelector<HTMLButtonElement>('[data-testid="explorer-md-scale-increase"]')!;
++    const decBtn = toolbarSlot.querySelector<HTMLButtonElement>('[data-testid="explorer-md-scale-decrease"]')!;
++    const resetBtn = toolbarSlot.querySelector<HTMLButtonElement>('[data-testid="explorer-md-scale-reset"]')!;
++
++    expect(resetBtn.textContent).toBe("100%");
++    expect(preview.style.getPropertyValue("--explorer-md-scale")).toBe("1");
++    expect(preview.style.zoom).toBe("1");
++
++    flushSync(() => incBtn.click());
++    expect(resetBtn.textContent).toBe("110%");
++    expect(preview.style.getPropertyValue("--explorer-md-scale")).toBe("1.1");
++    expect(preview.style.zoom).toBe("1.1");
++    expect(storageMap.get(MD_DOC_SCALE_KEY)).toBe("1.1");
++    expect(chatMarkdownRenderCount).toBe(1);
++
++    for (let i = 0; i < 6; i += 1) flushSync(() => decBtn.click());
++    expect(resetBtn.textContent).toBe("50%");
++    expect(decBtn.disabled).toBe(true);
++    expect(preview.style.zoom).toBe("0.5");
++    expect(chatMarkdownRenderCount).toBe(1);
++
++    flushSync(() => resetBtn.click());
++    expect(resetBtn.textContent).toBe("100%");
++    expect(preview.style.zoom).toBe("1");
++
++    for (let i = 0; i < 15; i += 1) flushSync(() => incBtn.click());
++    expect(resetBtn.textContent).toBe("250%");
++    expect(incBtn.disabled).toBe(true);
++    expect(preview.style.zoom).toBe("2.5");
++    expect(chatMarkdownRenderCount).toBe(1);
++  });
++
++  it("moves single docMountNode across embedded/fullscreen and toggles width with 0 ChatMarkdown re-renders", () => {
++    renderPane();
++    expect(chatMarkdownRenderCount).toBe(1);
++
++    const openBtn = toolbarSlot.querySelector<HTMLButtonElement>('[data-testid="explorer-md-fullscreen"]')!;
++    flushSync(() => openBtn.click());
++
++    const reader = document.body.querySelector<HTMLDivElement>('[data-testid="explorer-md-fullscreen-reader"]')!;
++    expect(reader).not.toBeNull();
++    expect(reader.className).toContain("z-[80]");
++    expect(reader.hasAttribute("data-native-view-overlay")).toBe(true);
++    expect(NativeOcclusionRegistry.size).toBeGreaterThan(0);
++    expect(reader.querySelector("header")!.className).not.toMatch(/backdrop-blur|backdrop-filter/);
++    expect(reader.textContent).toContain("guide.md");
++    expect(reader.querySelector('[data-testid="mock-markdown"]')).not.toBeNull();
++    expect(chatMarkdownRenderCount).toBe(1);
++
++    const content = reader.querySelector<HTMLDivElement>('[data-testid="explorer-md-fullscreen-content"]')!;
++    expect(content.className).toContain("max-w-[880px]");
++
++    const widthBtn = reader.querySelector<HTMLButtonElement>('[data-testid="explorer-md-fullscreen-width"]')!;
++    flushSync(() => widthBtn.click());
++    expect(content.className).toContain("max-w-none");
++    expect(chatMarkdownRenderCount).toBe(1);
++
++    const closeBtn = reader.querySelector<HTMLButtonElement>('[data-testid="explorer-md-fullscreen-close"]')!;
++    flushSync(() => closeBtn.click());
++    expect(document.body.querySelector('[data-testid="explorer-md-fullscreen-reader"]')).toBeNull();
++    expect(NativeOcclusionRegistry.size).toBe(0);
++    expect(scrollContainer.querySelector('[data-testid="mock-markdown"]')).not.toBeNull();
++    expect(chatMarkdownRenderCount).toBe(1);
++  });
++
++  it("auto-exits fullscreen when tabPath or botId changes", async () => {
++    renderPane({ botId: "bot-1", tabPath: "docs/a.md", tabName: "a.md" });
++    flushSync(() => toolbarSlot.querySelector<HTMLButtonElement>('[data-testid="explorer-md-fullscreen"]')!.click());
++    expect(document.body.querySelector('[data-testid="explorer-md-fullscreen-reader"]')).not.toBeNull();
++
++    renderPane({ botId: "bot-1", tabPath: "docs/b.md", tabName: "b.md" });
++    await vi.waitFor(() => {
++      expect(document.body.querySelector('[data-testid="explorer-md-fullscreen-reader"]')).toBeNull();
++    });
++
++    flushSync(() => toolbarSlot.querySelector<HTMLButtonElement>('[data-testid="explorer-md-fullscreen"]')!.click());
++    expect(document.body.querySelector('[data-testid="explorer-md-fullscreen-reader"]')).not.toBeNull();
++
++    renderPane({ botId: "bot-2", tabPath: "docs/b.md", tabName: "b.md" });
++    await vi.waitFor(() => {
++      expect(document.body.querySelector('[data-testid="explorer-md-fullscreen-reader"]')).toBeNull();
++    });
++  });
++
++  it("defers Escape to MarkdownMediaViewer before closing fullscreen reader", () => {
++    renderPane();
++    flushSync(() => toolbarSlot.querySelector<HTMLButtonElement>('[data-testid="explorer-md-fullscreen"]')!.click());
++
++    const reader = document.body.querySelector<HTMLDivElement>('[data-testid="explorer-md-fullscreen-reader"]')!;
++    const mediaBtn = reader.querySelector<HTMLButtonElement>('[data-testid="explorer-media-viewer"]')!;
++    expect(mediaBtn.disabled).toBe(false);
++    flushSync(() => mediaBtn.click());
++
++    expect(document.body.querySelector('[data-testid="markdown-media-viewer"]')).not.toBeNull();
++
++    flushSync(() => {
++      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
++    });
++    expect(document.body.querySelector('[data-testid="markdown-media-viewer"]')).toBeNull();
++    expect(document.body.querySelector('[data-testid="explorer-md-fullscreen-reader"]')).not.toBeNull();
++
++    flushSync(() => {
++      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
++    });
++    expect(document.body.querySelector('[data-testid="explorer-md-fullscreen-reader"]')).toBeNull();
++  });
++
++  it("supports keyboard zoom shortcuts and ctrl+wheel pinch zoom with 0 ChatMarkdown re-renders", async () => {
++    renderPane();
++    expect(chatMarkdownRenderCount).toBe(1);
++
++    const makeCtrlWheel = (deltaY: number) => {
++      const ev = new WheelEvent("wheel", { deltaY, ctrlKey: true, cancelable: true, bubbles: true });
++      if (!ev.ctrlKey) {
++        Object.defineProperty(ev, "ctrlKey", { value: true, configurable: true });
++      }
++      return ev;
++    };
++
++    await vi.waitFor(() => {
++      const wheelIn = makeCtrlWheel(-100);
++      flushSync(() => {
++        scrollContainer.dispatchEvent(wheelIn);
++      });
++      expect(wheelIn.defaultPrevented).toBe(true);
++    });
++    expect(toolbarSlot.querySelector('[data-testid="explorer-md-scale-reset"]')?.textContent).toBe("110%");
++    expect(chatMarkdownRenderCount).toBe(1);
++
++    // Debounced localStorage write flushes after 150ms
++    await vi.waitFor(() => {
++      expect(storageMap.get(MD_DOC_SCALE_KEY)).toBe("1.1");
++    });
++
++    flushSync(() => toolbarSlot.querySelector<HTMLButtonElement>('[data-testid="explorer-md-fullscreen"]')!.click());
++    const reader = document.body.querySelector<HTMLDivElement>('[data-testid="explorer-md-fullscreen-reader"]')!;
++
++    await vi.waitFor(() => {
++      flushSync(() => {
++        window.dispatchEvent(new KeyboardEvent("keydown", { key: "=", metaKey: true, cancelable: true, bubbles: true }));
++      });
++      expect(reader.querySelector('[data-testid="explorer-md-scale-reset"]')?.textContent).toBe("120%");
++    });
++
++    flushSync(() => {
++      window.dispatchEvent(new KeyboardEvent("keydown", { key: "-", ctrlKey: true, cancelable: true, bubbles: true }));
++    });
++    expect(reader.querySelector('[data-testid="explorer-md-scale-reset"]')?.textContent).toBe("110%");
++
++    flushSync(() => {
++      window.dispatchEvent(new KeyboardEvent("keydown", { key: "0", metaKey: true, cancelable: true, bubbles: true }));
++    });
++    expect(reader.querySelector('[data-testid="explorer-md-scale-reset"]')?.textContent).toBe("100%");
++
++    const fullscreenBody = reader.querySelector<HTMLDivElement>('[data-testid="explorer-md-fullscreen-body"]')!;
++    const wheelOut = makeCtrlWheel(100);
++    flushSync(() => {
++      fullscreenBody.dispatchEvent(wheelOut);
++    });
++    expect(wheelOut.defaultPrevented).toBe(true);
++    expect(reader.querySelector('[data-testid="explorer-md-scale-reset"]')?.textContent).toBe("90%");
++    expect(chatMarkdownRenderCount).toBe(1);
++  });
++});
+diff --git a/src/components/workspace-explorer/MarkdownPreviewPane.tsx b/src/components/workspace-explorer/MarkdownPreviewPane.tsx
+index eac9386..369ec75 100644
+--- a/src/components/workspace-explorer/MarkdownPreviewPane.tsx
++++ b/src/components/workspace-explorer/MarkdownPreviewPane.tsx
+@@ -1,7 +1,9 @@
+ import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+ import { createPortal } from "react-dom";
+-import { Images } from "lucide-react";
++import { Images, Maximize2, Minimize2, Minus, MoveHorizontal, Plus } from "lucide-react";
+ import { cn } from "@/lib/cn";
++import { copyText } from "@/lib/copy-text";
++import { initialDesktopCapabilities } from "@/lib/desktop";
+ import { mayHoldMath } from "@/lib/markdown-stream-blocks";
+ import { explorerText, resolveMarkdownWorkspaceImagePath } from "@/lib/workspace-explorer";
+ import {
+@@ -12,16 +14,24 @@ import {
+   type LatexAuditReport,
+   type MarkdownMediaContextValue,
+ } from "../ChatMarkdown";
++import { Layer, useIsTopLayer } from "../Layer";
+ import { MarkdownMediaViewer, type MarkdownMediaItem } from "../MarkdownMediaViewer";
+ import {
++  clampMarkdownDocScale,
+   EMPTY_LATEX_AUDIT,
+   FULL_LATEX_KEY,
+   MATH_SCALE_STEPS,
++  MD_DOC_SCALE_MAX,
++  MD_DOC_SCALE_MIN,
++  MD_DOC_SCALE_STEP,
+   quickTextSignature,
+   readExplorerBool,
++  readExplorerMarkdownScale,
+   readExplorerMathScale,
+   RENDER_LATEX_FENCES_KEY,
++  useIsomorphicLayoutEffect,
+   writeExplorerBool,
++  writeExplorerMarkdownScale,
+   writeExplorerMathScale,
+ } from "./shared";
+ 
+@@ -103,6 +113,7 @@ function collectMarkdownMedia(container: HTMLElement | null): CollectedMarkdownM
+ export interface MarkdownPreviewPaneProps {
+   botId: string;
+   tabPath: string;
++  tabName?: string;
+   activeTabRoot: string | undefined;
+   text: string;
+   editable: boolean;
+@@ -110,25 +121,163 @@ export interface MarkdownPreviewPaneProps {
+   onJumpToEditorLine: (lineNumber: number) => void;
+ }
+ 
++const IsolatedMarkdownBody = memo(function IsolatedMarkdownBody({
++  text,
++  fullLatex,
++  renderLatexFences,
++  mediaContextValue,
++}: {
++  text: string;
++  fullLatex: boolean;
++  renderLatexFences: boolean;
++  mediaContextValue: MarkdownMediaContextValue;
++}) {
++  return (
++    <MarkdownMediaContext.Provider value={mediaContextValue}>
++      <ChatMarkdown
++        text={text}
++        fullLatex={fullLatex}
++        renderLatexFences={renderLatexFences}
++        cacheable={false}
++      />
++    </MarkdownMediaContext.Provider>
++  );
++});
++
++const DocScaleControls = memo(function DocScaleControls({
++  getScale,
++  subscribeScale,
++  onAdjust,
++  onReset,
++}: {
++  getScale: () => number;
++  subscribeScale: (listener: (scale: number) => void) => () => void;
++  onAdjust: (delta: number) => void;
++  onReset: () => void;
++}) {
++  const [scale, setScale] = useState<number>(getScale);
++
++  useEffect(() => subscribeScale(setScale), [subscribeScale]);
++
++  return (
++    <div className="inline-flex items-center gap-0.5 font-mono text-[11px] tabular-nums">
++      <button
++        type="button"
++        data-testid="explorer-md-scale-decrease"
++        disabled={scale <= MD_DOC_SCALE_MIN}
++        onClick={() => onAdjust(-MD_DOC_SCALE_STEP)}
++        aria-label={explorerText("缩小文档", "Zoom out document")}
++        title={explorerText("缩小文档 (⌘-)", "Zoom out document (⌘-)")}
++        className="inline-flex items-center justify-center rounded p-0.5 text-ink-tertiary transition-colors hover:bg-ink/[0.04] hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60 disabled:opacity-35"
++      >
++        <Minus size={11} aria-hidden="true" />
++      </button>
++      <button
++        type="button"
++        data-testid="explorer-md-scale-reset"
++        onClick={onReset}
++        aria-label={explorerText("重置文档缩放为 100%", "Reset document zoom to 100%")}
++        title={explorerText("点击重置为 100% (⌘0)", "Click to reset to 100% (⌘0)")}
++        className={cn(
++          "rounded px-1 py-0.5 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
++          Math.abs(scale - 1) > 0.005
++            ? "font-medium text-accent hover:bg-accent/10"
++            : "text-ink-tertiary hover:bg-ink/[0.04] hover:text-ink",
++        )}
++      >
++        {Math.round(scale * 100)}%
++      </button>
++      <button
++        type="button"
++        data-testid="explorer-md-scale-increase"
++        disabled={scale >= MD_DOC_SCALE_MAX}
++        onClick={() => onAdjust(MD_DOC_SCALE_STEP)}
++        aria-label={explorerText("放大文档", "Zoom in document")}
++        title={explorerText("放大文档 (⌘+)", "Zoom in document (⌘+)")}
++        className="inline-flex items-center justify-center rounded p-0.5 text-ink-tertiary transition-colors hover:bg-ink/[0.04] hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60 disabled:opacity-35"
++      >
++        <Plus size={11} aria-hidden="true" />
++      </button>
++    </div>
++  );
++});
++
++function FullscreenReaderKeyboardGuard({
++  mediaViewerOpen,
++  onExit,
++  onAdjustScale,
++  onResetScale,
++}: {
++  mediaViewerOpen: boolean;
++  onExit: () => void;
++  onAdjustScale: (delta: number) => void;
++  onResetScale: () => void;
++}) {
++  const isTopLayer = useIsTopLayer();
++  useEffect(() => {
++    const onKeyDown = (event: globalThis.KeyboardEvent) => {
++      if (mediaViewerOpen || !isTopLayer()) return;
++      if (event.key === "Escape") {
++        event.preventDefault();
++        event.stopPropagation();
++        onExit();
++        return;
++      }
++      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
++      if (event.key === "=" || event.key === "+") {
++        event.preventDefault();
++        onAdjustScale(MD_DOC_SCALE_STEP);
++      } else if (event.key === "-" || event.key === "_") {
++        event.preventDefault();
++        onAdjustScale(-MD_DOC_SCALE_STEP);
++      } else if (event.key === "0") {
++        event.preventDefault();
++        onResetScale();
++      }
++    };
++    window.addEventListener("keydown", onKeyDown);
++    return () => window.removeEventListener("keydown", onKeyDown);
++  }, [mediaViewerOpen, isTopLayer, onExit, onAdjustScale, onResetScale]);
++  return null;
++}
++
+ /**
+  * Isolated Markdown + KaTeX + Media Gallery preview pane.
+  * Owns `mathScale`, `fullLatexMode`, `renderLatexFences`, `latexPanelOpen`,
+  * `katexLoadedNonce`, `justCopiedFormula`, `deferredLatexAudit`,
+  * debounced `markdownMediaCount`, and `mediaViewerState` so none of these
+  * trigger re-renders in the parent shell, file tree, or editor tabs.
++ * Document zoom (`docScaleRef`) and fullscreen portal mounting (`docMountNode`)
++ * are also isolated so zooming and entering/exiting fullscreen cause 0
++ * re-renders of `ChatMarkdown`.
+  */
+ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
+   botId,
+   tabPath,
++  tabName,
+   activeTabRoot,
+   text,
+   editable,
+   toolbarSlot,
+   onJumpToEditorLine,
+ }: MarkdownPreviewPaneProps) {
+-  const markdownPreviewRef = useRef<HTMLDivElement | null>(null);
++  const [docMountNode] = useState<HTMLDivElement | null>(() =>
++    typeof document !== "undefined" ? document.createElement("div") : null,
++  );
++  const embeddedZoomViewRef = useRef<HTMLDivElement | null>(null);
++  const embeddedMountSlotRef = useRef<HTMLDivElement | null>(null);
++  const fullscreenZoomViewRef = useRef<HTMLDivElement | null>(null);
++  const fullscreenMountSlotRef = useRef<HTMLDivElement | null>(null);
++  const fullscreenScrollRef = useRef<HTMLDivElement | null>(null);
++  const fullscreenTriggerRef = useRef<HTMLButtonElement | null>(null);
++  const pendingScrollRatioRef = useRef<number | null>(null);
+   const copiedFormulaTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
++  const persistScaleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
++  const docScaleRef = useRef<number>(readExplorerMarkdownScale());
++  const scaleListenersRef = useRef<Set<(scale: number) => void>>(new Set());
+   const [justCopiedFormula, setJustCopiedFormula] = useState(false);
++  const [isFullscreen, setIsFullscreen] = useState(false);
++  const [fullscreenWidthMode, setFullscreenWidthMode] = useState<"standard" | "wide">("standard");
+   const [mathScale, setMathScale] = useState<number>(() => readExplorerMathScale());
+   const [fullLatexMode, setFullLatexMode] = useState<boolean>(() => readExplorerBool(FULL_LATEX_KEY, true));
+   const [renderLatexFences, setRenderLatexFences] = useState<boolean>(() => readExplorerBool(RENDER_LATEX_FENCES_KEY, false));
+@@ -141,17 +290,138 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
+     report: LatexAuditReport | null;
+   } | null>(null);
+ 
++  const displayName = tabName || tabPath.split("/").pop() || tabPath;
++  const getEmbeddedScrollContainer = useCallback(
++    () => embeddedZoomViewRef.current?.closest('[data-testid="explorer-content-body"]') as HTMLElement | null ?? embeddedZoomViewRef.current,
++    [],
++  );
++
+   useEffect(() => () => {
+     if (copiedFormulaTimerRef.current) {
+       clearTimeout(copiedFormulaTimerRef.current);
+       copiedFormulaTimerRef.current = null;
+     }
++    if (persistScaleTimerRef.current) {
++      clearTimeout(persistScaleTimerRef.current);
++      persistScaleTimerRef.current = null;
++      writeExplorerMarkdownScale(docScaleRef.current);
++    }
+   }, []);
+ 
+   useEffect(() => {
+     setMediaViewerState(null);
++    setIsFullscreen(false);
+   }, [tabPath, botId]);
+ 
++  const applyDocScale = useCallback((nextRaw: number, immediatePersist = false) => {
++    const next = clampMarkdownDocScale(nextRaw);
++    docScaleRef.current = next;
++    for (const el of [embeddedZoomViewRef.current, fullscreenZoomViewRef.current]) {
++      if (!el) continue;
++      el.style.setProperty("--explorer-md-scale", String(next));
++      el.style.zoom = String(next);
++    }
++    for (const listener of scaleListenersRef.current) {
++      listener(next);
++    }
++    if (persistScaleTimerRef.current) {
++      clearTimeout(persistScaleTimerRef.current);
++      persistScaleTimerRef.current = null;
++    }
++    if (immediatePersist) {
++      writeExplorerMarkdownScale(next);
++    } else {
++      persistScaleTimerRef.current = setTimeout(() => {
++        persistScaleTimerRef.current = null;
++        writeExplorerMarkdownScale(docScaleRef.current);
++      }, 150);
++    }
++  }, []);
++
++  const adjustDocScale = useCallback((delta: number, immediatePersist = true) => {
++    applyDocScale(docScaleRef.current + delta, immediatePersist);
++  }, [applyDocScale]);
++
++  const resetDocScale = useCallback(() => {
++    applyDocScale(1, true);
++  }, [applyDocScale]);
++
++  const getDocScale = useCallback(() => docScaleRef.current, []);
++  const subscribeDocScale = useCallback((listener: (scale: number) => void) => {
++    scaleListenersRef.current.add(listener);
++    return () => {
++      scaleListenersRef.current.delete(listener);
++    };
++  }, []);
++
++  useIsomorphicLayoutEffect(() => {
++    if (!docMountNode) return;
++    const slot = isFullscreen ? fullscreenMountSlotRef.current : embeddedMountSlotRef.current;
++    if (slot && docMountNode.parentNode !== slot) {
++      slot.appendChild(docMountNode);
++    }
++    const activeView = isFullscreen ? fullscreenZoomViewRef.current : embeddedZoomViewRef.current;
++    if (activeView) {
++      const scaleStr = String(docScaleRef.current);
++      activeView.style.setProperty("--explorer-md-scale", scaleStr);
++      activeView.style.zoom = scaleStr;
++    }
++  }, [isFullscreen, docMountNode]);
++
++  const enterFullscreen = useCallback(() => {
++    const scrollEl = getEmbeddedScrollContainer();
++    if (scrollEl) {
++      const maxScroll = scrollEl.scrollHeight - scrollEl.clientHeight;
++      pendingScrollRatioRef.current = maxScroll > 0 ? scrollEl.scrollTop / maxScroll : 0;
++    }
++    setIsFullscreen(true);
++  }, [getEmbeddedScrollContainer]);
++
++  const exitFullscreen = useCallback(() => {
++    const scrollEl = fullscreenScrollRef.current;
++    if (scrollEl) {
++      const maxScroll = scrollEl.scrollHeight - scrollEl.clientHeight;
++      pendingScrollRatioRef.current = maxScroll > 0 ? scrollEl.scrollTop / maxScroll : 0;
++    }
++    setIsFullscreen(false);
++    if (typeof requestAnimationFrame === "function") {
++      requestAnimationFrame(() => {
++        const target = fullscreenTriggerRef.current ?? embeddedZoomViewRef.current;
++        target?.focus?.({ preventScroll: true });
++      });
++    }
++  }, []);
++
++  useEffect(() => {
++    const ratio = pendingScrollRatioRef.current;
++    if (ratio === null) return;
++    pendingScrollRatioRef.current = null;
++    const apply = () => {
++      const el = isFullscreen ? fullscreenScrollRef.current : getEmbeddedScrollContainer();
++      if (!el) return;
++      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
++      el.scrollTop = ratio * maxScroll;
++    };
++    if (typeof requestAnimationFrame === "function") {
++      const rafId = requestAnimationFrame(apply);
++      return () => cancelAnimationFrame(rafId);
++    }
++    apply();
++  }, [isFullscreen, getEmbeddedScrollContainer]);
++
++  useEffect(() => {
++    const targetEl = isFullscreen ? fullscreenScrollRef.current : getEmbeddedScrollContainer();
++    if (!targetEl) return;
++    const onWheel = (event: WheelEvent) => {
++      if (!(event.ctrlKey || event.metaKey)) return;
++      if (event.deltaY === 0) return;
++      event.preventDefault();
++      adjustDocScale(event.deltaY < 0 ? MD_DOC_SCALE_STEP : -MD_DOC_SCALE_STEP, false);
++    };
++    targetEl.addEventListener("wheel", onWheel, { passive: false });
++    return () => targetEl.removeEventListener("wheel", onWheel);
++  }, [isFullscreen, getEmbeddedScrollContainer, adjustDocScale]);
++
+   const cycleMathScale = useCallback(() => {
+     setMathScale((current) => {
+       const idx = MATH_SCALE_STEPS.findIndex((step) => Math.abs(step - current) < 0.01);
+@@ -247,13 +517,12 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
+   }, [text, activeMarkdownHasMath, fullLatexMode, renderLatexFences, katexLoadedNonce, latexPanelOpen, deferredLatexAudit, latexAuditKey]);
+ 
+   useEffect(() => {
+-    const containerEl = markdownPreviewRef.current;
+-    if (!containerEl) {
++    if (!docMountNode) {
+       setMarkdownMediaCount(0);
+       return;
+     }
+     const syncCount = () => {
+-      setMarkdownMediaCount(countMarkdownMedia(containerEl));
++      setMarkdownMediaCount(countMarkdownMedia(docMountNode));
+     };
+     syncCount();
+     if (typeof MutationObserver === "undefined") return;
+@@ -266,27 +535,27 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
+       }, 120);
+     };
+     const observer = new MutationObserver(scheduleSync);
+-    observer.observe(containerEl, { childList: true, subtree: true, attributes: true, attributeFilter: ["src", "data-image-failed"] });
++    observer.observe(docMountNode, { childList: true, subtree: true, attributes: true, attributeFilter: ["src", "data-image-failed"] });
+     return () => {
+       if (debounceTimer !== null) clearTimeout(debounceTimer);
+       observer.disconnect();
+     };
+-  }, [tabPath, text]);
++  }, [tabPath, text, docMountNode]);
+ 
+   const openMarkdownMediaGallery = useCallback((initialIndex = 0) => {
+-    const entries = collectMarkdownMedia(markdownPreviewRef.current);
++    const entries = collectMarkdownMedia(docMountNode);
+     if (entries.length === 0) return;
+     setMediaViewerState({
+       items: entries.map((entry) => entry.item),
+       initialIndex: Math.min(Math.max(0, initialIndex), entries.length - 1),
+     });
+-  }, []);
++  }, [docMountNode]);
+ 
+   const markdownMediaContextValue = useMemo<MarkdownMediaContextValue>(() => ({
+     workspaceRoot: activeTabRoot,
+     resolveWorkspaceImage: (rawSrc: string) => resolveMarkdownWorkspaceImagePath(tabPath, rawSrc, activeTabRoot),
+     onOpenMermaid: ({ svg, code, element }) => {
+-      const entries = collectMarkdownMedia(markdownPreviewRef.current);
++      const entries = collectMarkdownMedia(docMountNode);
+       if (entries.length === 0) {
+         setMediaViewerState({
+           items: [{
+@@ -310,7 +579,7 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
+       });
+     },
+     onOpenImage: ({ src, alt, name, element }) => {
+-      const entries = collectMarkdownMedia(markdownPreviewRef.current);
++      const entries = collectMarkdownMedia(docMountNode);
+       if (entries.length === 0) {
+         setMediaViewerState({
+           items: [{
+@@ -334,7 +603,7 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
+         initialIndex: matchedIndex >= 0 ? matchedIndex : 0,
+       });
+     },
+-  }), [activeTabRoot, tabPath]);
++  }), [activeTabRoot, tabPath, docMountNode]);
+ 
+   const handleMarkdownPreviewClick = useCallback((event: MouseEvent<HTMLDivElement>) => {
+     const sel = window.getSelection();
+@@ -344,20 +613,35 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
+     if (!displayEl) return;
+     const latex = displayEl.querySelector('annotation[encoding="application/x-tex"]')?.textContent?.trim();
+     if (!latex) return;
+-    const write = window.ogb?.copyText
+-      ? window.ogb.copyText(latex)
+-      : navigator.clipboard?.writeText?.(latex);
+-    void Promise.resolve(write).then(() => {
++    const markCopied = () => {
+       setJustCopiedFormula(true);
+       if (copiedFormulaTimerRef.current) clearTimeout(copiedFormulaTimerRef.current);
+       copiedFormulaTimerRef.current = setTimeout(() => {
+         copiedFormulaTimerRef.current = null;
+         setJustCopiedFormula(false);
+       }, 1600);
+-    }).catch(() => {});
++    };
++    if (window.ogb?.copyText) {
++      void Promise.resolve(window.ogb.copyText(latex)).then(markCopied).catch(() => {});
++      return;
++    }
++    void copyText(latex).then((res) => {
++      if (res === "copied") markCopied();
++    });
+   }, []);
+ 
+-  const toolbarControls = (
++  const docZoomControls = (
++    <DocScaleControls
++      getScale={getDocScale}
++      subscribeScale={subscribeDocScale}
++      onAdjust={adjustDocScale}
++      onReset={resetDocScale}
++    />
++  );
++
++  const windowChrome = initialDesktopCapabilities().windowChrome;
++
++  const sharedActionControls = (
+     <>
+       <button
+         type="button"
+@@ -366,7 +650,7 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
+         aria-expanded={latexPanelOpen}
+         title={explorerText("LaTeX 全渲染引擎与公式完整性体检", "Full-LaTeX rendering engine & formula diagnostics")}
+         className={cn(
+-          "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
++          "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px] tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
+           latexAudit && latexAudit.issues.length > 0
+             ? "bg-danger/15 font-medium text-danger hover:bg-danger/20"
+             : fullLatexMode
+@@ -393,7 +677,7 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
+         title={explorerText("切换公式字号（点击块级公式可复制 LaTeX 源码）", "Cycle formula scale (click any display equation to copy LaTeX)")}
+         aria-label={explorerText("切换公式字号", "Cycle formula scale")}
+         className={cn(
+-          "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
++          "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px] tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
+           justCopiedFormula
+             ? "bg-success/15 font-medium text-success"
+             : "text-ink-tertiary hover:bg-ink/[0.04] hover:text-ink",
+@@ -409,7 +693,7 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
+         title={explorerText("单独阅览文档中的图谱与图片", "Open diagrams & images viewer")}
+         aria-label={explorerText("单独阅览图谱与图片", "Open diagrams & images viewer")}
+         className={cn(
+-          "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60 disabled:opacity-45",
++          "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px] tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60 disabled:opacity-45",
+           markdownMediaCount > 0
+             ? "text-ink-secondary hover:bg-ink/[0.04] hover:text-ink"
+             : "text-ink-tertiary",
+@@ -425,97 +709,223 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
+     </>
+   );
+ 
++  const toolbarControls = (
++    <>
++      {docZoomControls}
++      {sharedActionControls}
++      <button
++        ref={fullscreenTriggerRef}
++        type="button"
++        data-testid="explorer-md-fullscreen"
++        onClick={enterFullscreen}
++        aria-label={explorerText("全屏阅览文档", "Fullscreen document reader")}
++        title={explorerText("全屏阅览文档", "Fullscreen document reader")}
++        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px] text-ink-tertiary transition-colors hover:bg-ink/[0.04] hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
++      >
++        <Maximize2 size={11} aria-hidden="true" />
++        <span>{explorerText("全屏", "Fullscreen")}</span>
++      </button>
++    </>
++  );
++
++  const latexDiagnosticsPanel = latexPanelOpen ? (
++    <div
++      data-testid="explorer-latex-panel"
++      className="mb-5 rounded-lg border border-edge/80 bg-panel/60 px-3.5 py-2.5 text-[12px] leading-5"
++    >
++      <div className="flex flex-wrap items-center justify-between gap-2">
++        <div className="flex flex-wrap items-center gap-2 text-ink">
++          <span className="font-semibold">{explorerText("LaTeX 完整渲染引擎", "Full-LaTeX Engine")}</span>
++          {latexAudit && (
++            <span className="font-mono text-[11px] text-ink-secondary tabular-nums">
++              {explorerText(
++                `共 ${latexAudit.totalFormulas} 处公式（块级 ${latexAudit.displayCount} · 行内 ${latexAudit.inlineCount}${latexAudit.macroCount > 0 ? ` · 自定义宏 ${latexAudit.macroCount}` : ""}）`,
++                `${latexAudit.totalFormulas} formulas (${latexAudit.displayCount} display · ${latexAudit.inlineCount} inline${latexAudit.macroCount > 0 ? ` · ${latexAudit.macroCount} macros` : ""})`,
++              )}
++            </span>
++          )}
++        </div>
++        <div className="flex flex-wrap items-center gap-1.5">
++          <button
++            type="button"
++            data-testid="explorer-toggle-full-latex"
++            aria-pressed={fullLatexMode}
++            onClick={toggleFullLatexMode}
++            className={cn(
++              "rounded px-2 py-0.5 text-[11px] transition-colors",
++              fullLatexMode ? "bg-accent/15 font-medium text-accent" : "bg-ink/[0.05] text-ink-secondary hover:text-ink",
++            )}
++          >
++            {explorerText(`全量容错渲染：${fullLatexMode ? "开" : "关"}`, `Full LaTeX: ${fullLatexMode ? "On" : "Off"}`)}
++          </button>
++          <button
++            type="button"
++            data-testid="explorer-toggle-latex-fences"
++            aria-pressed={renderLatexFences}
++            onClick={toggleRenderLatexFences}
++            className={cn(
++              "rounded px-2 py-0.5 text-[11px] transition-colors",
++              renderLatexFences ? "bg-accent/15 font-medium text-accent" : "bg-ink/[0.05] text-ink-secondary hover:text-ink",
++            )}
++          >
++            {explorerText(`渲染 tex/latex 代码块：${renderLatexFences ? "开" : "关"}`, `Render tex/latex blocks: ${renderLatexFences ? "On" : "Off"}`)}
++          </button>
++        </div>
++      </div>
++      {latexAudit && latexAudit.issues.length === 0 ? (
++        <div className="mt-1.5 text-[12px] text-success">
++          {explorerText("全部公式已通过 KaTeX 完整性校验，无未渲染或语法报错。", "All formulas passed KaTeX integrity checks with 0 errors.")}
++        </div>
++      ) : latexAudit && latexAudit.issues.length > 0 ? (
++        <ul className="mt-2 max-h-44 space-y-1.5 overflow-y-auto border-t border-edge/60 pt-2">
++          {latexAudit.issues.map((issue, idx) => (
++            <li key={`${issue.line}:${idx}`} className="flex items-start justify-between gap-2 rounded bg-danger/[0.06] px-2 py-1 text-[12px]">
++              <div className="min-w-0 flex-1">
++                <span className="mr-1.5 font-mono font-medium text-danger">L{issue.line}</span>
++                <span className="text-danger">{issue.message}</span>
++                <div className="mt-0.5 truncate font-mono text-[11px] text-ink-secondary">{issue.source}</div>
++              </div>
++              {editable && (
++                <button
++                  type="button"
++                  onClick={() => {
++                    if (isFullscreen) exitFullscreen();
++                    onJumpToEditorLine(issue.line);
++                  }}
++                  className="shrink-0 rounded bg-control px-2 py-0.5 text-[11px] text-ink hover:bg-raised-hover"
++                >
++                  {explorerText("定位编辑", "Edit line")}
++                </button>
++              )}
++            </li>
++          ))}
++        </ul>
++      ) : null}
++    </div>
++  ) : null;
++
+   return (
+     <>
+       {toolbarSlot ? createPortal(toolbarControls, toolbarSlot) : null}
++      {docMountNode
++        ? createPortal(
++          <IsolatedMarkdownBody
++            text={text}
++            fullLatex={fullLatexMode}
++            renderLatexFences={renderLatexFences}
++            mediaContextValue={markdownMediaContextValue}
++          />,
++          docMountNode,
++        )
++        : null}
+       <div
+-        ref={markdownPreviewRef}
++        ref={embeddedZoomViewRef}
+         data-testid="explorer-markdown-preview"
++        data-explorer-md-zoom-view=""
+         onClick={handleMarkdownPreviewClick}
+-        style={{ ["--explorer-math-scale" as string]: String(mathScale) }}
+-        className="mx-auto max-w-[880px] px-7 py-6 text-[13.5px] leading-7 text-ink [contain:layout_style]"
++        style={{
++          ["--explorer-math-scale" as string]: String(mathScale),
++          ["--explorer-md-scale" as string]: String(docScaleRef.current),
++          zoom: docScaleRef.current,
++        }}
++        className="mx-auto max-w-[880px] px-7 py-6 text-[14px] leading-7 text-ink [contain:layout_style]"
+       >
+-        {latexPanelOpen && (
++        {!isFullscreen && latexDiagnosticsPanel}
++        <div ref={embeddedMountSlotRef} />
++      </div>
++      {isFullscreen && typeof document !== "undefined" && (
++        <Layer modal>
+           <div
+-            data-testid="explorer-latex-panel"
+-            className="mb-5 rounded-lg border border-edge/80 bg-panel/60 px-3.5 py-2.5 text-[12px] leading-5"
++            data-testid="explorer-md-fullscreen-reader"
++            data-native-view-overlay=""
++            role="dialog"
++            aria-modal="true"
++            aria-label={displayName}
++            className="fixed inset-0 z-[80] flex flex-col bg-app text-ink"
+           >
+-            <div className="flex flex-wrap items-center justify-between gap-2">
+-              <div className="flex flex-wrap items-center gap-2 text-ink">
+-                <span className="font-semibold">{explorerText("LaTeX 完整渲染引擎", "Full-LaTeX Engine")}</span>
+-                {latexAudit && (
+-                  <span className="font-mono text-[11px] text-ink-secondary tabular-nums">
+-                    {explorerText(
+-                      `共 ${latexAudit.totalFormulas} 处公式（块级 ${latexAudit.displayCount} · 行内 ${latexAudit.inlineCount}${latexAudit.macroCount > 0 ? ` · 自定义宏 ${latexAudit.macroCount}` : ""}）`,
+-                      `${latexAudit.totalFormulas} formulas (${latexAudit.displayCount} display · ${latexAudit.inlineCount} inline${latexAudit.macroCount > 0 ? ` · ${latexAudit.macroCount} macros` : ""})`,
+-                    )}
+-                  </span>
+-                )}
++            <FullscreenReaderKeyboardGuard
++              mediaViewerOpen={mediaViewerState !== null}
++              onExit={exitFullscreen}
++              onAdjustScale={adjustDocScale}
++              onResetScale={resetDocScale}
++            />
++            <header
++              className={cn(
++                "flex h-11 shrink-0 items-center justify-between gap-3 border-b border-edge/70 bg-panel",
++                windowChrome === "mac-inset"
++                  ? "pl-20 pr-4"
++                  : windowChrome === "win-caption"
++                    ? "pl-[calc(var(--rail-beside,0px)+1rem)] pr-[140px]"
++                    : "pl-[calc(var(--rail-beside,0px)+1rem)] pr-4",
++              )}
++            >
++              <div className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink" title={tabPath}>
++                {displayName}
+               </div>
+-              <div className="flex flex-wrap items-center gap-1.5">
++              <div className="flex shrink-0 items-center gap-1.5">
++                {docZoomControls}
+                 <button
+                   type="button"
+-                  data-testid="explorer-toggle-full-latex"
+-                  aria-pressed={fullLatexMode}
+-                  onClick={toggleFullLatexMode}
++                  data-testid="explorer-md-fullscreen-width"
++                  onClick={() => setFullscreenWidthMode((mode) => (mode === "standard" ? "wide" : "standard"))}
++                  aria-pressed={fullscreenWidthMode === "wide"}
++                  aria-label={explorerText("切换阅读版宽", "Toggle reading width")}
++                  title={fullscreenWidthMode === "wide"
++                    ? explorerText("切换为标准居中版宽", "Switch to standard centered width")
++                    : explorerText("切换为宽屏铺满", "Switch to wide reading width")}
+                   className={cn(
+-                    "rounded px-2 py-0.5 text-[11px] transition-colors",
+-                    fullLatexMode ? "bg-accent/15 font-medium text-accent" : "bg-ink/[0.05] text-ink-secondary hover:text-ink",
++                    "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
++                    fullscreenWidthMode === "wide"
++                      ? "bg-accent/15 font-medium text-accent"
++                      : "text-ink-tertiary hover:bg-ink/[0.04] hover:text-ink",
+                   )}
+                 >
+-                  {explorerText(`全量容错渲染：${fullLatexMode ? "开" : "关"}`, `Full LaTeX: ${fullLatexMode ? "On" : "Off"}`)}
++                  <MoveHorizontal size={11} aria-hidden="true" />
++                  <span>{fullscreenWidthMode === "wide" ? explorerText("宽屏", "Wide") : explorerText("标准", "Standard")}</span>
+                 </button>
++                {sharedActionControls}
++                <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-edge/70" />
+                 <button
+                   type="button"
+-                  data-testid="explorer-toggle-latex-fences"
+-                  aria-pressed={renderLatexFences}
+-                  onClick={toggleRenderLatexFences}
+-                  className={cn(
+-                    "rounded px-2 py-0.5 text-[11px] transition-colors",
+-                    renderLatexFences ? "bg-accent/15 font-medium text-accent" : "bg-ink/[0.05] text-ink-secondary hover:text-ink",
+-                  )}
++                  data-testid="explorer-md-fullscreen-close"
++                  onClick={exitFullscreen}
++                  aria-label={explorerText("退出全屏", "Exit fullscreen")}
++                  title={explorerText("退出全屏 (Esc)", "Exit fullscreen (Esc)")}
++                  className="inline-flex items-center gap-1 rounded px-2 py-0.5 font-mono text-[11px] text-ink-secondary transition-colors hover:bg-ink/[0.06] hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
+                 >
+-                  {explorerText(`渲染 tex/latex 代码块：${renderLatexFences ? "开" : "关"}`, `Render tex/latex blocks: ${renderLatexFences ? "On" : "Off"}`)}
++                  <Minimize2 size={11} aria-hidden="true" />
++                  <span>{explorerText("退出全屏", "Exit")}</span>
+                 </button>
+               </div>
+-            </div>
+-            {latexAudit && latexAudit.issues.length === 0 ? (
+-              <div className="mt-1.5 text-[11.5px] text-success">
+-                {explorerText("全部公式已通过 KaTeX 完整性校验，无未渲染或语法报错。", "All formulas passed KaTeX integrity checks with 0 errors.")}
++            </header>
++            <div
++              ref={fullscreenScrollRef}
++              data-testid="explorer-md-fullscreen-body"
++              className="min-h-0 flex-1 overflow-auto overscroll-contain bg-app pl-[var(--rail-beside,0px)]"
++            >
++              <div
++                ref={fullscreenZoomViewRef}
++                data-markdown-file=""
++                data-explorer-md-zoom-view=""
++                data-testid="explorer-md-fullscreen-content"
++                onClick={handleMarkdownPreviewClick}
++                style={{
++                  ["--explorer-math-scale" as string]: String(mathScale),
++                  ["--explorer-md-scale" as string]: String(docScaleRef.current),
++                  zoom: docScaleRef.current,
++                }}
++                className={cn(
++                  "mx-auto px-8 py-7 text-[14px] leading-7 text-ink [contain:layout_style]",
++                  fullscreenWidthMode === "wide" ? "w-full max-w-none" : "max-w-[880px]",
++                )}
++              >
++                {latexDiagnosticsPanel}
++                <div ref={fullscreenMountSlotRef} />
+               </div>
+-            ) : latexAudit && latexAudit.issues.length > 0 ? (
+-              <ul className="mt-2 max-h-44 space-y-1.5 overflow-y-auto border-t border-edge/60 pt-2">
+-                {latexAudit.issues.map((issue, idx) => (
+-                  <li key={`${issue.line}:${idx}`} className="flex items-start justify-between gap-2 rounded bg-danger/[0.06] px-2 py-1 text-[11.5px]">
+-                    <div className="min-w-0 flex-1">
+-                      <span className="mr-1.5 font-mono font-medium text-danger">L{issue.line}</span>
+-                      <span className="text-danger">{issue.message}</span>
+-                      <div className="mt-0.5 truncate font-mono text-[10.5px] text-ink-secondary">{issue.source}</div>
+-                    </div>
+-                    {editable && (
+-                      <button
+-                        type="button"
+-                        onClick={() => onJumpToEditorLine(issue.line)}
+-                        className="shrink-0 rounded bg-control px-2 py-0.5 text-[11px] text-ink hover:bg-raised-hover"
+-                      >
+-                        {explorerText("定位编辑", "Edit line")}
+-                      </button>
+-                    )}
+-                  </li>
+-                ))}
+-              </ul>
+-            ) : null}
++            </div>
+           </div>
+-        )}
+-        <MarkdownMediaContext.Provider value={markdownMediaContextValue}>
+-          <ChatMarkdown
+-            text={text}
+-            fullLatex={fullLatexMode}
+-            renderLatexFences={renderLatexFences}
+-            cacheable={false}
+-          />
+-        </MarkdownMediaContext.Provider>
+-      </div>
++        </Layer>
++      )}
+       {mediaViewerState && (
+         <MarkdownMediaViewer
+           items={mediaViewerState.items}
+diff --git a/src/components/workspace-explorer/shared.tsx b/src/components/workspace-explorer/shared.tsx
+index e854417..a068fa0 100644
+--- a/src/components/workspace-explorer/shared.tsx
++++ b/src/components/workspace-explorer/shared.tsx
+@@ -41,6 +41,10 @@ export const EMPTY_LATEX_AUDIT: LatexAuditReport = {
+ 
+ export const MATH_SCALE_KEY = "omb-explorer-math-scale";
+ export const MATH_SCALE_STEPS = [0.95, 1.05, 1.15, 1.25] as const;
++export const MD_DOC_SCALE_KEY = "omb-explorer-md-scale";
++export const MD_DOC_SCALE_MIN = 0.5;
++export const MD_DOC_SCALE_MAX = 2.5;
++export const MD_DOC_SCALE_STEP = 0.1;
+ export const FULL_LATEX_KEY = "omb-explorer-full-latex";
+ export const RENDER_LATEX_FENCES_KEY = "omb-explorer-render-latex-fences";
+ 
+@@ -129,6 +133,31 @@ export function writeExplorerMathScale(scale: number): void {
+   }
+ }
+ 
++export function clampMarkdownDocScale(scale: number): number {
++  if (!Number.isFinite(scale)) return 1;
++  return Math.min(MD_DOC_SCALE_MAX, Math.max(MD_DOC_SCALE_MIN, Math.round(scale * 100) / 100));
++}
++
++export function readExplorerMarkdownScale(): number {
++  try {
++    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(MD_DOC_SCALE_KEY) : null;
++    if (raw === null || raw.trim() === "") return 1;
++    const parsed = Number(raw);
++    if (Number.isFinite(parsed) && parsed > 0) return clampMarkdownDocScale(parsed);
++  } catch {
++  }
++  return 1;
++}
++
++export function writeExplorerMarkdownScale(scale: number): void {
++  try {
++    if (typeof localStorage !== "undefined") {
++      localStorage.setItem(MD_DOC_SCALE_KEY, String(clampMarkdownDocScale(scale)));
++    }
++  } catch {
++  }
++}
++
+ /** Zero-allocation newline count for editor status bar & gutter sizing. */
+ export function countLinesInText(text: string): number {
+   let count = 1;
+diff --git a/src/hooks/use-read-shown-chat.dom.test.ts b/src/hooks/use-read-shown-chat.dom.test.ts
+index 57ea5a0..c32977e 100644
+--- a/src/hooks/use-read-shown-chat.dom.test.ts
++++ b/src/hooks/use-read-shown-chat.dom.test.ts
+@@ -61,3 +61,30 @@ it("leaves a chat the person marked unread alone when the window gets focus back
+   expect(dispatched).toEqual([{ type: "select", id: "reviewer" }]);
+   holdMarkedUnread({ type: "select", id: "reviewer" }, store.state);
+ });
++
++it("preserves room thread view on window focus and ignores unread thread while viewing room home", () => {
++  const dispatched: Action[] = [];
++  store.dispatch = (action) => dispatched.push(action as Action);
++  const room = {
++    id: "room-1", name: "Core", threadId: "rt-1", memberIds: ["reviewer"],
++    defaultResponder: { kind: "auto" as const }, bulletin: "", unread: true, createdAt: 1, setupCompletedAt: 1,
++    messages: [], tasks: [{ threadId: "rt-1", title: "Topic", createdAt: 1, unread: true }],
++  };
++  store.state = {
++    ...initialState,
++    activeView: "chat",
++    selectedId: "room-1",
++    config: { features: { roomFeed: true, threadTabs: true } } as AppState["config"],
++    groups: [room],
++    roomViewByGroup: { "room-1": "home" },
++  };
++  root = createRoot(document.createElement("div"));
++  flushSync(() => root!.render(createElement(Shell)));
++  window.dispatchEvent(new Event("focus"));
++  expect(dispatched).toEqual([]);
++
++  store.state = { ...store.state, roomViewByGroup: { "room-1": "thread" } };
++  flushSync(() => root!.render(createElement(Shell)));
++  window.dispatchEvent(new Event("focus"));
++  expect(dispatched).toEqual([{ type: "select", id: "room-1", roomView: "thread" }]);
++});
+diff --git a/src/hooks/use-read-shown-chat.ts b/src/hooks/use-read-shown-chat.ts
+index c3d7c9d..0fff478 100644
+--- a/src/hooks/use-read-shown-chat.ts
++++ b/src/hooks/use-read-shown-chat.ts
+@@ -15,7 +15,8 @@ export function useReadShownChatOnFocus(): void {
+       const current = latest.current.state();
+       const { selectedId, newChat } = current;
+       if (selectedId && newChat?.botId !== selectedId && shownChatIsUnread(current) && !shownChatHeldUnread(current)) {
+-        latest.current.dispatch({ type: "select", id: selectedId });
++        const roomView = current.roomViewByGroup?.[selectedId];
++        latest.current.dispatch(roomView ? { type: "select", id: selectedId, roomView } : { type: "select", id: selectedId });
+       }
+     };
+     window.addEventListener("focus", readShownChat);
+diff --git a/src/lib/focus-message.ts b/src/lib/focus-message.ts
+index c22bf38..151e12a 100644
+--- a/src/lib/focus-message.ts
++++ b/src/lib/focus-message.ts
+@@ -44,7 +44,7 @@ export async function landOnSearchHit(
+   if (!ownerId || (!bot && !group)) throw new Error(t("chat.conversationGone"));
+ 
+   const switchAlone = bot && bot.threadId !== hit.threadId && !threadsShown ? bot : undefined;
+-  if (!switchAlone) dispatch({ type: "select", id: ownerId });
++  if (!switchAlone) dispatch({ type: "select", id: ownerId, ...(group ? { roomView: "thread" } : {}) });
+   if (bot && bot.threadId !== hit.threadId && !switchAlone) {
+     const result = await api(`/api/bots/${bot.id}/tasks/${hit.threadId}`, { method: "POST" });
+     if (result?.bot) dispatch({ type: "taskSwitched", bot: result.bot });
+diff --git a/src/lib/shown-chat-unread.test.ts b/src/lib/shown-chat-unread.test.ts
+index befe733..a08f7d4 100644
+--- a/src/lib/shown-chat-unread.test.ts
++++ b/src/lib/shown-chat-unread.test.ts
+@@ -36,4 +36,12 @@ describe("shownChatIsUnread", () => {
+     expect(shownChatIsUnread(state({ selectedId: group.id, activeView: "routines" }))).toBe(false);
+     expect(shownChatIsUnread(state({ selectedId: "" }))).toBe(false);
+   });
++
++  it("is false while viewing room home, and true while viewing an unread room thread", () => {
++    const config = { features: { roomFeed: true, threadTabs: true } } as AppState["config"];
++    const readyRoom = { ...group, setupCompletedAt: 1, messages: [] } as Group;
++    expect(shownChatIsUnread(state({ selectedId: readyRoom.id, groups: [readyRoom], config, roomViewByGroup: {} }))).toBe(false);
++    expect(shownChatIsUnread(state({ selectedId: readyRoom.id, groups: [readyRoom], config, roomViewByGroup: { [readyRoom.id]: "home" } }))).toBe(false);
++    expect(shownChatIsUnread(state({ selectedId: readyRoom.id, groups: [readyRoom], config, roomViewByGroup: { [readyRoom.id]: "thread" } }))).toBe(true);
++  });
+ });
+diff --git a/src/lib/shown-chat-unread.ts b/src/lib/shown-chat-unread.ts
+index cb1bf76..888b56c 100644
+--- a/src/lib/shown-chat-unread.ts
++++ b/src/lib/shown-chat-unread.ts
+@@ -1,11 +1,18 @@
++import { roomFeedShows } from "@/lib/room-feed";
++import { roomHomeAvailable } from "@/lib/room-home";
+ import type { AppState } from "@/state/store";
+ 
+-type ShownChatState = Pick<AppState, "activeView" | "selectedId" | "bots" | "groups">;
++type ShownChatState = Pick<AppState, "activeView" | "selectedId" | "bots" | "groups" | "config" | "roomViewByGroup">;
+ 
+ export function shownChatIsUnread(state: ShownChatState): boolean {
+   if (state.activeView !== "chat" || !state.selectedId) return false;
+   const group = state.groups.find((candidate) => candidate.id === state.selectedId);
+-  if (group) return group.tasks?.find((task) => task.threadId === group.threadId)?.unread ?? group.unread;
++  if (group) {
++    const showingHome = (roomFeedShows(state.config, group) || roomHomeAvailable(state.config, group))
++      && (state.roomViewByGroup?.[group.id] ?? "home") === "home";
++    if (showingHome) return false;
++    return group.tasks?.find((task) => task.threadId === group.threadId)?.unread ?? group.unread;
++  }
+   const bot = state.bots.find((candidate) => candidate.id === state.selectedId);
+   if (!bot) return false;
+   const shown = bot.switchingTo ?? bot.threadId;
+diff --git a/src/state/read-visible.ts b/src/state/read-visible.ts
+index 902b601..27396cc 100644
+--- a/src/state/read-visible.ts
++++ b/src/state/read-visible.ts
+@@ -2,7 +2,8 @@ import { botShowsUnread } from "@/lib/bot-unread";
+ import type { Action, AppState, BotAnnouncement, Group } from "./store";
+ import { serverFetch } from "@/lib/relay-server";
+ import { roomFeedShows } from "@/lib/room-feed";
+-import { isRoomHomeThread } from "@/lib/room-home";
++import { isRoomHomeThread, roomHomeAvailable } from "@/lib/room-home";
++import { SIDEBAR_INLINE } from "@/lib/use-media-query";
+ 
+ /** "seen": only on screen, which a conversation the person marked unread with it open holds against; "open": the person
+  * opened it again, which ends that mark. */
+@@ -106,7 +107,13 @@ export function markVisibleGroupThreadsRead(state: AppState, group: Partial<Grou
+   post: SendRead = sendRead): void {
+   if (!focused || !(chatShows(state, group.id) || panelHolds(state, "group", group.id))) return;
+   const room = chatShows(state, group.id) ? state.groups.find((candidate) => candidate.id === group.id) : undefined;
+-  const shown = room && (!roomFeedShows(state.config, room) || state.roomViewByGroup?.[room.id] === "thread")
++  const wide = typeof window === "undefined" || typeof window.matchMedia !== "function" || window.matchMedia(SIDEBAR_INLINE).matches;
++  const homeShown = Boolean(
++    room &&
++    (roomFeedShows(state.config, room, wide) || roomHomeAvailable(state.config, room, wide)) &&
++    (state.roomViewByGroup?.[room.id] ?? "home") === "home",
++  );
++  const shown = room && !homeShown
+     ? (room.switchingTo ?? room.threadId)
+     : undefined;
+   const visibleThreads = visibleThreadIds(state, "group", group.id, shown).filter((threadId) => !isRoomHomeThread(threadId));
+diff --git a/src/state/store.tsx b/src/state/store.tsx
+index a88d1fb..b5b0024 100644
+--- a/src/state/store.tsx
++++ b/src/state/store.tsx
+@@ -1938,7 +1938,10 @@ function reduceApp(state: AppState, action: Action): AppState {
+     case "select": {
+       const room = state.groups.find((g) => g.id === action.id);
+       if (room) {
+-        const nextRoomView: "home" | "thread" = action.roomView ?? (roomHomeAvailable(state.config, room) ? "home" : "thread");
++        const homeCapable = roomFeedShows(state.config, room) || roomHomeAvailable(state.config, room);
++        const nextRoomView: "home" | "thread" = action.roomView
++          ?? (roomHomeAvailable(state.config, room) ? (state.roomViewByGroup?.[room.id] ?? "home") : "thread");
++        const markCurrentRead = nextRoomView === "thread" || !homeCapable;
+         const sameRoomSplit = Boolean(
+           state.forkPanel?.kind === "group" &&
+           state.forkPanel.ownerId === room.id &&
+@@ -1947,9 +1950,11 @@ function reduceApp(state: AppState, action: Action): AppState {
+         const keptRoomSplit = threadTabsEnabled(state.config) && state.forkPanel && !sameRoomSplit ? state.forkPanel : null;
+         return {
+           ...(action.id === state.selectedId && state.activeView === "chat" ? state : closeUnpinnedTray(state)),
+-          unreadDivider: openedUnreadDivider(state, room.threadId,
+-            room.tasks?.find((task) => task.threadId === room.threadId)?.unread ?? room.unread,
+-            room.messages, room.lastReadMessageId, room.hasMore),
++          unreadDivider: markCurrentRead
++            ? openedUnreadDivider(state, room.threadId,
++                room.tasks?.find((task) => task.threadId === room.threadId)?.unread ?? room.unread,
++                room.messages, room.lastReadMessageId, room.hasMore)
++            : (action.id === state.selectedId ? state.unreadDivider : null),
+           activeView: "chat",
+           selectedId: action.id,
+           forkPanel: keptRoomSplit,
+@@ -1957,9 +1962,8 @@ function reduceApp(state: AppState, action: Action): AppState {
+           roomViewByGroup: { ...state.roomViewByGroup, [room.id]: nextRoomView },
+           groups: state.groups.map((g) => {
+             if (g.id !== action.id) return g;
+-            const markCurrentRead = nextRoomView === "thread" || !roomFeedShows(state.config, g);
+             const tasks = g.tasks?.map((task) => task.threadId === g.threadId && markCurrentRead ? { ...task, unread: false } : task);
+-            return { ...g, tasks, unread: tasks ? tasks.some((task) => task.unread) : false };
++            return { ...g, tasks, unread: tasks ? tasks.some((task) => task.unread) : (markCurrentRead ? false : g.unread) };
+           }),
+         };
+       }
+@@ -3575,7 +3579,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+         if (action.type !== "send") return undefined;
+         return botBeforeSend ? openOnboardingCard(botBeforeSend) : undefined;
+       })();
+-      const threadOf = (s: AppState) => { const bot = s.bots.find((b) => b.id === s.selectedId); return s.groups.find((g) => g.id === s.selectedId)?.threadId ?? bot?.switchingTo ?? bot?.threadId; }, previousOpened = threadOf(store.getState());
++      const stateBeforeAction = stateRef.current;
++      const threadOf = (s: AppState) => { const bot = s.bots.find((b) => b.id === s.selectedId); return s.groups.find((g) => g.id === s.selectedId)?.threadId ?? bot?.switchingTo ?? bot?.threadId; }, previousOpened = threadOf(stateBeforeAction);
+       if (action.type === "notice" && action.notice?.threadId !== undefined && action.notice.threadId !== previousOpened) return;
+       if (
+         action.type !== "cancelQueued" &&
+@@ -3910,15 +3915,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
+         case "openDataResult":
+         case "select": {
+           const id = action.type === "select" ? action.id : action.botId;
+-          const bot = stateRef.current.bots.find((b) => b.id === id);
+-          const group = stateRef.current.groups.find((g) => g.id === id);
+-          const opensRoomThread = action.type === "select"
+-            ? (action.roomView === "thread" || (action.roomView !== "home" && !roomFeedShows(stateRef.current.config, group)))
+-            : !roomFeedShows(stateRef.current.config, group);
++          const bot = stateBeforeAction.bots.find((b) => b.id === id);
++          const group = stateBeforeAction.groups.find((g) => g.id === id);
+           if (bot?.unread) {
+             api(`/api/bots/${id}/read`, { method: "POST", body: JSON.stringify({ threadId: bot.threadId }) }).catch(() => {});
+-          } else if (group && opensRoomThread && (group.tasks?.find((task) => task.threadId === group.threadId)?.unread ?? group.unread)) {
+-            api(`/api/groups/${id}/read`, { method: "POST", body: JSON.stringify({ threadId: group.threadId }) }).catch(() => {});
++          } else if (group) {
++            const homeCapable = roomFeedShows(stateBeforeAction.config, group) || roomHomeAvailable(stateBeforeAction.config, group);
++            const effectiveRoomView = (action.type === "select" ? action.roomView : undefined)
++              ?? (roomHomeAvailable(stateBeforeAction.config, group) ? (stateBeforeAction.roomViewByGroup?.[group.id] ?? "home") : "thread");
++            const readsRoomThread = effectiveRoomView === "thread" || !homeCapable;
++            if (readsRoomThread && (group.tasks?.find((task) => task.threadId === group.threadId)?.unread ?? group.unread)) {
++              api(`/api/groups/${id}/read`, { method: "POST", body: JSON.stringify({ threadId: group.threadId }) }).catch(() => {});
++            }
+           }
+           break;
+         }
+diff --git a/src/styles.css b/src/styles.css
+index 460fb61..a907bc9 100644
+--- a/src/styles.css
++++ b/src/styles.css
+@@ -4149,6 +4149,10 @@ button:disabled.bg-danger {
+   overflow: visible;
+ }
+ 
++[data-explorer-md-zoom-view] {
++  zoom: var(--explorer-md-scale, 1);
++}
++
+ /* IDE Markdown preview math enhancements: crisp baseline-aligned inline formulas (no nested scrollers
+    or clipped super/subscripts), borderless seamless display equations embedded directly in prose,
+    scalable formula size, and subtle errors. */
+-- 
+2.50.1 (Apple Git-155)
+

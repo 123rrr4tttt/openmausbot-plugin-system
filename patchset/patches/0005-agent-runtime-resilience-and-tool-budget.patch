@@ -1,5 +1,5 @@
 diff --git a/scripts/control-omb.ts b/scripts/control-omb.ts
-index 0596e6e..29b9502 100644
+index 0596e6e40dcdd2a72b838d074c7052575bbbb5c5..326bb0850052f153844a3b60d47ed45595508a05 100644
 --- a/scripts/control-omb.ts
 +++ b/scripts/control-omb.ts
 @@ -132,7 +132,7 @@ export interface VerificationServer {
@@ -24,11 +24,48 @@ index 0596e6e..29b9502 100644
      // Without it the server also scans /opt/homebrew/bin, /usr/local/bin and the
      // login shell's PATH, finding a developer's own engine CLIs that CI lacks.
      OMB_TEST_SEALED_PATH: "1",
+@@ -301,6 +303,7 @@ export async function launchVerificationServer(
+   boatFixtureApi?: string,
+   /** Programmatic web UI qualification against the fixture's static server. */
+   staticDir?: string,
++  configure?: (config: Record<string, any>) => void,
+ ): Promise<VerificationServer> {
+   if (boatFixtureApi) {
+     if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(boatFixtureApi)) {
+@@ -333,7 +336,7 @@ export async function launchVerificationServer(
+   const imageGen = /^http:\/\/127\.0\.0\.1:\d{1,5}\/v1$/.test(imageApi)
+     ? { primary: { provider: "openai" }, fallback: { provider: "custom", model: "fixture-image" }, customUrl: imageApi }
+     : undefined;
+-  writeFileSync(join(dataDir, "config.json"), JSON.stringify({
++  const initialConfig: Record<string, any> = {
+     ...(boatFixtureApi ? { box: { token: "box_verification_fixture" } } : {}),
+     ...(imageGen ? { imageGen } : {}),
+     // A setup card's answers would be one more engine call at every new bot, taking replies a test scripts for its turns.
+@@ -379,7 +382,9 @@ export async function launchVerificationServer(
+         ...(room?.scripted ? { environment: { FAKE_CLAUDE_ROOM_PLAN: join(dataDir, "room-plan.json") } } : {}),
+       },
+     },
+-  }, null, 2));
++  };
++  configure?.(initialConfig);
++  writeFileSync(join(dataDir, "config.json"), JSON.stringify(initialConfig, null, 2));
+ 
+   const log = openSync(logPath, "a", 0o600);
+   const childEnv = verificationServerEnvironment(parentEnv, dataDir, port);
 diff --git a/server/admission.ts b/server/admission.ts
-index 15a25a1..545ea82 100644
+index 15a25a11f523ff34f5a59aa0ae9a49281f4ec05c..2e3260bb585570acd45510cddcefb51287ef93f1 100644
 --- a/server/admission.ts
 +++ b/server/admission.ts
-@@ -73,6 +73,8 @@ export interface AdmissionState {
+@@ -54,6 +54,8 @@ export interface AdmissionMessage {
+   /** Steering into a turn waiting on a person's surface choice would race the choice. */
+   pendingComputerSelection?: boolean;
+   engineCanSteer?: boolean;
++  /** A command that rewrites the text of the turn it starts (turn-commands.ts): a running turn cannot take it. */
++  ownTurn?: boolean;
+   /** What the person chose for a message sent while the turn runs; absent means steer where the turn can take it. */
+   followUp?: FollowUp;
+   /** Room queues drain one item per turn, so only the head may jump into the live speaker's turn. */
+@@ -73,6 +75,8 @@ export interface AdmissionState {
    parksBehindCoordination?: boolean;
    roomWorking?: boolean;
    threadWorking?: boolean;
@@ -37,7 +74,13 @@ index 15a25a1..545ea82 100644
  }
  
  export type AdmissionSteerBlock = "images" | "addressee";
-@@ -109,6 +111,7 @@ export function admit(
+@@ -104,11 +108,12 @@ export function admit(
+       // cannot queues anyway, as it always has (person-first may still stop it for the person's message).
+       if (message.followUp === "restart") return { action: "queue", chose: "restart" };
+       if (message.engineCanSteer === true && message.followUp === "queue") return { action: "queue", chose: "queue" };
+-      if (message.engineCanSteer !== true || message.pendingComputerSelection) return { action: "queue" };
++      if (message.engineCanSteer !== true || message.pendingComputerSelection || message.ownTurn) return { action: "queue" };
+       if (imagesBlockSteer(message)) return { action: "queue", blockedBy: "images" };
        return { action: "steer" };
      }
      case "direct": {
@@ -45,7 +88,7 @@ index 15a25a1..545ea82 100644
        // groupTurn here is roomTurnHolds(): a room turn on another thread does not hold a person's own thread.
        if (state.atCapacity || state.threadBusy || state.groupTurn || state.parksBehindCoordination) {
          // Capacity outranks a room turn in the receipt because the person can fix it.
-@@ -118,7 +121,7 @@ export function admit(
+@@ -118,7 +123,7 @@ export function admit(
        return { action: "start" };
      }
      case "room":
@@ -54,7 +97,7 @@ index 15a25a1..545ea82 100644
      case "room-steer": {
        if (!message.speakerPresent || message.engineCanSteer !== true) {
          return { action: "queue" };
-@@ -132,21 +135,22 @@ export function admit(
+@@ -132,21 +137,22 @@ export function admit(
      }
      case "guarded": {
        // A guarded send is an external contract: never queued, never steered, never started under stale permissions.
@@ -80,7 +123,7 @@ index 15a25a1..545ea82 100644
        if (state.atCapacity || state.groupTurn) {
          return { action: "queue", reason: state.atCapacity ? "capacity" : "group-turn" };
        }
-@@ -154,6 +158,7 @@ export function admit(
+@@ -154,6 +160,7 @@ export function admit(
      }
      case "incident": {
        // Never refused (a refused report is a lost one), never parked behind handed-on work, never steered.
@@ -90,7 +133,7 @@ index 15a25a1..545ea82 100644
        }
 diff --git a/server/advertised-schema.test.ts b/server/advertised-schema.test.ts
 new file mode 100644
-index 0000000..70d3f25
+index 0000000000000000000000000000000000000000..70d3f25a210f52fc2c27ba828caf35beeb7d1502
 --- /dev/null
 +++ b/server/advertised-schema.test.ts
 @@ -0,0 +1,62 @@
@@ -158,7 +201,7 @@ index 0000000..70d3f25
 +});
 diff --git a/server/advertised-schema.ts b/server/advertised-schema.ts
 new file mode 100644
-index 0000000..cc115e7
+index 0000000000000000000000000000000000000000..cc115e7d62e8f3072567a971783e4f4b87ec9d9e
 --- /dev/null
 +++ b/server/advertised-schema.ts
 @@ -0,0 +1,90 @@
@@ -253,7 +296,7 @@ index 0000000..cc115e7
 +  return compact(schema, false) as Json;
 +}
 diff --git a/server/app-settings/registry.ts b/server/app-settings/registry.ts
-index 59bd6f0..36a538f 100644
+index 59bd6f0573b28d522e7ba40450bc92acf6d7009d..36a538fc896f73dd8b6e7426ec47d9e7da2352cd 100644
 --- a/server/app-settings/registry.ts
 +++ b/server/app-settings/registry.ts
 @@ -216,8 +216,8 @@ export function createSettingsRegistry(deps: RegistryDeps): SettingEntry[] {
@@ -268,7 +311,7 @@ index 59bd6f0..36a538f 100644
      }),
      writable({
 diff --git a/server/bot-attachment.test.ts b/server/bot-attachment.test.ts
-index 5822350..e322969 100644
+index 58223508c0b6646e064053c894b65aabe5d4ef54..e3229697a99077bbd7b986f580ddb80597659988 100644
 --- a/server/bot-attachment.test.ts
 +++ b/server/bot-attachment.test.ts
 @@ -23,7 +23,7 @@ vi.mock("node:fs/promises", async (original) => {
@@ -414,7 +457,7 @@ index 5822350..e322969 100644
 +  });
 +});
 diff --git a/server/bot-attachment.ts b/server/bot-attachment.ts
-index ab30df0..bcef434 100644
+index ab30df0e6256d25151f5c0030fcdc8fb8fce9568..bcef434fdb25796acec8e37d95ecd75df70529e4 100644
 --- a/server/bot-attachment.ts
 +++ b/server/bot-attachment.ts
 @@ -16,10 +16,27 @@ import {
@@ -456,7 +499,7 @@ index ab30df0..bcef434 100644
    byContent?: boolean;
    /** The conversation's inbox of files other bots passed it: a place the bot may also send from, read without
 diff --git a/server/bot-folder.ts b/server/bot-folder.ts
-index 92a4227..6a88a24 100644
+index 92a4227abdcee84bfa0bb49909d13cbecf659c6c..6a88a24cb073a8af3936bd8a43f7d2d326bb2d3f 100644
 --- a/server/bot-folder.ts
 +++ b/server/bot-folder.ts
 @@ -1,11 +1,12 @@
@@ -506,7 +549,7 @@ index 92a4227..6a88a24 100644
 +  }
 +}
 diff --git a/server/bot-thread-limits.ts b/server/bot-thread-limits.ts
-index 2511c81..c3840a2 100644
+index 2511c8193b596e23779de211b2c9c75975189e5f..c3840a2cc72fc99036013f3953030586f0260f3d 100644
 --- a/server/bot-thread-limits.ts
 +++ b/server/bot-thread-limits.ts
 @@ -2,8 +2,8 @@
@@ -565,10 +608,70 @@ index 2511c81..c3840a2 100644
 +    : "no parallel thread limit";
  }
 diff --git a/server/browser-engine.ts b/server/browser-engine.ts
-index be955aa..c00c978 100644
+index be955aa021bba1e6d9602b4fc21b5ca51d9833d2..923903a7de32f8c46e093dc66d05cd154b8f4e88 100644
 --- a/server/browser-engine.ts
 +++ b/server/browser-engine.ts
-@@ -705,8 +705,14 @@ export function agentBrowserBinaryExists(dataDir = DATA_DIR): boolean {
+@@ -13,6 +13,7 @@ import { BROWSER_VIEWPORT, viewportArgs, type PageSize } from "./browser-page-si
+ import { browserRuntimeEnv, ownsBrowserViewport } from "./browser-runtime.ts";
+ import { spawnBotWork } from "./oom-score.ts";
+ import { SIGN_IN_PROMPT } from "./system-prompt.ts";
++import type { BotBrowser } from "./browser/config.ts";
+ import { devShmIsSmall } from "./browser/chrome/shm.ts";
+ import { gateChromeSettings } from "./browser/egress/gate.ts";
+ import {
+@@ -42,9 +43,15 @@ export function browserProfilesRoot(dataDir = DATA_DIR): string {
+ 
+ /** A saved session's own Chrome profile, kept between launches: agent-browser 0.37 otherwise starts each Chrome on a new
+  * temporary profile that keeps only the cookies its restore file carries, never IndexedDB. */
+-export function browserProfileDirectory(session: string, dataDir = DATA_DIR): string {
++export function browserProfileDirectory(session: string, dataDir = DATA_DIR, browser: BotBrowser = "auto"): string {
+   if (!/^[A-Za-z0-9_.-]{1,96}$/.test(session)) throw new Error("Invalid browser session.");
+-  return join(browserProfilesRoot(dataDir), createHash("sha256").update(session).digest("hex").slice(0, 32));
++  return join(browserProfilesRoot(dataDir), createHash("sha256").update(session).digest("hex").slice(0, 32) + (browser === "auto" ? "" : `-${browser}`));
++}
++
++/** The same session's profile in the browser that is not chosen now; null for a directory that is not one of these. */
++export function otherBrowserProfileDirectory(directory: string): string | null {
++  const [, own, brave] = /^(.*[\\/][0-9a-f]{32})(-brave)?$/u.exec(directory) ?? [];
++  return own ? (brave ? own : `${own}-brave`) : null;
+ }
+ 
+ /** agent-browser's saved-state dir: `~/.agent-browser[/namespaces/<name>/state]/sessions`. */
+@@ -176,11 +183,13 @@ async function closeOnce(binaryPath: string, env: NodeJS.ProcessEnv, session: st
+   return tree ? stopBrowserProcesses(tree) : false;
+ }
+ 
+-/** Starts a session's browser with its launch settings in `env`, or keeps the running one on its page: `open` without a URL. */
+-export async function startBrowserSession(binaryPath: string, env: NodeJS.ProcessEnv, timeoutMs = 30_000): Promise<boolean> {
++/** Starts a session's browser with its launch settings in `env`, or keeps the running one on its page: `open` without a URL.
++ * Not once `current` is false: the launcher then starts another browser than the one `env`'s profile is for. */
++export async function startBrowserSession(binaryPath: string, env: NodeJS.ProcessEnv, { timeoutMs = 30_000, current }: { timeoutMs?: number; current?: () => boolean } = {}): Promise<boolean> {
+   const session = env.AGENT_BROWSER_SESSION;
+   if (!session || !/^[A-Za-z0-9_.-]{1,96}$/.test(session)) return false;
+   await releaseBrowserProfile(env.AGENT_BROWSER_PROFILE, binaryPath, env.AGENT_BROWSER_EXECUTABLE_PATH);
++  if (current?.() === false) return false;
+   return (await runBrowserCommand(binaryPath, env, ["open", "--json", "--no-webmcp"], Date.now() + timeoutMs)).ok;
+ }
+ 
+@@ -593,6 +602,8 @@ export function agentBrowserIntegration(input: {
+   attach?: { cdpUrl?: string };
+   /** The Chrome OMB prepared for the engine to start (server/browser/chrome/launcher.ts); unused when attaching. */
+   launcher?: Record<string, string>;
++  /** Another browser keeps a profile of its own: Chromium refuses or damages one a newer version has opened. */
++  browser?: BotBrowser;
+   dataDir?: string;
+   /** /dev/shm is too small for Chrome's shared memory; read from the host when absent. */
+   smallShm?: boolean;
+@@ -620,7 +631,7 @@ export function agentBrowserIntegration(input: {
+     // A restore name, not a boolean; fixed-length because agent-browser matches name prefixes.
+     env.AGENT_BROWSER_RESTORE = browserRestoreKey(input.session);
+     env.AGENT_BROWSER_RESTORE_SAVE = input.persistent === false ? "never" : "auto";
+-    if (input.persistent !== false) env.AGENT_BROWSER_PROFILE = browserProfileDirectory(input.session, input.dataDir);
++    if (input.persistent !== false) env.AGENT_BROWSER_PROFILE = browserProfileDirectory(input.session, input.dataDir, input.browser);
+     if (input.headless !== false || displayless) {
+       env.AGENT_BROWSER_HEADLESS = "1";
+       env.AGENT_BROWSER_HEADED = "0";
+@@ -705,8 +716,14 @@ export function agentBrowserBinaryExists(dataDir = DATA_DIR): boolean {
    }
  }
  
@@ -585,8 +688,30 @@ index be955aa..c00c978 100644
  
  export async function clearBrowserSessionState(
    binaryPath: string,
+@@ -735,7 +752,7 @@ export async function clearBrowserSessionState(
+     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+     const candidates = bases.map((base) => new RegExp(`^${base}-candidate-[0-9]+\\.json(?:\\.enc)?$`));
+     for (const name of pendingFiles) if (candidates.some((candidate) => candidate.test(name))) remove(join(pendingDirectory, name));
+-    rmSync(browserProfileDirectory(session, options.dataDir), { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
++    for (const browser of ["auto", "brave"] as const) rmSync(browserProfileDirectory(session, options.dataDir, browser), { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+     preparedBrowserSessions.delete(join(directory, session));
+     return true;
+   } catch { return false; }
+diff --git a/server/chief-of-staff.ts b/server/chief-of-staff.ts
+index 4a31435fcece2b38d04d606be2e40500ba9cce24..cc9e5e4660b120f832eae86a116a2c867950aa56 100644
+--- a/server/chief-of-staff.ts
++++ b/server/chief-of-staff.ts
+@@ -63,7 +63,7 @@ export function chiefOfStaffPrompt(
+   }) : "";
+ 
+   const delegation = canDelegate
+-    ? "Use list_bots or list_room_targets for the live reachable roster. Use coordinate_bots to assign actual teammates concrete work, or with consult: true to ask them for advice; it returns at once and keeps you available to the user: give a clear, self-contained brief, then end your turn, and you resume automatically when their results return, success or failure. Say that work is assigned, not completed; only claim completion after the teammate's result has actually arrived, and if a teammate fails or stalls, tell the user plainly and decide the next step yourself. Leads can coordinate their own specialists. Do not poll or wait, send acknowledgements as new work, or substitute native helpers for named bots. On return, verify the requested outcome, resolve decisions within the user's scope, ask for concrete corrections with rework=true when needed, and return one consolidated answer. Consultations are advice, not proof that work or tests ran. A refusal from coordinate_bots means nothing was sent: fix what it names (usually the id: copy it from list_bots or your roster, or use a unique teammate name) and retry; never describe a handoff the tool did not accept."
++    ? "Use list_bots or list_room_targets for the live reachable roster. Use coordinate_bots to assign actual teammates concrete work, or with consult: true to ask them for advice; it returns at once and keeps you available to the user: give a clear, self-contained brief, then end your turn, and you resume automatically when their results return, success or failure. Separate calls to a teammate run in parallel; pass thread: \"standing\" or threadId for serial. Say that work is assigned, not completed; only claim completion after the teammate's result has actually arrived, and if a teammate fails or stalls, tell the user plainly and decide the next step yourself. Leads can coordinate their own specialists. Do not poll or wait, send acknowledgements as new work, or substitute native helpers for named bots. On return, verify the requested outcome, resolve decisions within the user's scope, ask for concrete corrections with rework=true when needed, and return one consolidated answer. Consultations are advice, not proof that work or tests ran. A refusal from coordinate_bots means nothing was sent: fix what it names (usually the id: copy it from list_bots or your roster, or use a unique teammate name) and retry; never describe a handoff the tool did not accept."
+     : "Your current engine cannot contact teammates. Be honest about that limitation and ask the user to choose a delegation-compatible engine before promising coordinated work.";
+ 
+   const isChief = !chief?.defaultBot || chief.chiefOfStaff === true;
 diff --git a/server/composio.ts b/server/composio.ts
-index 4b4310f..5d54a3d 100644
+index 4b4310f50fbb687852f74e8e4bc8aec36060e61b..5d54a3d42d66e1fd0302596862d006a27fcc98a6 100644
 --- a/server/composio.ts
 +++ b/server/composio.ts
 @@ -33,6 +33,7 @@ import {
@@ -902,7 +1027,7 @@ index 4b4310f..5d54a3d 100644
    if (connectorServiceSlugsRequest?.identity === identity) connectorServiceSlugsRequest = null;
  }
 diff --git a/server/config.test.ts b/server/config.test.ts
-index 12cc042..ee550f5 100644
+index 12cc042746427b95db671c09039263cf96217b88..cb91fc503bed8036f3835284e72e462f07b85a8a 100644
 --- a/server/config.test.ts
 +++ b/server/config.test.ts
 @@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
@@ -914,7 +1039,15 @@ index 12cc042..ee550f5 100644
  import type { JsonValue } from "./schema.ts";
  import { imageSlots } from "./image-generation.ts";
  
-@@ -153,24 +153,33 @@ describe("configuration boundaries", () => {
+@@ -13,6 +13,7 @@ import { cacheUntilConfigChanges,
+   changedInstanceIds,
+   customMcpServers,
+   engineLaunches,
++  CONFIG_PATCH_FIELDS,
+   DATA_DIR,
+   ensureDirs,
+   instanceConfigs,
+@@ -153,24 +154,33 @@ describe("configuration boundaries", () => {
      expect(() => parseConfigPatch({ tts: { hearLanguage: "english" } })).toThrow("hearLanguage");
    });
  
@@ -955,8 +1088,110 @@ index 12cc042..ee550f5 100644
        expect(() => parseConfigPatch({ threads: { maxConcurrentPerBot: value } })).toThrow("threads.maxConcurrentPerBot");
      }
    });
+@@ -888,6 +898,101 @@ describe("saving the newer sections", () => {
+     }
+   });
+ 
++  it("persists the swarm parallelism so a reload reads it back", () => {
++    const path = join(DATA_DIR, "config.json");
++    mkdirSync(DATA_DIR, { recursive: true });
++    writeFileSync(path, JSON.stringify({ language: "en" }));
++    try {
++      saveConfig({ burst: { maxParallel: 5 } });
++      const disk = JSON.parse(readFileSync(path, "utf8"));
++      expect(disk).toEqual({ language: "en", burst: { maxParallel: 5 } });
++      expect(loadConfig().burst).toEqual({ maxParallel: 5 });
++      saveConfig({ burst: { maxParallel: 7 } });
++      expect(loadConfig().burst).toEqual({ maxParallel: 7 });
++      expect(JSON.parse(readFileSync(path, "utf8")).language).toBe("en");
++    } finally {
++      rmSync(path, { force: true });
++    }
++  });
++
++  it("persists every patchable section so a reload reads it back, whatever else the file holds", () => {
++    // One sample per field a config patch may carry, keyed by the patch schema itself: a new section
++    // has no sample here until someone adds one, and a section the save path forgets to write (burst
++    // was one) fails below instead of silently dropping what a person saved.
++    const samples: Record<keyof typeof CONFIG_PATCH_FIELDS, unknown> = {
++      signIn: { admins: ["admin@example.com"] },
++      defaultModelSelection: { instanceId: "codex", model: "fixture-model" },
++      automaticRecovery: { enabled: false },
++      cacheKeepWarm: { enabled: true, windowMinutes: 30 },
++      newBotDefaults: { profile: { name: "Fixture Bot" } },
++      newBots: { effort: "high" },
++      mistral: { key: "mistral-fixture" },
++      cerebras: { key: "cerebras-fixture" },
++      treg: { key: "treg-fixture" },
++      postiz: { key: "postiz-fixture" },
++      groq: { key: "groq-fixture" },
++      greenference: { key: "greenference-fixture" },
++      modelgo: { key: "modelgo-fixture" },
++      meta: { key: "meta-fixture" },
++      deepseek: { key: "deepseek-fixture" },
++      xai: { key: "xai-fixture" },
++      anthropic: { key: "anthropic-fixture" },
++      openai: { key: "openai-fixture" },
++      openrouter: { key: "openrouter-fixture" },
++      budgets: { monthlyUsd: 25 },
++      usageCaps: { server: { dailyUsd: 5 } },
++      billing: { currency: "EUR" },
++      openaiCompat: { key: "compat-fixture" },
++      composio: { apiKey: "composio-fixture" },
++      box: { token: "box-fixture" },
++      vps: { sshAlias: "fixture-vps" },
++      vpsServers: [{ name: "Fixture VPS", sshAlias: "fixture-vps" }],
++      opencodeGo: { apiKey: "opencode-fixture" },
++      tts: { key: "tts-fixture" },
++      decider: { key: "decider-fixture" },
++      live: { key: "live-fixture" },
++      imageGen: { key: "image-fixture" },
++      everyBotRules: "Be kind.",
++      profile: { name: "Fixture Person" },
++      language: "fr",
++      computerName: "fixture-box",
++      rooms: { turnTimeoutMinutes: 7 },
++      mcp: { callTimeoutMinutes: 12 },
++      context: { compactAt: 123456 },
++      memory: { tidyHour: 3 },
++      threads: { maxConcurrentPerBot: 3 },
++      burst: { maxParallel: 5 },
++      decisions: { retentionDays: 90 },
++      loopGuard: { enabled: true },
++      safetyFloor: { enabled: true },
++      localVm: { maxInstances: 2 },
++      features: { showToolCalls: true },
++      onboarding: { version: 3 },
++      browserEngine: { attachCdpUrl: "http://127.0.0.1:9222" },
++      browserProfiles: [{ id: "fixture", name: "Fixture" }],
++    };
++    const path = join(DATA_DIR, "config.json");
++    mkdirSync(DATA_DIR, { recursive: true });
++    // Env wins over the file for credentials and a few settings, so clear the ambient ones while
++    // checking what the file alone reloads to, and put them back after.
++    const ambient = Object.entries(process.env).filter(([name]) =>
++      name.startsWith("OMB_") || name.startsWith("OPENAI_COMPAT_") || name.endsWith("_API_KEY") || name === "BOX_TOKEN");
++    for (const [name] of ambient) delete process.env[name];
++    try {
++      for (const key of Object.keys(CONFIG_PATCH_FIELDS) as Array<keyof typeof CONFIG_PATCH_FIELDS>) {
++        expect(samples[key], key).toBeDefined();
++        const seed = key === "language" ? { computerName: "seed-box" } : { language: "en" };
++        writeFileSync(path, JSON.stringify(seed));
++        saveConfig({ [key]: samples[key] } as Parameters<typeof saveConfig>[0]);
++        expect(JSON.parse(readFileSync(path, "utf8")), key).toMatchObject({ ...seed, [key]: samples[key] });
++        expect(loadConfig(), key).toMatchObject({ ...seed, [key]: samples[key] });
++      }
++    } finally {
++      for (const [name, value] of ambient) process.env[name] = value;
++      rmSync(path, { force: true });
++    }
++  });
++
+   it("clears a thread event-log knob with null while other keys survive", () => {
+     const path = join(DATA_DIR, "config.json");
+     mkdirSync(DATA_DIR, { recursive: true });
 diff --git a/server/config.ts b/server/config.ts
-index ecd80fb..1ab9e5d 100644
+index ecd80fbf3d2bb85e26163159426a12d9a65d3123..4b6e624364c197e56f45a3dc8d4fc08d89b849eb 100644
 --- a/server/config.ts
 +++ b/server/config.ts
 @@ -267,7 +267,8 @@ const cacheKeepWarmSchema = z.object({
@@ -969,8 +1204,26 @@ index ecd80fb..1ab9e5d 100644
    /** Byte cap for each thread's events/ and native/ log; absent means unbounded. */
    eventLogMaxBytes: z.number().int().min(MIN_THREAD_EVENT_LOG_BYTES).max(MAX_THREAD_EVENT_LOG_BYTES).optional(),
    /** Days a closed or archived thread's event logs survive; absent keeps them forever. */
+@@ -385,7 +386,7 @@ const appConfigSchema = z.object({
+     /** Local hour (0-23) after which the nightly tidy-up runs. */
+     tidyHour: z.number().int().min(0).max(23).optional(),
+   }).strict().optional(),
+-  threads: threadsConfigSchema.optional(), /** Burst mode on an open-source install; a Cloud's plan sets it instead. `maxParallel`: burst threads running at once (default 10). */ burst: z.object({ maxParallel: z.number().int().min(1).max(100).optional() }).strict().optional(),
++  threads: threadsConfigSchema.optional(), /** Swarm mode (its key keeps the earlier name, burst) on an open-source install; a Cloud's plan sets it instead. `maxParallel`: swarm threads running at once (default 10). */ burst: z.object({ maxParallel: z.number().int().min(1).max(100).optional() }).strict().optional(),
+   /** Minimum days of decision-log month files kept; OMB_DECISION_RETENTION_DAYS wins. */
+   decisions: z.object({ retentionDays: z.number().int().min(1).max(3650).optional() }).strict().optional(),
+   loopGuard: loopGuardConfigSchema.optional(),
+@@ -889,7 +890,7 @@ export function saveConfig(
+   const keepImageModels = keepKeysOutOfImageModels(disk, checkedPatch.imageGen);
+   const storedProfiles = storedBrowserProfilesSchema.safeParse(disk.browserProfiles);
+   if (storedProfiles.success) disk.browserProfiles = storedProfiles.data;
+-  for (const key of ["xai", "anthropic", "mistral", "cerebras", "treg", "postiz", "groq", "greenference", "modelgo", "meta", "deepseek", "openai", "openrouter", "openaiCompat", "composio", "box", "opencodeGo", "tts", "decider", "imageGen", "live", "profile", "rooms", "mcp", "threads", "context", "memory", "localVm", "features", "budgets", "billing", "decisions", "loopGuard", "onboarding", "browserEngine", "newBots", "safetyFloor"] as const) {
++  for (const key of ["xai", "anthropic", "mistral", "cerebras", "treg", "postiz", "groq", "greenference", "modelgo", "meta", "deepseek", "openai", "openrouter", "openaiCompat", "composio", "box", "opencodeGo", "tts", "decider", "imageGen", "live", "profile", "rooms", "mcp", "threads", "burst", "context", "memory", "localVm", "features", "budgets", "billing", "decisions", "loopGuard", "onboarding", "browserEngine", "newBots", "safetyFloor"] as const) {
+     const section = checkedPatch[key];
+     if (!section) continue;
+     const current = jsonObjectSchema.safeParse(disk[key]);
 diff --git a/server/connector-proxy.test.ts b/server/connector-proxy.test.ts
-index 8ca3bde..140189e 100644
+index 8ca3bde3277eac9f1e8fb8a9eb983ef24c24575d..140189e9c2140ef3ebea49636faff64cbaa22ddc 100644
 --- a/server/connector-proxy.test.ts
 +++ b/server/connector-proxy.test.ts
 @@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
@@ -1030,7 +1283,7 @@ index 8ca3bde..140189e 100644
      const answers = [
        {
 diff --git a/server/connector-proxy.ts b/server/connector-proxy.ts
-index d82d9e6..8b20a21 100644
+index d82d9e6ac5669c3678d9b1b532647fc5210983d4..8b20a2190e5143d0a7710328638c2659b391dba3 100644
 --- a/server/connector-proxy.ts
 +++ b/server/connector-proxy.ts
 @@ -2,7 +2,6 @@
@@ -1715,7 +1968,7 @@ index d82d9e6..8b20a21 100644
 +}
 diff --git a/server/connector-swr.test.ts b/server/connector-swr.test.ts
 new file mode 100644
-index 0000000..58686b7
+index 0000000000000000000000000000000000000000..58686b75df3d66481d0a0fec1ee73039081f28e3
 --- /dev/null
 +++ b/server/connector-swr.test.ts
 @@ -0,0 +1,211 @@
@@ -1931,10 +2184,24 @@ index 0000000..58686b7
 +  });
 +});
 diff --git a/server/coordinator.ts b/server/coordinator.ts
-index 5425be5..1c88862 100644
+index 5425be54cd1dc8a3eeda19b88bd406f3f69688b8..fda90b6feb90b3c1bc5c7d5adc9239a167c55339 100644
 --- a/server/coordinator.ts
 +++ b/server/coordinator.ts
-@@ -193,6 +193,8 @@ export interface Coordinator {
+@@ -13,9 +13,11 @@ export type CoordinateBotsCall = {
+   message: string;
+   reason?: string;
+   rework: boolean;
+-  /** "standing" (the conversation's work thread with each teammate; while a turn runs there, another idle one or a new one,
+-   * unless work it still waits on is there), "new", or the id of a thread the caller opened on that teammate. */
++  /** "standing" (the conversation's work thread with each teammate; when omitted, forks a parallel thread if busy or already
++   * delegated in this turn), "new" (always a fresh parallel thread), or the id of a thread the caller opened on that teammate. */
+   thread: string;
++  /** True when the caller explicitly passed `thread` (e.g. `thread: "standing"` to force serial queueing). */
++  threadExplicit?: boolean;
+   reply: "resume" | "none";
+   consult: boolean;
+   inMyFolder?: boolean;
+@@ -193,6 +195,8 @@ export interface Coordinator {
    /** Assignments whose turn happens in this thread, oldest first: `open` keeps the unfinished ones, `since` those not
     * finished before that time. Reads only that thread's rows. */
    inThread(threadId: string, filter?: { open?: boolean; since?: number }): HandoffView[];
@@ -1943,8 +2210,70 @@ index 5425be5..1c88862 100644
    active(): HandoffView[];
    children(id: string): HandoffView[];
    /** A generation with no root is refused; throws an Error whose message is the typed refusal shown to the model. */
+@@ -247,6 +251,11 @@ export interface Coordinator {
+   /** True when a parked assignment took the text as its answer: the host must not start an ordinary turn. */
+   answer(threadId: string, text: string): boolean;
+   awaitingAnswer(threadId: string): boolean;
++  /** Reopens a quota-interrupted assignment in-place while keeping any parent assignments waiting on its completion. */
++  reopenForQuotaRecovery(
++    id: string,
++    continuation: { note: string; handoffPath?: string },
++  ): { ok: true; reopened: HandoffView; waitingAncestors: HandoffView[] } | { ok: false; reason: string };
+ }
+ 
+ /** A plan's limit on handing out work. */
+diff --git a/server/direct-coordination.e2e.test.ts b/server/direct-coordination.e2e.test.ts
+index 74d82fe25d9fc6caad87210d478bdb5755accac3..651b8476af570d02e2c99b8a7db53ba4a7b86556 100644
+--- a/server/direct-coordination.e2e.test.ts
++++ b/server/direct-coordination.e2e.test.ts
+@@ -732,11 +732,11 @@ it.each<[string, NodeJS.ProcessEnv]>([
+   expect(closed.filter((now, at) => now && !closed[at - 1])).toHaveLength(1);
+ }, env), 60_000);
+ 
+-it("runs two assignments to one teammate from one turn in its thread, one after the other", () => fixture(async f => {
++it("runs two assignments to one teammate from one turn serially when thread standing is explicit", () => fixture(async f => {
+   f.plan[f.lead.id] = { turns: [{ reply: "Export implemented" }, { reply: "Benchmark finished" }] };
+   f.plan[f.chief.id] = { steps: [
+-    { arguments: { bot_ids: [f.lead.id], message: "Implement the CSV export" } },
+-    { arguments: { bot_ids: [f.lead.id], message: "Benchmark the exporter on the large fixture" } },
++    { arguments: { bot_ids: [f.lead.id], message: "Implement the CSV export", thread: "standing" } },
++    { arguments: { bot_ids: [f.lead.id], message: "Benchmark the exporter on the large fixture", thread: "standing" } },
+   ], reply: "Both assignments are out", resumeReply: "Both came back" };
+   await f.start();
+   expect((await f.wait()).status).toBe("settled");
+@@ -752,6 +752,30 @@ it("runs two assignments to one teammate from one turn in its thread, one after
+   expect(transcript).toContain("Benchmark the exporter");
+ }), 60_000);
+ 
++it("auto-parallelizes two distinct assignments to one teammate from one turn when thread is omitted", () => fixture(async f => {
++  const gate = join(f.session.info.dataDir, "same-turn-parallel.gate");
++  f.plan[f.lead.id] = { gateFile: gate, reply: "Done" };
++  f.plan[f.chief.id] = { steps: [
++    { arguments: { bot_ids: [f.lead.id], message: "Implement the CSV export" } },
++    { arguments: { bot_ids: [f.lead.id], message: "Benchmark the exporter on the large fixture" } },
++  ], reply: "Both assignments are out in parallel", resumeReply: "Both came back" };
++  const leadNodes = () => f.nodes().filter((node: any) => node.botId === f.lead.id);
++  try {
++    await f.start();
++    await expect.poll(() => leadNodes().map((node: any) => node.status), { timeout: 15_000 }).toEqual(["running", "running"]);
++    const [first, second] = leadNodes();
++    expect(second.threadId).not.toBe(first.threadId);
++    writeFileSync(gate, "go");
++    expect((await f.wait()).status).toBe("settled");
++    expect(leadNodes().map((node: any) => node.status)).toEqual(["completed", "completed"]);
++    const receipts = sendReceipts(f, f.chief.id);
++    expect(receipts.map((receipt: any) => receipt.threadId)).toEqual([first.threadId, second.threadId]);
++    expect(receipts[1].detail).toContain("in parallel");
++  } finally {
++    writeFileSync(gate, "go");
++  }
++}), 60_000);
++
+ it("starts a later send in a parallel work thread while the teammate's standing thread is busy, instead of queueing it", () => fixture(async f => {
+   const gate = join(f.session.info.dataDir, "first-assignment.gate");
+   f.plan[f.lead.id] = { gateFile: gate, reply: "Done" };
 diff --git a/server/drivers/agents-blank-arguments.ts b/server/drivers/agents-blank-arguments.ts
-index 88ecf33..32cf6c0 100644
+index 88ecf3383708f476b004f09b362f5c62641cecae..32cf6c0590a5bff43301bd2b53f1a2eb3c238f1a 100644
 --- a/server/drivers/agents-blank-arguments.ts
 +++ b/server/drivers/agents-blank-arguments.ts
 @@ -11,11 +11,17 @@ const BLANK_MEANS_LEFT_OUT: Readonly<Record<string, readonly string[]>> = {
@@ -1989,9 +2318,36 @@ index 88ecf33..32cf6c0 100644
 +  return name === "memory_update" && (given.action === "append" || given.action === "prefer") ? withoutBlank(given, ["old_text"]) : given;
  }
 diff --git a/server/drivers/agents-proxy.test.ts b/server/drivers/agents-proxy.test.ts
-index 1f8f0b0..0b7792e 100644
+index 1f8f0b00e346969aa5ef964d047129daca92d8f6..d59c45188a2f5555ba6c8ab401de5a4bfed407a3 100644
 --- a/server/drivers/agents-proxy.test.ts
 +++ b/server/drivers/agents-proxy.test.ts
+@@ -657,7 +657,7 @@ describe("agents-proxy MCP surface", () => {
+       "run_workflow",
+       "workflow_edit",
+       "start_thread",
+-      "burst",
++      "swarm",
+       "list_models",
+       "vm_exec",
+       "attach_file",
+@@ -709,7 +709,7 @@ describe("agents-proxy MCP surface", () => {
+     expect(coordinate.inputSchema.properties.reply.description).toContain("one-way notice");
+     expect(coordinate.inputSchema.properties.consult.description).toContain("acting on nothing");
+     expect(Object.keys(coordinate.inputSchema.properties)).toEqual(["group_id", "bot_ids", "message", "reason", "rework", "thread", "title", "in_my_folder", "reply", "consult", "done_when", "answers", "files"]);
+-    expect(coordinate.inputSchema.properties.thread).toEqual({ type: "string", description: expect.stringContaining("new (its own history and run)") });
++    expect(coordinate.inputSchema.properties.thread).toEqual({ type: "string", description: expect.stringContaining("new for a fresh parallel thread") });
+     expect(coordinate.inputSchema.properties.reply.enum).toEqual(["resume", "none"]);
+     expect(coordinate.inputSchema.properties.consult.type).toBe("boolean");
+     const status = tool("assignment_status");
+@@ -1550,7 +1550,7 @@ describe("agents-proxy MCP surface", () => {
+     const list = await rpc("tools/list");
+     const tool = list.result.tools.find((t: { name: string }) => t.name === "session_search");
+     expect(tool.inputSchema.required).toBeUndefined();
+-    expect(Object.keys(tool.inputSchema.properties)).toEqual(["query", "since", "until", "limit", "scope", "thread_id", "message_id"]);
++    expect(Object.keys(tool.inputSchema.properties)).toEqual(["query", "since", "until", "limit", "scope", "thread_id", "message_id", "queries"]);
+     expect(tool.description).toContain("OWN earlier conversations");
+ 
+     const res = await callTool("session_search", { query: "audit broken links", limit: 5 });
 @@ -2512,7 +2512,7 @@ describe("coordinate_bots arguments", () => {
        lastCoordinateBody = null;
        const res = await callTool("coordinate_bots", args);
@@ -2002,7 +2358,7 @@ index 1f8f0b0..0b7792e 100644
      }
    });
 diff --git a/server/drivers/agents-result.test.ts b/server/drivers/agents-result.test.ts
-index 12670ad..44e541a 100644
+index 12670adf5bcd3c60c6312afd0128a098b36c0dbf..44e541a796c89422946861e7a22b0a381304c7cf 100644
 --- a/server/drivers/agents-result.test.ts
 +++ b/server/drivers/agents-result.test.ts
 @@ -1,5 +1,5 @@
@@ -2048,7 +2404,7 @@ index 12670ad..44e541a 100644
    expect(reply).toContain("The original operation was not retried");
    expect(reply).not.toContain(id);
 diff --git a/server/drivers/agents-result.ts b/server/drivers/agents-result.ts
-index 5dde393..54fdcfd 100644
+index 5dde393afd093decd11524bb03e9758671afd1a0..54fdcfdc29c5b2c2824377495f69afa19125c60f 100644
 --- a/server/drivers/agents-result.ts
 +++ b/server/drivers/agents-result.ts
 @@ -1,8 +1,27 @@
@@ -2115,10 +2471,10 @@ index 5dde393..54fdcfd 100644
  }
 diff --git a/server/drivers/model-placeholder-eof.test.ts b/server/drivers/model-placeholder-eof.test.ts
 new file mode 100644
-index 0000000..32c477c
+index 0000000000000000000000000000000000000000..9c7ec5e163ab49bca85fd575a09c0b50ff2f8f5a
 --- /dev/null
 +++ b/server/drivers/model-placeholder-eof.test.ts
-@@ -0,0 +1,167 @@
+@@ -0,0 +1,181 @@
 +import { describe, expect, it, vi } from "vitest";
 +import { normalizeAntigravityTurn } from "./antigravity.ts";
 +import { antigravityTurnFailure } from "./antigravity-turn-outcome.ts";
@@ -2220,6 +2576,20 @@ index 0000000..32c477c
 +          ["gemini-4-carbon", "gemini-4-neon"],
 +        );
 +        expect(valid.model).toBe("gemini-4-carbon");
++
++        const suffixedWithVariant = normalizeAntigravityTurn(
++          { threadId: "t1", text: "hi", model: "gemini-4-carbon", variant: "high" } as any,
++          ["gemini-4-carbon-high", "gemini-4-carbon-medium", "gemini-4-carbon-low"],
++        );
++        expect(suffixedWithVariant.model).toBe("gemini-4-carbon-high");
++        expect(suffixedWithVariant.variant).toBeUndefined();
++
++        const bareUnoffered = normalizeAntigravityTurn(
++          { threadId: "t1", text: "hi", model: "gemini-4-hydrogen" } as any,
++          ["gemini-4-hydrogen-low", "gemini-4-hydrogen-high"],
++        );
++        expect(bareUnoffered.model).toBe("gemini-4-hydrogen");
++        expect(bareUnoffered.variant).toBeUndefined();
 +      } finally {
 +        warn.mockRestore();
 +      }
@@ -2287,7 +2657,7 @@ index 0000000..32c477c
 +  });
 +});
 diff --git a/server/drivers/retry.ts b/server/drivers/retry.ts
-index cb80642..cf6f12d 100644
+index cb80642a26075bab6c9e1b25505646769095e11e..cf6f12d2df66a01a1dbdedb616c38938295afe9e 100644
 --- a/server/drivers/retry.ts
 +++ b/server/drivers/retry.ts
 @@ -39,7 +39,7 @@ const TRANSIENT_PATTERNS: Array<{ pattern: RegExp; reason: TransientReason }> =
@@ -2340,7 +2710,7 @@ index cb80642..cf6f12d 100644
    {
      pattern: /\b(?:40[13]|unauthorized|forbidden|invalid api key|missing bearer|authentication required|not logged in|logged out)\b/i,
 diff --git a/server/harness-mcp-proxy.test.ts b/server/harness-mcp-proxy.test.ts
-index d4dda53..cee7afa 100644
+index d4dda53d466442ba31e3b2492a050f68edd279d7..cee7afad9547b023c1ed0e18dc1b6eb158b26531 100644
 --- a/server/harness-mcp-proxy.test.ts
 +++ b/server/harness-mcp-proxy.test.ts
 @@ -48,6 +48,18 @@ describe("harness MCP capability proxy", () => {
@@ -2363,7 +2733,7 @@ index d4dda53..cee7afa 100644
      status = 200;
      payload = { result: { tools: [{ name: "EMAIL_READ_MESSAGE" }], instructions: "mail" } };
 diff --git a/server/harness-mcp-proxy.ts b/server/harness-mcp-proxy.ts
-index 31b34a6..15902fc 100644
+index 31b34a6bb93fbf0d543daafaf11ac5385d61d8be..15902fc8df9ed929b02a92d638813b38304d66b5 100644
 --- a/server/harness-mcp-proxy.ts
 +++ b/server/harness-mcp-proxy.ts
 @@ -4,13 +4,15 @@ import { pathToFileURL } from "node:url";
@@ -2384,7 +2754,7 @@ index 31b34a6..15902fc 100644
    let pending = 0;
    const output = (message: unknown) => {
 diff --git a/server/harness-mcp-request.ts b/server/harness-mcp-request.ts
-index 3de4e89..c1902d7 100644
+index 3de4e89fd403136120bacb72918ad21050899a4c..c1902d78baf602ea76bbead434cf8902fd5d0a58 100644
 --- a/server/harness-mcp-request.ts
 +++ b/server/harness-mcp-request.ts
 @@ -5,6 +5,7 @@ import { EMAIL_INSTRUCTIONS } from "./email/instructions.ts";
@@ -2416,7 +2786,7 @@ index 3de4e89..c1902d7 100644
    } catch (error) {
      return failure(id, message.method, unansweredText(error, name, HARNESS_PROXY_TIMEOUTS_MS[connection.kind] ?? HARNESS_PROXY_TIMEOUT_MS) + RECOVERY[connection.kind]);
 diff --git a/server/host-file-tools.ts b/server/host-file-tools.ts
-index 5827c27..ba95f87 100644
+index 5827c27110ecfeff67a24c5b849f4723a787b1cd..ba95f87d9e78c16e2a16715b31fffd2578429185 100644
 --- a/server/host-file-tools.ts
 +++ b/server/host-file-tools.ts
 @@ -9,6 +9,10 @@ import type { ToolCall } from "./mcp-bridge.ts";
@@ -2501,7 +2871,7 @@ index 5827c27..ba95f87 100644
  }
  
 diff --git a/server/host-files.test.ts b/server/host-files.test.ts
-index 5b9c7d5..4cf70ca 100644
+index 5b9c7d5a40863b13cae1aafd95bb8d37c371c441..4cf70cad92f92e271cc721eb6cf18298427efee0 100644
 --- a/server/host-files.test.ts
 +++ b/server/host-files.test.ts
 @@ -121,6 +121,27 @@ describe("file tools on disk", () => {
@@ -2533,7 +2903,7 @@ index 5b9c7d5..4cf70ca 100644
      const { home } = fixture();
      const temp = join(home, "Documents", ".a.txt.tmp");
 diff --git a/server/host/handoff-files.ts b/server/host/handoff-files.ts
-index 95b3122..77e9e7c 100644
+index 95b312268cbf687beed267fd74509a9b820fbc4b..77e9e7c765aaed0c1dac4aa9d41013b156307f53 100644
 --- a/server/host/handoff-files.ts
 +++ b/server/host/handoff-files.ts
 @@ -27,7 +27,7 @@ import { ensureTaskWorkspace, TASK_WORKSPACES_DIR } from "../workspace.ts";
@@ -2546,7 +2916,7 @@ index 95b3122..77e9e7c 100644
  /** Files and bytes one assignment may carry in all, the ones sent with it and the ones returned with its result. */
  export const HANDOFF_FILES_PER_ASSIGNMENT = 20;
 diff --git a/server/host/loop-guard.test.ts b/server/host/loop-guard.test.ts
-index 3040a0c..01e1725 100644
+index 3040a0cf8331050845e9c30d298c3059829e8c22..01e17254aeb5ef3d962c6797d1a176e8b73f8aa1 100644
 --- a/server/host/loop-guard.test.ts
 +++ b/server/host/loop-guard.test.ts
 @@ -152,6 +152,13 @@ describe("loop guard, setting off", () => {
@@ -2564,7 +2934,7 @@ index 3040a0c..01e1725 100644
      const r = rig({ settings: { enabled: false, stopAt: 10 } });
      r.loop(30);
 diff --git a/server/host/loop-guard.ts b/server/host/loop-guard.ts
-index afd4ec5..442531d 100644
+index afd4ec5d9be7ba6333ee0ae4405506a79f359a2c..442531d267cc5ddf2b4d1b3995646aa4845f63ba 100644
 --- a/server/host/loop-guard.ts
 +++ b/server/host/loop-guard.ts
 @@ -117,8 +117,24 @@ function shown(key: string | null): CountedCall | null {
@@ -2594,10 +2964,10 @@ index afd4ec5..442531d 100644
    const key = toolItemKey(event.title, event.input);
    // The chip quotes the title only, never the input the key counts on.
 diff --git a/server/host/room-jobs.test.ts b/server/host/room-jobs.test.ts
-index 8f6103f..02f7a31 100644
+index 8f6103f6c9c72fd25d77c10b391b7734ed3ec1fb..2ed61c252bad898344488997d10abeaaa80df25d 100644
 --- a/server/host/room-jobs.test.ts
 +++ b/server/host/room-jobs.test.ts
-@@ -90,4 +90,158 @@ describe("a room's queue names where a waiting member is busy", () => {
+@@ -90,4 +90,179 @@ describe("a room's queue names where a waiting member is busy", () => {
      expect(setup({ rooms, busyThreads: { coder: ["own-chat"] }, operations: queuedInRoom1, jobs: [handedIn2] }).roomLineOf(rooms[1] as never)[0]?.busyIn)
        .toEqual({ threadId: "own-chat" });
    });
@@ -2755,9 +3125,30 @@ index 8f6103f..02f7a31 100644
 +    const picked = jobs.openLane(room as never, "room-topic-1", "coder", sender, "Reuse free sibling");
 +    expect(picked).toEqual({ threadId: "lane-free", title: "Studio · Free Lane", created: false });
 +  });
++
++  it("forks a sibling roomLane even when the live node was delegated in the same turn, unless serial is requested", () => {
++    const laneA: FakeTask = {
++      threadId: "lane-a",
++      title: "Studio · Lane A",
++      openedBy: { botId: "lead", name: "Lead", threadId: "room-topic-1", kind: "work", roomLane: true, at: 1 },
++    };
++    const active = [{ id: "same-turn-node", botId: "coder", threadId: "lane-a", status: "queued" as const, parentId: "lead-turn" }];
++    const parallelWorld = setupLanes({ initial: { coder: [{ ...laneA }] }, active });
++    const forked = parallelWorld.jobs.openLane(room as never, "room-topic-1", "coder", sender, "Parallel task B", {
++      sentThisTurn: new Set(["same-turn-node"]),
++    });
++    expect(forked).toEqual({ threadId: "lane-1", title: "Studio · Parallel task B", created: true });
++
++    const serialWorld = setupLanes({ initial: { coder: [{ ...laneA }] }, active });
++    const serial = serialWorld.jobs.openLane(room as never, "room-topic-1", "coder", sender, "Serial follow-up", {
++      serial: true,
++      sentThisTurn: new Set(["same-turn-node"]),
++    });
++    expect(serial).toEqual({ threadId: "lane-a", title: "Studio · Lane A", created: false });
++  });
  });
 diff --git a/server/host/room-jobs.ts b/server/host/room-jobs.ts
-index 2e788fb..49eee0c 100644
+index 2e788fbf9b5c871dc8e18f6bd19e1619982064b1..6a400694f6fcb7d5e5dd61d37b0de49e699dff1c 100644
 --- a/server/host/room-jobs.ts
 +++ b/server/host/room-jobs.ts
 @@ -16,6 +16,8 @@ export interface RoomJobsDeps {
@@ -2828,7 +3219,7 @@ index 2e788fb..49eee0c 100644
    }
  
    // A job running beside its room still follows the room's shared instructions.
-@@ -79,8 +101,22 @@ export function createRoomJobs({ store, coordinator, cfg, operations, speakerOf,
+@@ -79,8 +101,24 @@ export function createRoomJobs({ store, coordinator, cfg, operations, speakerOf,
      return room && bulletin ? `Room bulletin of "${room.name}" (shared instructions for everyone):\n${bulletin}` : "";
    }
  
@@ -2840,21 +3231,23 @@ index 2e788fb..49eee0c 100644
 +    botId: string,
 +    sender: { id: string; name: string },
 +    brief: string,
-+    options?: { fresh?: boolean; sentThisTurn?: ReadonlySet<string> },
++    options?: { fresh?: boolean; serial?: boolean; sentThisTurn?: ReadonlySet<string> },
 +  ) {
 +    const laneIsBusy = (threadId: string) => Boolean(
 +      isLaneBusy?.(botId, threadId)
 +      || store.taskByThread(botId, threadId)?.busy
-+      || coordinator.active().some(n => live(n) && n.botId === botId && n.threadId === threadId && !options?.sentThisTurn?.has(n.id)),
++      || coordinator.active().some(n => live(n) && n.botId === botId && n.threadId === threadId),
 +    );
 +    const existing = options?.fresh
 +      ? undefined
-+      : store.workThread(botId, sender.id, roomThreadId, true, (task) => !laneIsBusy(task.threadId));
++      : options?.serial
++        ? store.workThread(botId, sender.id, roomThreadId, true)
++        : store.workThread(botId, sender.id, roomThreadId, true, (task) => !laneIsBusy(task.threadId));
      const snippet = brief.replace(/\s+/g, " ").trim().slice(0, 48);
      const task = existing ?? store.createTask(botId, `${room.name} · ${snippet || "room job"}`, false, undefined,
        { botId: sender.id, name: sender.name, threadId: roomThreadId, kind: "work", roomLane: true, at: Date.now() },
 diff --git a/server/host/room-new-thread.ts b/server/host/room-new-thread.ts
-index 6eacce1..91daf89 100644
+index 6eacce16ff4384e60f984a181e6f015ace407d45..91daf89e8aaf76eec5dc584a2c1dffe493c9dcb7 100644
 --- a/server/host/room-new-thread.ts
 +++ b/server/host/room-new-thread.ts
 @@ -3,7 +3,6 @@ import { fitsOnOneLine } from "../bot-profile.ts";
@@ -2874,7 +3267,7 @@ index 6eacce1..91daf89 100644
    if (name !== undefined && (name.length > TITLE_MAX || !fitsOnOneLine(name))) return { status: 400, body: { error: "a new_thread title must fit on one line, at most 80 characters" } };
    const task = store.createGroupTask(room.id, name === undefined ? undefined : redactSecretsInText(name));
 diff --git a/server/local-computer-proxy.test.ts b/server/local-computer-proxy.test.ts
-index 8f8a87d..fbfe4ab 100644
+index 8f8a87db2f255044c6cba8491bbcccbeed448fce..fbfe4ab6de022d8469b4207c846ba41e024dc273 100644
 --- a/server/local-computer-proxy.test.ts
 +++ b/server/local-computer-proxy.test.ts
 @@ -17,6 +17,7 @@ import { CLICK_SENT_UNCONFIRMED } from "./unconfirmed-click.ts";
@@ -2933,7 +3326,7 @@ index 8f8a87d..fbfe4ab 100644
      const refusal = {
        content: [{ type: "text", text: "refused (browser_consent_required): existing-profile attachment in standard mode requires --grant existing-profile or an embedding authorization host; bounded mode requires a matching manifest" }],
 diff --git a/server/mcp-bridge.ts b/server/mcp-bridge.ts
-index d3deee9..4c1d5ca 100644
+index d3deee91ea6d2277b5a8ed3b12818bcf49b363bb..4c1d5caa1df409e37c2aab9cd629e7576ec9bece 100644
 --- a/server/mcp-bridge.ts
 +++ b/server/mcp-bridge.ts
 @@ -6,7 +6,7 @@ import { augmentedPath, resolveCliSpawn } from "./env-path.ts";
@@ -2960,7 +3353,7 @@ index d3deee9..4c1d5ca 100644
    const rewrite = options.rewriteResponse ?? ((line: string) => line);
    const respond = (line: string) => reply(line, textOnlyErrorResultLine(rewrite(toolLists.rewriteResponse(line))));
 diff --git a/server/mcp-gate.test.ts b/server/mcp-gate.test.ts
-index 5184a57..d43a7ad 100644
+index 5184a572845ec0632316dc5d60cedbc0c50ff226..d43a7ad2cf00b45c3e4d7076963235d6b5ebdb49 100644
 --- a/server/mcp-gate.test.ts
 +++ b/server/mcp-gate.test.ts
 @@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -3018,7 +3411,7 @@ index 5184a57..d43a7ad 100644
      const read = { name: "read", inputSchema: { type: "object" }, _meta: { "anthropic/alwaysLoad": false } };
      start({ tools: [read, { name: "write", inputSchema: { type: "object" } }] }, selected, LISTING_UPSTREAM);
 diff --git a/server/mcp-gate.ts b/server/mcp-gate.ts
-index abde8ae..dd35ca7 100644
+index abde8aedaa5531cdf63e2214c782a3b5ca5db7f1..dd35ca79d72ab0839609aed88d4dc916e0e3b58a 100644
 --- a/server/mcp-gate.ts
 +++ b/server/mcp-gate.ts
 @@ -14,8 +14,9 @@ import { fitToolList } from "./mcp-tool-schema.ts";
@@ -3063,7 +3456,7 @@ index abde8ae..dd35ca7 100644
    if (request?.kind === "call" && request.trim && isRecord(result)) {
      try {
 diff --git a/server/mcp-remote-proxy.test.ts b/server/mcp-remote-proxy.test.ts
-index 77693c6..0e360e3 100644
+index 77693c673750260e0007bae0c3c4059e71d1e65c..0e360e368ff634ffc8741fca124e7157ff86546a 100644
 --- a/server/mcp-remote-proxy.test.ts
 +++ b/server/mcp-remote-proxy.test.ts
 @@ -18,6 +18,7 @@ import { makeTestTls, TEST_TLS_HOST } from "./testing/test-tls.ts";
@@ -3102,7 +3495,7 @@ index 77693c6..0e360e3 100644
      fake = await startFakeHttpMcp({ tools: catalog, pageSize: 40 });
      start(mcpStdioServer(spec(fake.url), { directory: { name: "whop" } })!);
 diff --git a/server/mcp-remote-proxy.ts b/server/mcp-remote-proxy.ts
-index cfef61d..da96f26 100644
+index cfef61df33a769ea05474b7e16b3ecc1eac9bd16..da96f26508e355e8f07761cd9f201a2de65db5f8 100644
 --- a/server/mcp-remote-proxy.ts
 +++ b/server/mcp-remote-proxy.ts
 @@ -29,8 +29,9 @@ import {
@@ -3137,7 +3530,7 @@ index cfef61d..da96f26 100644
      // Transport failures may carry URLs or header values: never relayed.
      let code = -32603;
 diff --git a/server/mcp-tool-schema.ts b/server/mcp-tool-schema.ts
-index ad168ba..b99532d 100644
+index ad168bac6e25b31015ba9aa80db0cbfdcb814803..b99532d2f12863615dcd6a7def6f442209b9d5e3 100644
 --- a/server/mcp-tool-schema.ts
 +++ b/server/mcp-tool-schema.ts
 @@ -1,6 +1,7 @@
@@ -3185,7 +3578,7 @@ index ad168ba..b99532d 100644
        return changed ? JSON.stringify({ ...frame, result: { ...frame.result, tools } }) : line;
      },
 diff --git a/server/message-db.ts b/server/message-db.ts
-index d46d8ec..2439f3f 100644
+index d46d8ec643f0e9eb73ebb99257c78d418bbeaf34..2439f3f49d43786a7e922afc0a509b92393a762a 100644
 --- a/server/message-db.ts
 +++ b/server/message-db.ts
 @@ -13,6 +13,7 @@ import { ensureMemoryIndex } from "./message-db-memory-index.ts";
@@ -3323,7 +3716,7 @@ index d46d8ec..2439f3f 100644
  
  export function closeMessageDb(): void {
 diff --git a/server/message-file.test.ts b/server/message-file.test.ts
-index 6dd57fc..a0f74b9 100644
+index 6dd57fcc227088affaf1bf3f09ee9a8282426009..a0f74b9606ccf24288bacb10ef01f26a701c3f00 100644
 --- a/server/message-file.test.ts
 +++ b/server/message-file.test.ts
 @@ -1,5 +1,5 @@
@@ -3702,7 +4095,7 @@ index 6dd57fc..a0f74b9 100644
 +  });
  });
 diff --git a/server/message-file.ts b/server/message-file.ts
-index cf81999..7338137 100644
+index cf81999e50e5458b45f76d1357841b12d1fcc292..7338137666229fd010f7a943ac506ebf799341f0 100644
 --- a/server/message-file.ts
 +++ b/server/message-file.ts
 @@ -332,10 +332,185 @@ function containedBy(root: string, candidate: string): boolean {
@@ -4078,7 +4471,7 @@ index cf81999..7338137 100644
  export const MESSAGE_FOLDER_MAX_ENTRIES = 200;
 diff --git a/server/message-read-worker.ts b/server/message-read-worker.ts
 new file mode 100644
-index 0000000..59e4c0d
+index 0000000000000000000000000000000000000000..59e4c0dd010a962d7a028a82fb1b1f0a4256be77
 --- /dev/null
 +++ b/server/message-read-worker.ts
 @@ -0,0 +1,88 @@
@@ -4172,7 +4565,7 @@ index 0000000..59e4c0d
 +}
 diff --git a/server/message-read.worker.ts b/server/message-read.worker.ts
 new file mode 100644
-index 0000000..c23f622
+index 0000000000000000000000000000000000000000..c23f622446195322b6c61e1a8d0373a7adab4932
 --- /dev/null
 +++ b/server/message-read.worker.ts
 @@ -0,0 +1,29 @@
@@ -4207,7 +4600,7 @@ index 0000000..c23f622
 +});
 diff --git a/server/multi-chief-and-unlimited-threads.test.ts b/server/multi-chief-and-unlimited-threads.test.ts
 new file mode 100644
-index 0000000..8273d4f
+index 0000000000000000000000000000000000000000..8273d4fb4434864ce63077cf41dcbd8d8ff33571
 --- /dev/null
 +++ b/server/multi-chief-and-unlimited-threads.test.ts
 @@ -0,0 +1,272 @@
@@ -4484,7 +4877,7 @@ index 0000000..8273d4f
 +  });
 +});
 diff --git a/server/outbound-hold.ts b/server/outbound-hold.ts
-index 26ec888..ebd2d80 100644
+index 26ec888b3b6ce814ded11ef099f0c3f18d19a3c6..ebd2d80b6e2ef34c3810b7e498fd3cc8afd85d77 100644
 --- a/server/outbound-hold.ts
 +++ b/server/outbound-hold.ts
 @@ -16,13 +16,13 @@ export const OUTBOUND_HOLD_MS = 9 * 60_000;
@@ -4531,7 +4924,7 @@ index 26ec888..ebd2d80 100644
              store.setTaskActivity(currentSender.id, threadId, "working");
            }
 diff --git a/server/peer-delivery.ts b/server/peer-delivery.ts
-index 0b2a097..61b67d4 100644
+index 0b2a097c2ce74f93e09e80d8f9d71bff98cc9e14..61b67d429ba0287d7128e924815839b6dc27a0eb 100644
 --- a/server/peer-delivery.ts
 +++ b/server/peer-delivery.ts
 @@ -22,12 +22,59 @@ export interface PeerDeliveryReceipt {
@@ -4596,7 +4989,7 @@ index 0b2a097..61b67d4 100644
      ...(receipt.taskId ? { taskId: receipt.taskId } : {}),
      ...(receipt.requestId ? { requestId: receipt.requestId } : {}),
 diff --git a/server/perf/turn-timings.ts b/server/perf/turn-timings.ts
-index 2d953cd..4d40e3c 100644
+index 2d953cdb47c39d8dc4504394dba99fdcd2ca0d67..4d40e3cad1fafa473c8f42f38fafc54b38919980 100644
 --- a/server/perf/turn-timings.ts
 +++ b/server/perf/turn-timings.ts
 @@ -97,7 +97,7 @@ export function createTurnTimings(options: TurnTimingsOptions = {}) {
@@ -4681,7 +5074,7 @@ index 2d953cd..4d40e3c 100644
      noteFailover(threadId: string, why: FailoverWhy) {
        const turn = live.get(threadId);
 diff --git a/server/registry-save.ts b/server/registry-save.ts
-index ef06659..cffcb8b 100644
+index ef066594a11e0c380031a00c239435d11b28e28d..cffcb8bbe86c5b1eae5f579f585737074ef17141 100644
 --- a/server/registry-save.ts
 +++ b/server/registry-save.ts
 @@ -14,8 +14,8 @@ export function saveRegistryFor(file: RegistryFile, action: string, save: () =>
@@ -4737,7 +5130,7 @@ index ef06659..cffcb8b 100644
  export const deferrablePatch = (patch: TaskPatch, turnEnd = false): boolean => {
    const keys = Object.keys(patch);
 diff --git a/server/registry-store.test.ts b/server/registry-store.test.ts
-index f3ba27f..fdb8360 100644
+index f3ba27f7d5e2417006f82cb68f24482984f56a65..fdb8360aca7a44bc171612efe35a084c16876e6b 100644
 --- a/server/registry-store.test.ts
 +++ b/server/registry-store.test.ts
 @@ -2,7 +2,7 @@ import { mkdirSync, rmSync, statSync } from "node:fs";
@@ -4768,7 +5161,7 @@ index f3ba27f..fdb8360 100644
    });
  });
 diff --git a/server/registry-store.ts b/server/registry-store.ts
-index 0a96f09..cfd5be6 100644
+index 0a96f094ca5002032cb3c3385fa619c5cebdd16a..cfd5be61d94e0caf5f8ee209e234c5858a461d9d 100644
 --- a/server/registry-store.ts
 +++ b/server/registry-store.ts
 @@ -45,7 +45,7 @@ export interface RegistryStore {
@@ -4806,7 +5199,7 @@ index 0a96f09..cfd5be6 100644
    }
  
 diff --git a/server/request-auth.ts b/server/request-auth.ts
-index 0aed1cd..6dfbdc4 100644
+index 0aed1cd8075ec1653b73f094c546b857526206f5..6dfbdc4e47851d3f48bfebc308ceacd488c3f15c 100644
 --- a/server/request-auth.ts
 +++ b/server/request-auth.ts
 @@ -645,6 +645,12 @@ function mutatingPublicRoute(method: string, path: string): boolean {
@@ -4823,7 +5216,7 @@ index 0aed1cd..6dfbdc4 100644
    if (upper === "GET" && (/^\/api\/webhooks\/[\w-]+\/address$/.test(path) || /^\/api\/(?:bots\/[\w-]+\/)?local-computer$/.test(path))) return true;
    // Hands out what a Grok Bot wrote about the person, from their Downloads folder.
 diff --git a/server/room-context.ts b/server/room-context.ts
-index d17ec1c..529d996 100644
+index d17ec1cd34b6ece298a5d0c4c329e9175a11886f..529d996cafbe3afecb61bca7b58c8ad605db0bb4 100644
 --- a/server/room-context.ts
 +++ b/server/room-context.ts
 @@ -80,11 +80,13 @@ export class RoomContextTracker {
@@ -4843,7 +5236,7 @@ index d17ec1c..529d996 100644
      if (!members) return false;
      let dropped = false;
 diff --git a/server/room-member-lock.ts b/server/room-member-lock.ts
-index a989bdb..812e707 100644
+index a989bdbb998aeab514b9c54aaefbe0f239f3236a..812e7079fb1af47a05df4e91e1639cc8801c1383 100644
 --- a/server/room-member-lock.ts
 +++ b/server/room-member-lock.ts
 @@ -1,41 +1,119 @@
@@ -5014,7 +5407,7 @@ index a989bdb..812e707 100644
      // oxlint-disable-next-line unicorn/no-useless-spread
 diff --git a/server/room-parallel-lanes.test.ts b/server/room-parallel-lanes.test.ts
 new file mode 100644
-index 0000000..e9bd71b
+index 0000000000000000000000000000000000000000..e9bd71b6f1e4e79253deb26637fbd86d1dc536bb
 --- /dev/null
 +++ b/server/room-parallel-lanes.test.ts
 @@ -0,0 +1,331 @@
@@ -5350,7 +5743,7 @@ index 0000000..e9bd71b
 +  });
 +});
 diff --git a/server/room-queue.e2e.test.ts b/server/room-queue.e2e.test.ts
-index 2709fd6..3c01e9d 100644
+index 2709fd622d4c5534e9ff736227259092e904c853..3c01e9d32585099065d36ca5419f9356883c9c9c 100644
 --- a/server/room-queue.e2e.test.ts
 +++ b/server/room-queue.e2e.test.ts
 @@ -165,13 +165,15 @@ it("by default, runs each member's job in its own thread at once and posts the r
@@ -5371,7 +5764,7 @@ index 2709fd6..3c01e9d 100644
      const lead = (await cli("new-bot", "--name", "Lead", "--section", "A")).bot;
      const worker = (await cli("new-bot", "--name", "Worker", "--section", "A")).bot;
 diff --git a/server/room-queue.test.ts b/server/room-queue.test.ts
-index 0955729..d424690 100644
+index 0955729d9a1946fd1f2cc75716b29d53b41e245d..d424690c936c44d9a64cc7e734244b02edc0197c 100644
 --- a/server/room-queue.test.ts
 +++ b/server/room-queue.test.ts
 @@ -44,7 +44,15 @@ describe("room queue", () => {
@@ -5392,7 +5785,7 @@ index 0955729..d424690 100644
  });
  
 diff --git a/server/room-queue.ts b/server/room-queue.ts
-index 3a75d45..3d07fef 100644
+index 3a75d45a60279da9efc171ca505502fc70cfedb1..3d07fef6b9852c96af9a4079e4330937d5d821fe 100644
 --- a/server/room-queue.ts
 +++ b/server/room-queue.ts
 @@ -5,6 +5,9 @@ export interface RoomLineItem {
@@ -5460,18 +5853,21 @@ index 3a75d45..3d07fef 100644
    return `queued ${entry.position} of ${entry.of} in this room: room jobs run one at a time, so it starts in turn${after}`;
  }
 diff --git a/server/routes/bot-messages.ts b/server/routes/bot-messages.ts
-index 69a2e54..9141365 100644
+index 69a2e54eff2cb680788030087dd51347f00023e1..8aaffeb915552a0e95dc183865cfae6061834043 100644
 --- a/server/routes/bot-messages.ts
 +++ b/server/routes/bot-messages.ts
-@@ -40,6 +40,7 @@ import { ownWindowSendStarting } from "../own-window-sends.ts";
+@@ -40,8 +40,10 @@ import { ownWindowSendStarting } from "../own-window-sends.ts";
  import { noteTypedSend } from "../typed-sends.ts";
  import { engineSessionOutdated, startFresh } from "../fresh-start.ts";
  import { parseMentionPicks } from "../../shared/room-mentions.ts";
 +import { parseValidatedThreadId } from "../conversation-kernel.ts";
  import { pinnedClientThreadGuard } from "./pinned-client-thread.ts";
  import { refusalBody, refusalText, userError } from "../user-errors.ts";
++import { isTurnCommand } from "../turn-commands.ts";
  import { PASS, type RouteHandler } from "./table.ts";
-@@ -92,7 +93,7 @@ export interface BotMessageRouteDeps {
+ 
+ type RunningInstance = ReturnType<ProviderRegistry["get"]>;
+@@ -92,7 +94,7 @@ export interface BotMessageRouteDeps {
    threadBusy(botId: string, threadId: string): boolean;
    botAtThreadCapacity(botId: string): boolean;
    parksBehindCoordination(botId: string, threadId: string): boolean;
@@ -5480,7 +5876,7 @@ index 69a2e54..9141365 100644
    runningTurnInstance(bot: BotRecord | null | undefined, threadId: string): RunningInstance;
    engineSteersImages(instance: RunningInstance | undefined): boolean;
    resolveReplyTarget(threadId: string, value: unknown): Message | undefined;
-@@ -236,10 +237,9 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler
+@@ -236,10 +238,9 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler
        const bot = store.bot(m[1]);
        if (!bot) return json(res, 404, { error: "no such bot" });
        requirePinnedClientThread(bot.id, body.threadId);
@@ -5494,7 +5890,15 @@ index 69a2e54..9141365 100644
        if ((pressed || fromAnApp) && store.groupByThread(threadId)) return json(res, 409, { error: ROOM_VIEW_ONLY });
        const notYours = cloudGuestSendRefusal(auth, threadId);
        if (notYours) return json(res, 403, { error: notYours });
-@@ -844,7 +844,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler
+@@ -411,6 +412,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler
+         carriesImages: !steerInput || steerInput.images.length > 0,
+         engineCanSteerImages: Boolean(steerInput) && engineSteersImages(instance),
+         engineCanSteer,
++        ownTurn: instance?.adapter.capabilities.agentsMcp === true && held.items.some((item) => !item.peerAsk && isTurnCommand(item.text)),
+       });
+       if (steerAdmission.action === "queue" && steerAdmission.blockedBy) {
+         restoreHeldSteeredQueue(held);
+@@ -844,7 +846,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler
          return json(res, 200, { ok: true });
        }
        const instance = registry.get((botForThread(bot.id, expectedThreadId ?? bot.threadId) ?? bot).modelSelection.instanceId);
@@ -5504,7 +5908,7 @@ index 69a2e54..9141365 100644
          if (expectedThreadId !== undefined && busyGroup.threadId !== expectedThreadId) {
            return json(res, 409, userError("serverError.chat.busyInRoom", { room: busyGroup.group.name }));
 diff --git a/server/routes/bot-settings.ts b/server/routes/bot-settings.ts
-index 60a13ae..94e5920 100644
+index 60a13ae3e8f8f7321e1182a9f04c1d26157cd308..94e5920841583f898a96c0267f66d1fb413459ba 100644
 --- a/server/routes/bot-settings.ts
 +++ b/server/routes/bot-settings.ts
 @@ -133,14 +133,15 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
@@ -5527,7 +5931,7 @@ index 60a13ae..94e5920 100644
          return json(res, 409, { error: "wait for the approval-level change to finish before changing models" });
        }
 diff --git a/server/routes/channels.ts b/server/routes/channels.ts
-index 99ad98c..0012821 100644
+index 99ad98cf86183f283e5b6d5e7a7ce0e78a02dbf3..0012821172abc4cbbebcef95328e9b1f93fb2307 100644
 --- a/server/routes/channels.ts
 +++ b/server/routes/channels.ts
 @@ -18,7 +18,6 @@ import type { ProviderInstance, SteerOutcome } from "../contracts.ts";
@@ -5696,7 +6100,7 @@ index 99ad98c..0012821 100644
      m = path.match(/^\/api\/groups\/([\w-]+)\/interrupt$/);
      if (m && method === "POST") {
 diff --git a/server/routes/own-mcp-http-path.ts b/server/routes/own-mcp-http-path.ts
-index 5b4b7bc..076fdef 100644
+index 5b4b7bcd4cb471e5d0afb4c204efe516a0a59637..076fdefcc0613029cbb90d317b96458775a3d803 100644
 --- a/server/routes/own-mcp-http-path.ts
 +++ b/server/routes/own-mcp-http-path.ts
 @@ -1,3 +1,5 @@
@@ -5706,7 +6110,7 @@ index 5b4b7bc..076fdef 100644
 +/** A harness server's share of the session's tool budget, as OMB_TOOL_SCHEMA_PROFILE carries it. */
 +export const TOOL_SHARE_HEADER = "x-omb-tool-share";
 diff --git a/server/routes/own-mcp-http.test.ts b/server/routes/own-mcp-http.test.ts
-index bc9acec..0e3f53f 100644
+index bc9acec462556b6451b3876e92e9be66d82a9df4..0e3f53fa6cc5a52e53487380cd41b49faec6548e 100644
 --- a/server/routes/own-mcp-http.test.ts
 +++ b/server/routes/own-mcp-http.test.ts
 @@ -11,7 +11,9 @@ import { json, readBody } from "../harness/http.ts";
@@ -5740,7 +6144,7 @@ index bc9acec..0e3f53f 100644
  
  describe("a long tool call, and the stdio proxy's limits", () => {
 diff --git a/server/routes/own-mcp-http.ts b/server/routes/own-mcp-http.ts
-index 80ac6cd..160e922 100644
+index 80ac6cd6d25af34737ae995b973f7a70fa6513e1..160e9224b636e7d60c17e29c803236f640d61a58 100644
 --- a/server/routes/own-mcp-http.ts
 +++ b/server/routes/own-mcp-http.ts
 @@ -1,8 +1,9 @@
@@ -6017,7 +6421,7 @@ index 80ac6cd..160e922 100644
        const id = isRequest(frame) ? frame!.id ?? null : null;
 diff --git a/server/routes/thread-snapshot.test.ts b/server/routes/thread-snapshot.test.ts
 new file mode 100644
-index 0000000..dec3fda
+index 0000000000000000000000000000000000000000..dec3fdaca51b9dca62348c5107927713895057ef
 --- /dev/null
 +++ b/server/routes/thread-snapshot.test.ts
 @@ -0,0 +1,288 @@
@@ -6309,8 +6713,42 @@ index 0000000..dec3fda
 +    expect(broadcasts.filter((f) => (f as { kind?: string }).kind === "group")).toHaveLength(0);
 +  });
 +});
+diff --git a/server/runtime-coordinator.test.ts b/server/runtime-coordinator.test.ts
+index b5914980a35d0b7940356e3aaa376d82d80f51b6..6b5adc3f36671778dcab8d9ef192e937e8ec1d74 100644
+--- a/server/runtime-coordinator.test.ts
++++ b/server/runtime-coordinator.test.ts
+@@ -91,10 +91,10 @@ const begun = (w: World, source: RoomAddress, generation: string, sourceText = "
+ };
+ 
+ const send = (w: World, source: RoomAddress, generation: string, parentId: string | undefined, target: RoomAddress, text: string,
+-  opts: { rework?: boolean; batchKey?: string; fanOut?: string; sourceText?: string } = {}) => {
++  opts: { rework?: boolean; batchKey?: string; fanOut?: string; sourceText?: string; thread?: "standing" | "new" } = {}) => {
+   if (!parentId) begun(w, source, generation, opts.sourceText);
+   return w.coordinator.enqueue(source, generation, parentId, target, text, { rework: opts.rework ?? false,
+-    requestBatchKey: opts.batchKey, ...(opts.fanOut ? { fanOut: opts.fanOut } : {}) });
++    requestBatchKey: opts.batchKey, ...(opts.fanOut ? { fanOut: opts.fanOut } : {}), ...(opts.thread ? { thread: opts.thread } : {}) });
+ };
+ 
+ const ended = (w: World, generation: string, ok = true) =>
+@@ -443,6 +443,8 @@ describe("RuntimeCoordinator: refusals in the legacy words", () => {
+     const again = send(w, chief, "gen-1", undefined, builder, "Also add a header row", { rework: true });
+     expect(again).toMatchObject({ duplicate: false, node: { status: "queued", text: "Also add a header row" } });
+     expect(again.node.id).not.toBe(node.id);
++    const freshParallel = send(w, chief, "gen-1", undefined, { ...builder, threadId: "builder-parallel-2" }, "Run an independent audit", { thread: "new" });
++    expect(freshParallel).toMatchObject({ duplicate: false, node: { status: "queued", text: "Run an independent audit", threadId: "builder-parallel-2" } });
+   });
+ 
+   it("refuses a room request that returns to an ancestor room", async () => {
+@@ -885,6 +887,7 @@ describe("RuntimeCoordinator: stops", () => {
+     const { node: b } = send(w, chief, "gen-1", undefined, inRoom("builder"), "Build it", { batchKey: "call-1" });
+     const { node: t } = send(w, chief, "gen-1", undefined, inRoom("tester"), "Build it", { batchKey: "call-1" });
+     const { node: other } = send(w, chief, "gen-1", undefined, inRoom("scout", "g1", "room-2"), "Scout it");
++    w.host.busyAnswer = node => node.botId === "tester";
+     w.coordinator.tick();
+     expect(w.coordinator.node(b.id)?.status).toBe("running");
+     expect(w.coordinator.node(t.id)?.status).toBe("queued");
 diff --git a/server/runtime-coordinator.ts b/server/runtime-coordinator.ts
-index 8047714..cdf9313 100644
+index 80477147aaab446f997e9a1e458f26380bfce543..fb408a07951003fb99dac47505480ffe26061a3c 100644
 --- a/server/runtime-coordinator.ts
 +++ b/server/runtime-coordinator.ts
 @@ -248,6 +248,15 @@ export class RuntimeCoordinator implements Coordinator {
@@ -6329,8 +6767,123 @@ index 8047714..cdf9313 100644
    active(): HandoffView[] {
      this.ready();
      return this.live().map(row => this.project(row));
+@@ -284,7 +293,8 @@ export class RuntimeCoordinator implements Coordinator {
+     const limited = this.handoffLimit?.refusal(target.botId, () => this.live().filter(a => a.parentId !== undefined).length, parent.origin.kind === "person" ? "user" : "outside");
+     if (limited) throw new Error(limited);
+     if (mode === "work" && !rework && !own && siblings.some(c => c.mode === "work" && kindOf(c.assignee.destination.groupId, parent) === kind &&
+-      c.assignee.destination.groupId === target.groupId && c.assignee.botId === target.botId && c.status === "completed")) throw new Error(ALREADY_COMPLETED);
++      c.assignee.destination.groupId === target.groupId && c.assignee.botId === target.botId && c.status === "completed" &&
++      !(thread === "new" && c.assignee.destination.threadId !== target.threadId))) throw new Error(ALREADY_COMPLETED);
+     if (kind === "work" && target.groupId && lineage.some(n => n.assignee.destination.groupId === target.groupId)) throw new Error(ROOM_ANCESTOR);
+     // A bot's own threads wait on it by design and can never ask it back (the ancestor rule above), so no two bots can cross.
+     const waiting = own || mode === "notify" || target.groupId !== undefined ? undefined : this.waitingOn(source.botId, target.botId);
+@@ -433,6 +443,20 @@ export class RuntimeCoordinator implements Coordinator {
+     return this.runtime.prune(before);
+   }
+ 
++  reopenForQuotaRecovery(
++    id: string,
++    continuation: { note: string; handoffPath?: string },
++  ): { ok: true; reopened: HandoffView; waitingAncestors: HandoffView[] } | { ok: false; reason: string } {
++    this.ready();
++    const res = this.runtime.reopenQuotaFailed(id, continuation);
++    if (!res.ok) return res;
++    return {
++      ok: true,
++      reopened: this.project(res.reopened),
++      waitingAncestors: res.waitingAncestors.map(anc => this.project(anc)),
++    };
++  }
++
+   sharedRequest(node: HandoffView): { id: string; botIds: string[] } {
+     this.ready();
+     const batch = node.groupId && node.requestBatchKey && node.parentId
+@@ -675,11 +699,14 @@ export class RuntimeCoordinator implements Coordinator {
+     const settled = input.settled ?? [];
+     const asked = input.asked ?? [];
+     const root = a.parentId === undefined;
+-    const body = resumed
++    const resumeText = resumed
+       ? composeResume(a, this.host.names(node, parent && this.project(parent)),
+         settled.map(child => composeReport(this.readable(child, a, node), this.host.names(view(child, a), node))),
+         asked.map(child => composeQuestion(this.readable(child, a, node), this.host.names(view(child, a), node))),
+         settled.flatMap(child => child.status === "failed" && child.fault ? [{ fault: child.fault, who: this.host.names(view(child, a), node).assignee }] : []))
++      : "";
++    const body = resumed
++      ? (input.continuation ? `${continuationLine(input.continuation)}\n\n${resumeText}` : resumeText)
+       : root
+         ? composeRootTurn(a, { turn: input.turn === "resume" ? "first" : input.turn, restartNote: "", ...(input.answer !== undefined ? { answer: input.answer } : {}),
+           ...(input.continuation ? { continuation: input.continuation } : {}) })
+diff --git a/server/runtime/runtime.test.ts b/server/runtime/runtime.test.ts
+index 43a59978a38de0f4653df7a9eb03aea4c04b7974..17b0f70dad1f3fe011cea0a053d1acd1b717c6a5 100644
+--- a/server/runtime/runtime.test.ts
++++ b/server/runtime/runtime.test.ts
+@@ -1675,3 +1675,63 @@ describe("Runtime: a turn cut by the restart after a memory freeze", () => {
+     store.close();
+   });
+ });
++
++describe("Runtime: host sleep exclusion from tree stall and queue windows", () => {
++  it("excludes host sleep jumps where wall clock advances while monotonic clock pauses, and preserves outcomeDetail over prior root reply", async () => {
++    const store = openRuntimeStore(":memory:");
++    const runner = fakeRunner(n => (n.assignee.botId === "slow" ? "hold" : { kind: "completed", text: `${n.assignee.botId} finished` }));
++    let wall = 1_000_000;
++    let mono = 1_000_000;
++    const clock: Clock = {
++      now: () => wall,
++      monotonic: () => mono,
++    };
++    const advanceAwake = (ms: number) => {
++      wall += ms;
++      mono += ms;
++    };
++    const sleepHost = (ms: number) => {
++      wall += ms;
++    };
++
++    const runtime = new Runtime(store, runner, {
++      clock,
++      limits: { stallMs: 4 * 60 * 60_000, turnStallMs: 24 * 60 * 60_000, queueMs: 24 * 60 * 60_000 },
++    });
++    runtime.open();
++
++    const root = runtime.begin(beginReq());
++    const fast = ok(runtime.enqueue(toBot("fast", root.id)));
++    const slow = ok(runtime.enqueue(toBot("slow", root.id)));
++    runtime.end(root.id, { ok: true, text: "Initial delegation summary that must remain normal reply text." });
++    runtime.tick();
++    await flush();
++
++    expect(store.get(fast.id)?.status).toBe("completed");
++    expect(store.get(slow.id)?.status).toBe("running");
++    expect(store.get(root.id)?.status).toBe("waiting");
++
++    // Simulate 9.5 hours of host sleep (wall clock jumps 570m > 240m stallMs, monotonic advances 2s on wake).
++    sleepHost(570 * 60_000);
++    advanceAwake(2_000);
++    runtime.tick();
++
++    expect(store.get(root.id)?.status).toBe("waiting");
++    expect(store.get(slow.id)?.status).toBe("running");
++
++    // If the host then remains genuinely awake for 240m + 1s without progress, the tree stalls with outcomeDetail set.
++    runner.canStartAnswer = false;
++    advanceAwake(4 * 60 * 60_000 + 1_000);
++    runtime.tick();
++
++    const settledRoot = store.get(root.id)!;
++    expect(settledRoot.status).toBe("failed");
++    expect(settledRoot.outcome).toBe("stalled");
++    expect(settledRoot.outcomeDetail).toBe("no progress for 240m");
++    expect(settledRoot.result).toBe("Initial delegation summary that must remain normal reply text.");
++    expect(settledRoot.outcomeDetail || settledRoot.result).toBe("no progress for 240m");
++    expect(checkInvariants(store, runner.live())).toEqual([]);
++    runtime.close();
++    store.close();
++  });
++});
 diff --git a/server/runtime/runtime.ts b/server/runtime/runtime.ts
-index 17a5f38..7729a84 100644
+index 17a5f3827aebdaa862ef92c7a885e8051a563bf2..4a853b6d1f94874e0374e240941b13e6d80c496f 100644
 --- a/server/runtime/runtime.ts
 +++ b/server/runtime/runtime.ts
 @@ -23,8 +23,12 @@ export interface RuntimeOptions {
@@ -6346,7 +6899,27 @@ index 17a5f38..7729a84 100644
  /** After a restart, the first RERUN_BURST turns it cut start again at once and the rest one at a time this far apart: a
   * server that fell under the load of many turns does not meet it again in its first second, and a fall during the
   * reruns cuts only those already started (a turn cut twice fails; one still waiting here was not cut again). Of 34 cut
-@@ -92,6 +96,8 @@ export class Runtime {
+@@ -57,6 +61,9 @@ const STOPPED_WITH_REQUEST = "Stopped with the request it was for";
+ const DETAIL_MAX = 400;
+ /** progress() runs once per runtime event; lastActivityAt catches up at this cadence, not per event. */
+ export const PROGRESS_WRITE_MS = 10_000;
++/** Minimum positive skew between wall-clock and monotonic elapsed time treated as host sleep rather than scheduling jitter. */
++export const HOST_SLEEP_SKEW_MS = 5_000;
++const MAX_HOST_SLEEPS = 256;
+ 
+ const defaultClock: Clock = { now: () => Date.now(), monotonic: () => performance.now() };
+ 
+@@ -78,6 +85,9 @@ export class Runtime {
+   private readonly level: typeof assignmentLevel;
+   private readonly log: (line: string) => void;
+   private readonly bootAt: number;
++  private lastClockNow: number;
++  private lastClockMono: number;
++  private readonly hostSleeps: Array<{ wakeAt: number; durationMs: number }> = [];
+   private opened = false;
+   private closing = false;
+   private ticking = false;
+@@ -92,6 +102,8 @@ export class Runtime {
    private nextRerunAt = Number.NEGATIVE_INFINITY;
    private rerunsStarted = 0;
    private readonly restartCut: RuntimeOptions["restartCut"];
@@ -6355,15 +6928,153 @@ index 17a5f38..7729a84 100644
  
    constructor(store: RuntimeStore, runner: TurnRunner, options: RuntimeOptions = {}) {
      this.store = store;
-@@ -103,6 +109,7 @@ export class Runtime {
+@@ -101,8 +113,11 @@ export class Runtime {
+     this.level = options.level ?? assignmentLevel;
+     this.log = options.log ?? (line => console.error("runtime:", line));
      this.bootAt = this.clock.now();
++    this.lastClockNow = this.bootAt;
++    this.lastClockMono = this.clock.monotonic();
      this.rerunGapMs = options.rerunGapMs ?? RERUN_GAP_MS;
      this.restartCut = options.restartCut;
 +    this.consultConcurrency = Math.max(0, Math.trunc(options.consultConcurrency ?? DEFAULT_CONSULT_CONCURRENCY));
    }
  
    /** Restart reconciliation and re-park of needs_input, from stored data only. Idempotent; runs before the first tick. */
-@@ -376,9 +383,47 @@ export class Runtime {
+@@ -110,6 +125,7 @@ export class Runtime {
+     if (this.opened) return;
+     this.opened = true;
+     const now = this.clock.now();
++    this.observeClock(now, this.clock.monotonic());
+     // Deepest first: a child's fate marks its parent before the parent's own turn is judged.
+     const live = this.store.all({ nonTerminal: true }).sort((a, b) => b.depth - a.depth);
+     this.withBatch(() => {
+@@ -161,6 +177,7 @@ export class Runtime {
+   /** A requesting turn starts: the root, already running. The host runs that turn and ends it with end(). */
+   begin(req: BeginRequest): Assignment {
+     const now = this.clock.now();
++    this.observeClock(now, this.clock.monotonic());
+     const id = req.id ?? randomUUID();
+     const root: Assignment = {
+       id, rootId: id, depth: 0, origin: req.origin, requester: req.requester, assignee: req.assignee,
+@@ -205,6 +222,76 @@ export class Runtime {
+     return this.store.prune(before);
+   }
+ 
++  /** Reopens a failed assignment in-place after its AI quota becomes available again, placing any settled ancestors back
++   * into `waiting` so leaf assignments finish first and wake their parents through the normal inbox lane. */
++  reopenQuotaFailed(
++    id: string,
++    continuation: { note: string; handoffPath?: string },
++  ): { ok: true; reopened: Assignment; waitingAncestors: Assignment[] } | { ok: false; reason: string } {
++    const n = this.store.get(id);
++    if (!n) return { ok: false, reason: "Assignment no longer exists" };
++    if (n.status !== "failed") return { ok: false, reason: `Assignment is ${n.status}, not failed` };
++    const kids = awaited(this.store.children(n.id));
++    if (kids.some(c => !isTerminal(c))) {
++      return { ok: false, reason: "Awaited child assignment is still running" };
++    }
++    const now = this.clock.now();
++    const nextStatus: Assignment["status"] = kids.length > 0 ? "resume" : "queued";
++    const waitingAncestors: Assignment[] = [];
++    this.withBatch(() => {
++      this.store.transaction(() => {
++        const staleOwner = wakeOwner(n);
++        if (staleOwner.botId !== undefined || staleOwner.threadId !== undefined || staleOwner.runId !== undefined) {
++          const staleInbox = this.store.inbox(staleOwner, true).filter(item => item.assignmentId === n.id);
++          if (staleInbox.length) this.store.markDelivered(staleInbox.map(item => item.id), now);
++        }
++        n.status = nextStatus;
++        n.lastActivityAt = now;
++        delete n.outcome;
++        delete n.outcomeDetail;
++        delete n.finishedAt;
++        delete n.reportedAt;
++        delete n.fault;
++        delete n.guard;
++        delete n.restart;
++        n.continuation = {
++          note: continuation.note,
++          ...(continuation.handoffPath ? { handoffPath: continuation.handoffPath } : {}),
++          count: continuations(this.store, n.id) + 1,
++        };
++        if (!n.parentId) this.renew(n, now);
++        this.store.update(n, { kind: "continued", at: now, detail: `${nextStatus}: resumed after usage limit` });
++
++        let parentId = n.parentId;
++        while (parentId) {
++          const anc = this.store.get(parentId);
++          if (!anc) break;
++          const ancOwner = wakeOwner(anc);
++          if (ancOwner.botId !== undefined || ancOwner.threadId !== undefined || ancOwner.runId !== undefined) {
++            const ancInbox = this.store.inbox(ancOwner, true).filter(item => item.assignmentId === anc.id);
++            if (ancInbox.length) this.store.markDelivered(ancInbox.map(item => item.id), now);
++          }
++          anc.status = "waiting";
++          anc.lastActivityAt = now;
++          delete anc.outcome;
++          delete anc.outcomeDetail;
++          delete anc.finishedAt;
++          delete anc.reportedAt;
++          delete anc.fault;
++          delete anc.guard;
++          delete anc.restart;
++          if (!anc.parentId) this.renew(anc, now);
++          this.store.update(anc, { kind: "waiting", at: now, detail: "waiting: child resumed after usage limit" });
++          waitingAncestors.push(anc);
++          parentId = anc.parentId;
++        }
++      });
++      this.heldFor.delete(n.id);
++      this.touch(n, ...waitingAncestors);
++    });
++    return { ok: true, reopened: n, waitingAncestors };
++  }
++
+   /** Hand work to a teammate from a running node. Never throws. */
+   enqueue(req: EnqueueRequest): EnqueueResult {
+     try {
+@@ -218,6 +305,7 @@ export class Runtime {
+   private admit(req: EnqueueRequest): EnqueueResult {
+     const refuse = (reason: string, outcome: "refused" | "budget" = "refused"): EnqueueResult => ({ ok: false, reason, outcome });
+     const now = this.clock.now();
++    this.observeClock(now, this.clock.monotonic());
+     const parent = req.parentId ? this.store.get(req.parentId) : undefined;
+     if (req.parentId && !parent) return refuse("The requesting turn no longer exists");
+     if (parent && parent.status !== "running") return refuse("The requesting turn is not running");
+@@ -316,13 +404,14 @@ export class Runtime {
+   private tickBody(): void {
+     const now = this.clock.now();
+     const mono = this.clock.monotonic();
++    this.observeClock(now, mono);
+     const live = this.store.all({ nonTerminal: true });
+     if (this.heldAway.size > 0) { const ids = new Set(live.map(n => n.id)); for (const id of this.heldAway.keys()) if (!ids.has(id)) { this.heldAway.delete(id); this.awayNow.delete(id); } }
+     // Deepest first, so each node fails with its own reason.
+     for (const snapshot of [...live].sort((a, b) => b.depth - a.depth)) {
+       const n = this.store.get(snapshot.id);
+       if (!n || isTerminal(n)) continue;
+-      if (n.status === "queued" && !n.continuation && !this.away(n) && now - Math.max(this.since(n.lastActivityAt), this.heldAway.get(n.id) ?? 0) > this.limits.queueMs) {
++      if (n.status === "queued" && !n.continuation && !this.away(n) && this.awakeSince(Math.max(this.since(n.lastActivityAt), this.heldAway.get(n.id) ?? 0), now) > this.limits.queueMs) {
+         this.cancelTree(n, n.executions > 0 ? "not resumed" : "never started", "failed", "expired");
+       } else if (n.status === "needs_input" && this.inputExpires(n)) {
+         this.chaseParked(n, now);
+@@ -347,11 +436,13 @@ export class Runtime {
+       const root = this.store.get(rootId);
+       if (!root || isTerminal(root)) continue;
+       const anchor = Math.max(this.since(root.lastActivityAt), this.rootActivity.get(rootId) ?? 0);
+-      if (now - anchor <= this.limits.stallMs) continue;
++      if (this.awakeSince(anchor, now) <= this.limits.stallMs) continue;
+       const tree = this.store.all({ rootId });
+       if (tree.some(n => n.status === "needs_input" || (n.status === "queued" && (n.continuation !== undefined || this.away(n))) || (n.status === "running" && this.away(n)))) continue;
+-      if (now - Math.max(anchor, ...tree.map(n => this.heldAway.get(n.id) ?? 0)) <= this.limits.stallMs) continue;
+-      this.store.update(root, { kind: "stalled", at: now, detail: `no progress for ${duration(now - anchor)}` });
++      const treeAnchor = Math.max(anchor, ...tree.map(n => this.heldAway.get(n.id) ?? 0));
++      const awakeStalled = this.awakeSince(treeAnchor, now);
++      if (awakeStalled <= this.limits.stallMs) continue;
++      this.store.update(root, { kind: "stalled", at: now, detail: `no progress for ${duration(awakeStalled)}` });
+       this.cancelTree(root, `no progress for ${duration(this.limits.stallMs)}`, "failed", "stalled");
+     }
+     for (const id of Array.from(this.reportDue)) {
+@@ -376,9 +467,47 @@ export class Runtime {
      this.dispatchDue();
    }
  
@@ -6412,7 +7123,7 @@ index 17a5f38..7729a84 100644
      for (const snapshot of live) {
        if (snapshot.status !== "queued" && snapshot.status !== "resume") continue;
        const n = this.store.get(snapshot.id);
-@@ -391,13 +436,17 @@ export class Runtime {
+@@ -391,13 +520,17 @@ export class Runtime {
        }
        const thread = n.assignee.destination.threadId;
        if (n.restart === "rerun" && this.newerWorkIn(thread, n)) { this.cancelTree(n, RERUN_SUPERSEDED, "failed", "interrupted"); continue; }
@@ -6433,7 +7144,7 @@ index 17a5f38..7729a84 100644
        const resumed = n.status === "resume";
        const root = n.parentId ? this.store.get(n.rootId) : n;
        // The root's own resume is let through: it wraps up what came back, and can start nothing more.
-@@ -420,7 +469,7 @@ export class Runtime {
+@@ -420,7 +553,7 @@ export class Runtime {
          continue;
        }
        if (!this.dispatch(n, parent, resumed)) continue;
@@ -6442,7 +7153,20 @@ index 17a5f38..7729a84 100644
        if (rerun && ++this.rerunsStarted >= RERUN_BURST) this.nextRerunAt = this.clock.monotonic() + this.rerunGapMs;
      }
    }
-@@ -736,6 +785,34 @@ export class Runtime {
+@@ -615,9 +748,11 @@ export class Runtime {
+    * catches up on the PROGRESS_WRITE_MS cadence so the stored row reads as live, not frozen at dispatch. */
+   progress(id: string): void {
+     const now = this.clock.now();
++    const mono = this.clock.monotonic();
++    this.observeClock(now, mono);
+     const turn = this.turns.get(id);
+     if (turn) {
+-      turn.activeAt = this.clock.monotonic();
++      turn.activeAt = mono;
+       this.rootActivity.set(turn.rootId, now);
+     }
+     try {
+@@ -736,6 +871,34 @@ export class Runtime {
      return { items, assignments };
    }
  
@@ -6477,7 +7201,7 @@ index 17a5f38..7729a84 100644
    /** Shutdown began: dispatch nothing more; running turns are left for the
     * next open() to find cut. */
    close(): void {
-@@ -779,6 +856,13 @@ export class Runtime {
+@@ -779,6 +942,13 @@ export class Runtime {
      this.heldFor.delete(n.id);
      if (root?.id === n.id) this.rootActivity.delete(n.id);
      this.touch(n, ...root && root.id !== n.id ? [root] : []);
@@ -6491,9 +7215,43 @@ index 17a5f38..7729a84 100644
      this.report(n, ownTurn);
      const failed = root && root.id !== n.id ? this.store.get(root.id)?.budgets?.failed ?? 0 : 0;
      if (failed >= this.limits.failedInARow) {
+@@ -835,6 +1005,33 @@ export class Runtime {
+     return Math.max(at, this.bootAt);
+   }
+ 
++  /** Records wall-vs-monotonic skew when the host resumes from sleep so stall and queue windows count only awake time. */
++  private observeClock(now: number, mono: number): void {
++    const wallDelta = now - this.lastClockNow;
++    const monoDelta = Math.max(0, mono - this.lastClockMono);
++    if (wallDelta > 0) this.lastClockNow = now;
++    if (mono >= this.lastClockMono) this.lastClockMono = mono;
++    const skew = wallDelta - monoDelta;
++    if (skew > HOST_SLEEP_SKEW_MS) {
++      this.hostSleeps.push({ wakeAt: now, durationMs: skew });
++      if (this.hostSleeps.length > MAX_HOST_SLEEPS) {
++        this.hostSleeps.splice(0, this.hostSleeps.length - MAX_HOST_SLEEPS);
++      }
++    }
++  }
++
++  /** Elapsed milliseconds in `[anchor, now]` during which the host was awake. */
++  private awakeSince(anchor: number, now: number): number {
++    if (now <= anchor) return 0;
++    let slept = 0;
++    for (const s of this.hostSleeps) {
++      const sleepStart = s.wakeAt - s.durationMs;
++      if (s.wakeAt <= anchor || sleepStart >= now) continue;
++      slept += Math.min(now, s.wakeAt) - Math.max(anchor, sleepStart);
++    }
++    return Math.max(0, now - anchor - slept);
++  }
++
+   /** Each needs_input inbox item resumes its waiting requester at most once: dispatch marks it delivered in the
+    * same transaction that starts the turn, and a delivered item never counts again, across restarts too. */
+   /** A root's teammates only said "noted": a turn would read that and do nothing, and no assignment above it waits on its answer.
 diff --git a/server/side-jobs-guard.test.ts b/server/side-jobs-guard.test.ts
 new file mode 100644
-index 0000000..a52ed71
+index 0000000000000000000000000000000000000000..a52ed71ea93d28d1106b879ee317fa14037305fc
 --- /dev/null
 +++ b/server/side-jobs-guard.test.ts
 @@ -0,0 +1,232 @@
@@ -6730,7 +7488,7 @@ index 0000000..a52ed71
 +  });
 +});
 diff --git a/server/side-jobs.ts b/server/side-jobs.ts
-index b45b9b3..58851b6 100644
+index b45b9b3eed3cda4eca928850dea22cb741a8ea2e..58851b64d5645edfe76b861ac5f7c9ec5a1b0ae6 100644
 --- a/server/side-jobs.ts
 +++ b/server/side-jobs.ts
 @@ -1,18 +1,48 @@
@@ -6843,7 +7601,7 @@ index b45b9b3..58851b6 100644
        // The summary belongs to a turn that already passed the spend limit and is not booked on its own.
        if (job === "compaction") return { via: "engine", generateText: call };
 diff --git a/server/store-owners.test.ts b/server/store-owners.test.ts
-index 6f69dfb..8b6f8f1 100644
+index 6f69dfba3c9067f60b51480f346160d3fa31c120..8b6f8f18c4824304a342c85373823a07c6c28dc8 100644
 --- a/server/store-owners.test.ts
 +++ b/server/store-owners.test.ts
 @@ -62,15 +62,18 @@ describe("a Team Cloud bot's owner", () => {
@@ -6870,7 +7628,7 @@ index 6f69dfb..8b6f8f1 100644
    });
  });
 diff --git a/server/store.test.ts b/server/store.test.ts
-index 54378bf..4ce31cf 100644
+index 54378bf81574ab6ccea8cc5c34ed47a17e509412..4ce31cfb722495ff13b45970b1d3966c7dd56a11 100644
 --- a/server/store.test.ts
 +++ b/server/store.test.ts
 @@ -319,7 +319,7 @@ describe("Store", () => {
@@ -6982,10 +7740,35 @@ index 54378bf..4ce31cf 100644
    });
  
 diff --git a/server/store.ts b/server/store.ts
-index 4e839d6..50dc086 100644
+index 4e839d68c993456a428ec92618548b3d46488e40..bd6552d76e60e2ed365807af8820e311aa8d746c 100644
 --- a/server/store.ts
 +++ b/server/store.ts
-@@ -118,7 +118,12 @@ const TASK_PATCH_FIELDS = [
+@@ -93,7 +93,7 @@ export interface TaskRecord extends Omit<WireTask, TaskWireDerivedKeys> {
+ }
+ 
+ export type TaskWirePrivateKeys = "resumeCursors" | "lastInstanceId" | "handedMessages" | "appliedCompactionId" | "contextFloor" | "lastContextModel" | "surfaceSource" | "askedAt";
+-export type TaskWireDerivedKeys = "surfaceAuto" | "followsBotModel";
++export type TaskWireDerivedKeys = "surfaceAuto" | "followsBotModel" | "personAsked";
+ export type TaskWireProjection = Pick<TaskRecord, Exclude<keyof TaskRecord, TaskWirePrivateKeys>> & Pick<WireTask, TaskWireDerivedKeys>;
+ type AssertExact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
+ type AssertSameKeys<A, B> = [keyof A] extends [keyof B] ? ([keyof B] extends [keyof A] ? true : never) : never;
+@@ -104,8 +104,13 @@ export const taskWireProjectionIsExact: TaskWireProjectionIsExact = true;
+ export function toWireTask(task: TaskRecord, botModel: ModelSelection): WireTask {
+   const { resumeCursors: _resumeCursors, lastInstanceId: _lastInstanceId, handedMessages: _handedMessages,
+     appliedCompactionId: _appliedCompactionId, contextFloor: _contextFloor, lastContextModel: _lastContextModel,
+-    surfaceSource, askedAt: _askedAt, ...stored } = task;
+-  const wire: WireTask = { ...stored, modelSelection: structuredClone(task.modelSelection ?? botModel), followsBotModel: task.modelSelection === undefined };
++    surfaceSource, askedAt, ...stored } = task;
++  const wire: WireTask = {
++    ...stored,
++    modelSelection: structuredClone(task.modelSelection ?? botModel),
++    followsBotModel: task.modelSelection === undefined,
++    ...(askedAt !== undefined ? { personAsked: true } : {}),
++  };
+   return surfaceSource === "auto" && wire.surface !== undefined ? { ...wire, surfaceAuto: true } : wire;
+ }
+ 
+@@ -118,7 +123,12 @@ const TASK_PATCH_FIELDS = [
  ] as const satisfies readonly (keyof TaskRecord)[];
  export type TaskPatch = Partial<Pick<TaskRecord, typeof TASK_PATCH_FIELDS[number]>>;
  
@@ -6999,7 +7782,7 @@ index 4e839d6..50dc086 100644
  
  
  export const ACTIVITY_BUSY: ReadonlySet<BotActivity> = new Set(["working", "waiting-on-you", "no-signal"]);
-@@ -277,6 +282,7 @@ export class Store {
+@@ -277,6 +287,7 @@ export class Store {
    private readonly registry: RegistryStore = new JsonRegistry();
    /** Clearing this slot must not clear a concurrently running task's activity. */
    private legacyActivities = new Map<string, BotActivity>();
@@ -7007,7 +7790,7 @@ index 4e839d6..50dc086 100644
  
    constructor(
      defaultSelection: () => ModelSelection,
-@@ -406,7 +412,15 @@ export class Store {
+@@ -406,7 +417,15 @@ export class Store {
      }
      for (const b of this.bots) {
        if (!b.chiefOfStaff) continue;
@@ -7024,7 +7807,7 @@ index 4e839d6..50dc086 100644
        if (!chiefSectionsSeen.has(key)) {
          chiefSectionsSeen.add(key);
          if (b.hidden) {
-@@ -638,8 +652,8 @@ export class Store {
+@@ -638,8 +657,8 @@ export class Store {
      commitRegistryChange(bot, "bots.json", action, () => this.saveBotThread(bot.id, undefined, bookkeeping === "later" ? "later" : bookkeeping ? "pass" : "now"), change, onRollback);
    }
  
@@ -7035,7 +7818,7 @@ index 4e839d6..50dc086 100644
    }
  
    private saveBotThread(botId: string, threadId: string | undefined, durability: RegistryDurability) { this.registry.upsertThread({ kind: "bot", id: botId }, threadId, durability, () => this.saveBots()); }
-@@ -861,6 +875,12 @@ export class Store {
+@@ -861,6 +880,12 @@ export class Store {
    }
  
    private deleteThreadRecord(threadId: string, dbAlreadyDeleted = false) {
@@ -7048,7 +7831,7 @@ index 4e839d6..50dc086 100644
      this.threads.delete(threadId); discardNativeLog(threadId);
      if (!dbAlreadyDeleted) mdb.deleteThread(threadId);
      for (const file of [
-@@ -946,7 +966,7 @@ export class Store {
+@@ -946,7 +971,7 @@ export class Store {
      if (group?.dm && group.threadId === threadId) return this.patchGroup(groupId, { unread, ...(!unread && lastReadMessageId ? { lastReadMessageId } : {}) });
      const task = this.groupTaskByThread(groupId, threadId);
      if (!group || !task) return null;
@@ -7057,7 +7840,7 @@ index 4e839d6..50dc086 100644
      this.emit({ type: "group", groupId });
      return group;
    }
-@@ -997,6 +1017,15 @@ export class Store {
+@@ -997,6 +1022,15 @@ export class Store {
        if (patch.pinned) task.pinned = true; else if (patch.pinned === false) delete task.pinned;
        if (patch.activity) task.activity = patch.activity; else if (patch.activity === null) delete task.activity;
        for (const key of ["turnTimeoutMinutes", "archivedAt"] as const) if (patch[key] === null) delete task[key]; else if (patch[key] !== undefined) task[key] = patch[key];
@@ -7073,7 +7856,7 @@ index 4e839d6..50dc086 100644
      });
      this.emit({ type: "group", groupId });
      return task;
-@@ -1060,11 +1089,12 @@ export class Store {
+@@ -1060,11 +1094,12 @@ export class Store {
    private busyThreadIds(): Set<string> {
      const busy = new Set<string>();
      for (const bot of this.bots) {
@@ -7088,7 +7871,7 @@ index 4e839d6..50dc086 100644
      }
      return busy;
    }
-@@ -1432,6 +1462,7 @@ export class Store {
+@@ -1432,6 +1467,7 @@ export class Store {
      this.registry.deleteOwner({ kind: "bot", id }, () => this.saveBots(nextBots));
      this.bots = nextBots;
      this.legacyActivities.delete(id);
@@ -7096,7 +7879,7 @@ index 4e839d6..50dc086 100644
      const rooms = this.groups.filter((g) => !g.dm && g.memberIds.includes(id));
      for (const g of rooms) {
        g.memberIds = g.memberIds.filter((member) => member !== id);
-@@ -1628,18 +1659,69 @@ export class Store {
+@@ -1628,18 +1664,69 @@ export class Store {
      return bot;
    }
  
@@ -7172,7 +7955,7 @@ index 4e839d6..50dc086 100644
      for (const bot of this.bots) {
 diff --git a/server/testing/cli-tool-drop.ts b/server/testing/cli-tool-drop.ts
 new file mode 100644
-index 0000000..aa466df
+index 0000000000000000000000000000000000000000..aa466dff9f6d35d56126cd2808ec694d49dd5d59
 --- /dev/null
 +++ b/server/testing/cli-tool-drop.ts
 @@ -0,0 +1,15 @@
@@ -7192,7 +7975,7 @@ index 0000000..aa466df
 +  return dropped;
 +}
 diff --git a/server/testing/room-handoff-agent.ts b/server/testing/room-handoff-agent.ts
-index 3deb701..8e3d4be 100644
+index 3deb7012bb8c0cf7005e67673f2e8e860a4a8b87..8e3d4be9e301c4668a2ed9b0bb973c26456a6a41 100644
 --- a/server/testing/room-handoff-agent.ts
 +++ b/server/testing/room-handoff-agent.ts
 @@ -6,7 +6,14 @@ import { join } from "node:path";
@@ -7365,7 +8148,7 @@ index 3deb701..8e3d4be 100644
        permissionMode: argv.includes("--permission-mode") ? arg("--permission-mode") : undefined,
 diff --git a/server/tool-list-budget.test.ts b/server/tool-list-budget.test.ts
 new file mode 100644
-index 0000000..310ed4e
+index 0000000000000000000000000000000000000000..310ed4e6bac975790ab020a73c362ca3011436f9
 --- /dev/null
 +++ b/server/tool-list-budget.test.ts
 @@ -0,0 +1,234 @@
@@ -7605,7 +8388,7 @@ index 0000000..310ed4e
 +});
 diff --git a/server/tool-list-budget.ts b/server/tool-list-budget.ts
 new file mode 100644
-index 0000000..881b130
+index 0000000000000000000000000000000000000000..881b130ddca96d96d0ec60b524111b4dcf0d2da3
 --- /dev/null
 +++ b/server/tool-list-budget.ts
 @@ -0,0 +1,383 @@
@@ -7993,7 +8776,7 @@ index 0000000..881b130
 +  return tools.length === result.tools.length ? { ...result, tools: toolsForShareProfile(tools, profile, log) } : result;
 +}
 diff --git a/server/turn-route.test.ts b/server/turn-route.test.ts
-index af917d8..c9f5ce2 100644
+index af917d8ba67ad8198371a49f5ec5fd6c6fb0c9ef..c9f5ce23cb2b5546419f0043e2c606f14ccc2c66 100644
 --- a/server/turn-route.test.ts
 +++ b/server/turn-route.test.ts
 @@ -151,6 +151,52 @@ describe("routeTurn", () => {
@@ -8050,7 +8833,7 @@ index af917d8..c9f5ce2 100644
  
  describe("long conversations", () => {
 diff --git a/server/turn-route.ts b/server/turn-route.ts
-index 501c738..5f20fec 100644
+index 501c73815d688d3f8914b255d534f836bddb682b..5f20fec4e2141b2d859be18323495554fd2865f8 100644
 --- a/server/turn-route.ts
 +++ b/server/turn-route.ts
 @@ -15,11 +15,29 @@ export interface TurnSignals {
@@ -8129,8 +8912,52 @@ index 501c738..5f20fec 100644
 +    mechanicalKind,
    });
  }
+diff --git a/server/wire.test.ts b/server/wire.test.ts
+index 5ca8f83a59bc071fc93238e8f9c71c2388d1f7f3..fda6a12362bdd9bc97e77d201c1a03b6d219690f 100644
+--- a/server/wire.test.ts
++++ b/server/wire.test.ts
+@@ -9,7 +9,7 @@ import {
+   type Message,
+   type TaskRecord,
+ } from "./store.ts";
+-import type { WireBot, WireGroup, WireMessage, WireTask } from "../shared/wire.ts";
++import { nextOpenThread, type WireBot, type WireGroup, type WireMessage, type WireTask } from "../shared/wire.ts";
+ 
+ const fullTask: TaskRecord = {
+   threadId: "thread-1",
+@@ -63,6 +63,30 @@ describe("shared wire model", () => {
+     }
+   });
+ 
++  it("tells a client when a person has written in a conversation without exposing askedAt", () => {
++    const adopted = toWireTask({ ...fullTask, askedAt: 4567 }, botModel);
++    expect(adopted).toMatchObject({ personAsked: true });
++    expect(adopted).not.toHaveProperty("askedAt");
++    expect(toWireTask(fullTask, botModel)).not.toHaveProperty("personAsked");
++  });
++
++  it("keeps person-adopted and fork-source bot-opened conversations eligible in nextOpenThread", () => {
++    const opener = { botId: "b1", name: "Opener", at: 1 };
++    expect(nextOpenThread([
++      { threadId: "older-own", createdAt: 1, lastThreadOrderAt: 1 },
++      { threadId: "pure-helper", createdAt: 9, lastThreadOrderAt: 9, openedBy: opener },
++    ])?.threadId).toBe("older-own");
++    expect(nextOpenThread([
++      { threadId: "older-own", createdAt: 1, lastThreadOrderAt: 1 },
++      { threadId: "adopted", createdAt: 9, lastThreadOrderAt: 9, openedBy: opener, personAsked: true },
++    ])?.threadId).toBe("adopted");
++    expect(nextOpenThread([
++      { threadId: "older-own", createdAt: 1, lastThreadOrderAt: 1 },
++      { threadId: "fork-source", createdAt: 9, lastThreadOrderAt: 9, openedBy: opener },
++      { threadId: "fork-child", createdAt: 5, lastThreadOrderAt: 5, archivedAt: 10, origin: { threadId: "fork-source", messageId: "m1" } },
++    ])?.threadId).toBe("fork-source");
++  });
++
+   it("sends the model a thread runs on, and whether it follows its bot's", () => {
+     const { modelSelection: _own, ...follower } = fullTask;
+     expect(toWireTask(follower, botModel)).toMatchObject({ modelSelection: botModel, followsBotModel: true });
 diff --git a/shared/bot-owner.ts b/shared/bot-owner.ts
-index c0a4c11..adbee7c 100644
+index c0a4c11f532ca3f2c683ef6006c02b27c6387072..adbee7c017f269055bad96d8cdd6857a0016abc4 100644
 --- a/shared/bot-owner.ts
 +++ b/shared/bot-owner.ts
 @@ -25,21 +25,25 @@ export function chiefScope(bot: OwnedBot): string {

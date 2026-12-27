@@ -1,0 +1,79 @@
+diff --git a/server/drivers/antigravity-usage-limits.test.ts b/server/drivers/antigravity-usage-limits.test.ts
+index dbea659..f8a017c 100644
+--- a/server/drivers/antigravity-usage-limits.test.ts
++++ b/server/drivers/antigravity-usage-limits.test.ts
+@@ -371,6 +371,40 @@ describe("the Antigravity row of the usage report", () => {
+     else expect(usage).toBeNull();
+   });
+ 
++  it("leaks zero unhandled rejections when signal-aware fetch times out or starts on an already-aborted signal", async () => {
++    const { deps: baseDeps, tokenPath } = fixture();
++    const unhandled: unknown[] = [];
++    const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
++    process.on("unhandledRejection", onUnhandled);
++    try {
++      const fetchCalls: string[] = [];
++      const signalAwareFetch: PlanFetch = (url, init) => {
++        fetchCalls.push(url);
++        if (url.endsWith("/token")) return baseDeps.fetch(url, init);
++        const sig = init.signal;
++        if (sig?.aborted) {
++          return Promise.reject(sig.reason ?? new DOMException("The operation was aborted due to timeout", "TimeoutError"));
++        }
++        return new Promise((_resolve, reject) => {
++          sig?.addEventListener("abort", () => {
++            reject(sig.reason ?? new DOMException("The operation was aborted due to timeout", "TimeoutError"));
++          }, { once: true });
++        });
++      };
++      const results = await Promise.all(
++        Array.from({ length: 6 }, () => antigravityPlanUsage("instance", { fetch: signalAwareFetch, timeoutMs: 40 }, tokenPath)),
++      );
++      const preAborted = AbortSignal.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
++      await expect(readAntigravityUsageWindows(tokenPath, { fetch: signalAwareFetch }, preAborted)).resolves.toEqual([]);
++      await new Promise((resolve) => setTimeout(resolve, 30));
++      expect(results.every((r) => r === null)).toBe(true);
++      expect(unhandled).toEqual([]);
++      expect(fetchCalls.some((u) => u.includes("fetchAvailableModels"))).toBe(false);
++    } finally {
++      process.off("unhandledRejection", onUnhandled);
++    }
++  });
++
+   it("does not ask Google again for a sign-in it refused until a quarter of an hour has passed or the sign-in changed", async () => {
+     const { deps, requests, tokenPath, writeToken, advance } = fixture({ tokenStatus: 401 });
+     for (let read = 0; read < 3; read += 1) expect(await antigravityPlanUsage("instance", deps, tokenPath)).toBeNull();
+diff --git a/server/drivers/antigravity-usage-limits.ts b/server/drivers/antigravity-usage-limits.ts
+index f54523b..3b69c4e 100644
+--- a/server/drivers/antigravity-usage-limits.ts
++++ b/server/drivers/antigravity-usage-limits.ts
+@@ -267,7 +267,10 @@ export interface AntigravityUsageDeps {
+ 
+ /** `work`, or a rejection once `signal` aborts: a request that ignores its signal does not hold the others' answers. */
+ function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+-  if (signal.aborted) return Promise.reject(new Error("deadline"));
++  if (signal.aborted) {
++    void work.catch(() => {});
++    return Promise.reject(new Error("deadline"));
++  }
+   return new Promise<T>((done, fail) => {
+     const stop = () => fail(new Error("deadline"));
+     signal.addEventListener("abort", stop, { once: true });
+@@ -276,6 +279,7 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+ }
+ 
+ async function postJson(deps: AntigravityUsageDeps, signal: AbortSignal, url: string, headers: Record<string, string>, body: string): Promise<unknown> {
++  if (signal.aborted) throw new Error("deadline");
+   return untilAborted((async () => {
+     const response = await deps.fetch(url, { method: "POST", headers, body, redirect: "manual", signal });
+     if (!response.ok) throw new Error("refused");
+@@ -343,7 +347,8 @@ export async function antigravityQuotaWindows(accessToken: string, projectId: st
+     return [...windows.values()];
+   };
+   const summary = await fetchWindows("retrieveUserQuotaSummary", antigravitySummaryWindows);
+-  return summary.length ? summary : fetchWindows("fetchAvailableModels", (response) => antigravityModelWindows(response));
++  if (summary.length || signal.aborted) return summary;
++  return fetchWindows("fetchAvailableModels", (response) => antigravityModelWindows(response));
+ }
+ 
+ /** An Antigravity instance's limits for the usage report, or null for no row: the switch is off, nobody is signed in,
