@@ -28,8 +28,8 @@
   "uiIndexSha256": "6c77488be38db887f7599fd64244b995eb4a64ec3800918ff4fa1c0013795a75",
   "serverEntrySha256": "eca41e8fe230efa9f8e41bdd53ddb97b6c560ba3918cd0a7020c4f66b86b4304",
   "bundleAsset": "v0.1.181-hotupdate-091.tar.gz",
-  "bundleSha256": "59894a347a6f02b181fe6a38f8897b99e11a6d31a942f5dc1db8947b0e154457",
-  "bundleBytes": 19423645,
+  "bundleSha256": "ba422914084fd247fcef7d8376c4dd9ffed04f84277e28211456927af3eca4e8",
+  "bundleBytes": 19423322,
   "builtAt": "2026-12-27T06:52:55.375Z",
-  "publishedAt": "2026-12-27T07:06:04.007417+00:00"
+  "publishedAt": "2026-12-27T07:08:58.707447+00:00"
 }
